@@ -4,7 +4,10 @@ import type {
 	CatalogBundle,
 	CategoryProgress,
 	CourseData,
+	CourseNecessity,
 	CourseProgress,
+	CourseProvenance,
+	CourseReason,
 	CustomPrereqLink,
 	DegreeProgressReport,
 	EligibleNextCourse,
@@ -17,7 +20,10 @@ import type {
 	GraphNode,
 	GraphSubgraph,
 	PrereqExpr,
-	ProgramDefinition
+	ProgramDefinition,
+	RequirementRule,
+	RuleProgress,
+	TrackSummary
 } from './types.ts';
 
 export const BUNDLE = catalogData as unknown as CatalogBundle;
@@ -48,7 +54,8 @@ export function getPrograms(bundle: CatalogBundle = BUNDLE): ProgramDefinition[]
 			capstone_badge: bundle.program.capstone_badge ?? '★ MDE',
 			categories: bundle.categories,
 			mde_courses: bundle.mde_courses,
-			tracks: bundle.tracks
+			tracks: bundle.tracks,
+			requirement_rules: bundle.requirement_rules ?? []
 		}
 	];
 }
@@ -403,6 +410,8 @@ export function evaluateProgress(
 			completed.has('TCHNCLCM 496')
 		: prog.mde_courses.length > 0 && mdeCompleted.length >= 1;
 
+	const ruleProgress: RuleProgress[] = evaluateRuleProgress(prog, completed, inProgress, bundle);
+
 	return {
 		completed: [...completed].sort(),
 		in_progress: [...inProgress].sort(),
@@ -414,7 +423,653 @@ export function evaluateProgress(
 		mde_completed: mdeCompleted,
 		senior_design_ready: seniorDesignReady,
 		categories,
+		rule_progress: ruleProgress,
 		courses
+	};
+}
+
+function getProgramRules(prog: ProgramDefinition): RequirementRule[] {
+	if (prog.requirement_rules && prog.requirement_rules.length > 0) {
+		return prog.requirement_rules;
+	}
+	return prog.categories.map((cat) => ({
+		id: `cat_${cat.key}`,
+		label: cat.label,
+		kind:
+			typeof cat.required_courses === 'number'
+				? 'choose_n'
+				: typeof cat.required_credits === 'number'
+					? 'min_credits'
+					: 'required_all',
+		courses: cat.courses,
+		required_count: cat.required_courses ?? null,
+		required_credits: cat.required_credits ?? null,
+		note: cat.label
+	}));
+}
+
+function evaluateRuleProgress(
+	prog: ProgramDefinition,
+	completed: Set<string>,
+	inProgress: Set<string>,
+	bundle: CatalogBundle
+): RuleProgress[] {
+	const rules = getProgramRules(prog);
+	return rules.map((rule) => {
+		const done = rule.courses.filter((c) => completed.has(c)).sort();
+		const ip = rule.courses.filter((c) => inProgress.has(c)).sort();
+		const doneCr = done.reduce(
+			(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits),
+			0
+		);
+		const ipCr = ip.reduce(
+			(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits),
+			0
+		);
+		const projCr = doneCr + ipCr;
+		const reqCount = rule.required_count ?? null;
+		const reqCr = rule.required_credits ?? null;
+
+		let satisfiedNow = false;
+		let satisfiedProjected = false;
+		let statusText = '';
+
+		if (rule.kind === 'required_all') {
+			const total = rule.courses.length;
+			satisfiedNow = total > 0 && done.length >= total;
+			satisfiedProjected = total > 0 && done.length + ip.length >= total;
+			if (satisfiedNow) {
+				statusText = `✓ ${done.length}/${total}`;
+			} else if (ip.length > 0) {
+				statusText = `${done.length}/${total} (+${ip.length} ◔)`;
+			} else {
+				statusText = `${done.length}/${total}`;
+			}
+		} else if (rule.kind === 'choose_n' || rule.kind === 'capstone') {
+			const target = reqCount ?? 1;
+			satisfiedNow = done.length >= target;
+			satisfiedProjected = done.length + ip.length >= target;
+			if (satisfiedNow) {
+				const tag = target === 1 ? ` (${done[0]})` : '';
+				statusText = `✓ ${Math.min(done.length, target)}/${target}${tag}`;
+			} else if (satisfiedProjected) {
+				const tag = target === 1 && ip.length > 0 ? ` (${ip[0]} ◔)` : ` (+${ip.length} ◔)`;
+				statusText = `✓ ${target}/${target}${tag}`;
+			} else if (ip.length > 0) {
+				statusText = `${done.length}/${target} (+${ip.length} ◔)`;
+			} else {
+				statusText = `${done.length}/${target}${reqCr ? ` · ${reqCr} cr` : ''}`;
+			}
+		} else {
+			const targetCr = reqCr ?? 0;
+			satisfiedNow = targetCr > 0 && doneCr >= targetCr;
+			satisfiedProjected = targetCr > 0 && projCr >= targetCr;
+			if (satisfiedNow) {
+				statusText = `✓ ${doneCr}/${targetCr} cr`;
+			} else if (ipCr > 0) {
+				statusText = `${doneCr}/${targetCr} cr (+${ipCr} ◔)`;
+			} else {
+				statusText = `${doneCr}/${targetCr} cr`;
+			}
+		}
+
+		return {
+			id: rule.id,
+			label: rule.label,
+			kind: rule.kind,
+			completed_courses: done,
+			in_progress_courses: ip,
+			completed_credits: doneCr,
+			projected_credits: projCr,
+			required_count: reqCount,
+			required_credits: reqCr,
+			satisfied_now: satisfiedNow,
+			satisfied_projected: satisfiedProjected,
+			status_text: statusText
+		};
+	});
+}
+
+type DownstreamRole = 'enforced_required' | 'enforced_or_unsatisfied' | 'enforced_or_satisfied';
+
+interface RoleAnalysis {
+	role: DownstreamRole;
+	coreq: boolean;
+	satisfiedBy: string[];
+}
+
+function extractSatisfiedCourses(expr: PrereqExpr, done: Set<string>, out = new Set<string>()): Set<string> {
+	if (expr.type === 'course') {
+		if (done.has(expr.code)) out.add(expr.code);
+		return out;
+	}
+	if (expr.type === 'and') {
+		if (evalExpr(expr, done, new Set()).strictOk) {
+			for (const ch of expr.children) extractSatisfiedCourses(ch, done, out);
+		}
+		return out;
+	}
+	for (const ch of expr.children) {
+		if (evalExpr(ch, done, new Set()).strictOk) {
+			extractSatisfiedCourses(ch, done, out);
+		}
+	}
+	return out;
+}
+
+function analyzePrereqRole(
+	expr: PrereqExpr | null,
+	targetCode: string,
+	projectedDone: Set<string>
+): RoleAnalysis | null {
+	if (!expr) return null;
+	if (expr.type === 'course') {
+		if (expr.code === targetCode) {
+			return { role: 'enforced_required', coreq: expr.coreq, satisfiedBy: [] };
+		}
+		return null;
+	}
+	if (expr.type === 'and') {
+		const rank = (r: DownstreamRole) =>
+			r === 'enforced_required' ? 0 : r === 'enforced_or_unsatisfied' ? 1 : 2;
+		let best: RoleAnalysis | null = null;
+		for (const ch of expr.children) {
+			const res = analyzePrereqRole(ch, targetCode, projectedDone);
+			if (!res) continue;
+			if (!best || rank(res.role) < rank(best.role)) {
+				best = res;
+			}
+		}
+		return best;
+	}
+	// OR node: check if any branch uses targetCode
+	const matchingBranches: RoleAnalysis[] = [];
+	const otherBranches: PrereqExpr[] = [];
+	for (const ch of expr.children) {
+		const res = analyzePrereqRole(ch, targetCode, projectedDone);
+		if (res) matchingBranches.push(res);
+		else otherBranches.push(ch);
+	}
+	if (matchingBranches.length === 0) return null;
+	const coreq = matchingBranches.every((m) => m.coreq);
+	const satCourses = new Set<string>();
+	for (const other of otherBranches) {
+		if (evalExpr(other, projectedDone, new Set()).strictOk) {
+			extractSatisfiedCourses(other, projectedDone, satCourses);
+		}
+	}
+	if (satCourses.size > 0) {
+		return {
+			role: 'enforced_or_satisfied',
+			coreq,
+			satisfiedBy: [...satCourses].sort()
+		};
+	}
+	return { role: 'enforced_or_unsatisfied', coreq, satisfiedBy: [] };
+}
+
+const NECESSITY_ORDER: Record<CourseNecessity, number> = {
+	strictly_required: 0,
+	prereq_for_track: 1,
+	requirement_pool: 2,
+	senior_design_concurrent: 3,
+	slot_satisfied: 4,
+	advisory_only: 5
+};
+
+function necessityLabel(n: CourseNecessity, mode: FlowchartRequest['mode']): string {
+	switch (n) {
+		case 'strictly_required':
+			return 'Strictly Required';
+		case 'prereq_for_track':
+			return mode === 'track' ? 'Needed for Track' : 'Required Prerequisite';
+		case 'requirement_pool':
+			return 'Fills Requirement';
+		case 'senior_design_concurrent':
+			return 'Senior Design Block';
+		case 'slot_satisfied':
+			return 'Slot Already Satisfied';
+		case 'advisory_only':
+			return 'Advisory / Optional';
+	}
+}
+
+function collectUnsatisfiedRefs(
+	expr: PrereqExpr | null,
+	projectedDone: Set<string>,
+	out = new Set<string>()
+): Set<string> {
+	if (!expr) return out;
+	if (evalExpr(expr, projectedDone, new Set()).strictOk) {
+		return out;
+	}
+	if (expr.type === 'course') {
+		out.add(expr.code);
+		return out;
+	}
+	for (const ch of expr.children) {
+		collectUnsatisfiedRefs(ch, projectedDone, out);
+	}
+	return out;
+}
+
+function computeNeededPrereqChain(
+	seeds: string[],
+	fullEnforcedMap: Map<string, PrereqExpr | null>,
+	projectedDone: Set<string>
+): Set<string> {
+	const needed = new Set<string>();
+	const queue: string[] = [];
+	for (const s of seeds) {
+		if (!projectedDone.has(s)) {
+			needed.add(s);
+			queue.push(s);
+		}
+	}
+	while (queue.length > 0) {
+		const cur = queue.shift()!;
+		const enf = fullEnforcedMap.get(cur) ?? null;
+		const refs = collectUnsatisfiedRefs(enf, projectedDone);
+		for (const r of refs) {
+			if (!projectedDone.has(r) && !needed.has(r)) {
+				needed.add(r);
+				queue.push(r);
+			}
+		}
+	}
+	return needed;
+}
+
+interface ProvenanceContext {
+	prog: ProgramDefinition;
+	bundle: CatalogBundle;
+	mode: FlowchartRequest['mode'];
+	activeTrack: TrackSummary | null;
+	targetCourses: Set<string>;
+	visited: Set<string>;
+	neededChain: Set<string>;
+	fullEnforcedMap: Map<string, PrereqExpr | null>;
+	fullAdvisoryMap: Map<string, PrereqExpr | null>;
+	completedSet: Set<string>;
+	inProgressSet: Set<string>;
+	projectedSet: Set<string>;
+	eligibleNextSet: Set<string>;
+	projectedProgress: DegreeProgressReport;
+	ruleProgressMap: Map<string, RuleProgress>;
+	customPrereqs?: Record<string, CustomPrereqLink[]>;
+}
+
+function formatCourseTag(code: string, inProgressSet: Set<string>): string {
+	return inProgressSet.has(code) ? `${code} (in progress)` : code;
+}
+
+function computeCourseProvenance(code: string, ctx: ProvenanceContext): CourseProvenance {
+	const {
+		prog,
+		bundle,
+		mode,
+		activeTrack,
+		targetCourses,
+		visited,
+		neededChain,
+		fullEnforcedMap,
+		fullAdvisoryMap,
+		completedSet,
+		inProgressSet,
+		projectedSet,
+		eligibleNextSet,
+		projectedProgress,
+		ruleProgressMap,
+		customPrereqs
+	} = ctx;
+
+	const rec = getCourse(bundle, prog, code, customPrereqs);
+	const rules = getProgramRules(prog);
+	const reasons: CourseReason[] = [];
+
+	let hasUnsatisfiedRequiredAll = false;
+	let hasSeniorDesignCompanion = false;
+	let hasUnsatisfiedPool = false;
+	let hasSatisfiedPool = false;
+	let inActiveTrackOrTarget = false;
+
+	// 1. Degree Requirement Rules matching this course
+	for (const rule of rules) {
+		if (!rule.courses.includes(code)) continue;
+		const rp = ruleProgressMap.get(rule.id);
+		const doneList = rp?.completed_courses ?? [];
+		const ipList = rp?.in_progress_courses ?? [];
+		const projList = [...doneList, ...ipList];
+		const projTags = projList.map((c) => formatCourseTag(c, inProgressSet));
+		const minGradeText = rule.min_grade ? `Min grade ${rule.min_grade}` : '';
+
+		if (rule.kind === 'required_all') {
+			const isCompanion = Boolean(rule.concurrent_with && rule.concurrent_with.length > 0);
+			const thisSatisfied = projectedSet.has(code);
+			if (isCompanion) {
+				hasSeniorDesignCompanion = true;
+			} else if (!thisSatisfied) {
+				hasUnsatisfiedRequiredAll = true;
+			}
+			const detailText = thisSatisfied
+				? `${rule.label} — ${completedSet.has(code) ? 'completed' : 'in progress'}.`
+				: rule.note
+					? `${rule.label}: ${rule.note}`
+					: `${rule.label} — strictly required for ${prog.name}.`;
+			reasons.push({
+				kind: 'required',
+				badge: isCompanion
+					? 'Required · Senior Design'
+					: thisSatisfied
+						? 'Strictly Required · ✓'
+						: 'Strictly Required',
+				detail: detailText,
+				satisfied: thisSatisfied,
+				satisfied_by: thisSatisfied ? [formatCourseTag(code, inProgressSet)] : undefined,
+				min_grade: rule.min_grade || undefined
+			});
+
+			if (isCompanion && rule.concurrent_with) {
+				const anyCapstoneDone = rule.concurrent_with.some((c) => projectedSet.has(c));
+				const eligibleCapstones = rule.concurrent_with.filter((c) => eligibleNextSet.has(c));
+				let concDetail = `Must be taken concurrently with your capstone (${rule.concurrent_with.join(', ')}).`;
+				if (!anyCapstoneDone && eligibleCapstones.length === 0) {
+					concDetail +=
+						' Note: No companion capstone is eligible yet next semester — wait until your capstone semester to take this concurrently.';
+				} else if (eligibleCapstones.length > 0) {
+					concDetail += ` Eligible capstone options next semester: ${eligibleCapstones.join(', ')}.`;
+				}
+				reasons.push({
+					kind: 'policy',
+					badge: 'Concurrent Capstone',
+					detail: concDetail
+				});
+			}
+		} else if (rule.kind === 'choose_n' || rule.kind === 'capstone') {
+			const reqCount = rule.required_count ?? 1;
+			const projCount = projList.length;
+			const sat = projCount >= reqCount;
+			if (sat) hasSatisfiedPool = true;
+			else hasUnsatisfiedPool = true;
+
+			const countLabel =
+				rule.kind === 'capstone'
+					? `Capstone (${Math.min(projCount, reqCount)}/${reqCount})`
+					: `Choose ${reqCount} of ${rule.courses.length}`;
+			const badge = sat ? `${countLabel} · ✓ Satisfied` : `${countLabel} · ${projCount}/${reqCount}`;
+
+			let detail = '';
+			if (sat && !projectedSet.has(code)) {
+				detail = `${rule.label} is already satisfied (${projCount}/${reqCount}) by ${projTags.join(', ')}. You do not need ${code} to fulfill this slot.`;
+			} else if (sat) {
+				detail = `${rule.label} (${projCount}/${reqCount} satisfied by ${projTags.join(', ')}).`;
+			} else {
+				const crHint = rule.required_credits ? ` (${rule.required_credits} cr)` : '';
+				detail = `${rule.label}: ${projCount}/${reqCount} done${crHint}. ${rule.note ?? ''}`.trim();
+			}
+
+			reasons.push({
+				kind: rule.kind === 'capstone' ? 'capstone' : 'choose_n',
+				badge,
+				detail,
+				satisfied: sat,
+				satisfied_by: projTags.length > 0 ? projTags : undefined,
+				min_grade: rule.min_grade || undefined,
+				rollover_note: rule.rollover_note || undefined
+			});
+
+			if (rule.concurrent_with && rule.concurrent_with.length > 0) {
+				reasons.push({
+					kind: 'policy',
+					badge: 'Concurrent Companions',
+					detail: `Must be taken concurrently with ${rule.concurrent_with.join(' + ')}.`
+				});
+			}
+		} else {
+			// min_credits
+			const reqCr = rule.required_credits ?? 0;
+			const projCr = rp?.projected_credits ?? 0;
+			const sat = reqCr > 0 && projCr >= reqCr;
+			if (sat) hasSatisfiedPool = true;
+			else hasUnsatisfiedPool = true;
+
+			const badge = sat
+				? `${reqCr} cr Pool · ✓ Met`
+				: `Requires ${reqCr} cr (${projCr}/${reqCr} cr)`;
+			let detail = '';
+			if (sat && !projectedSet.has(code)) {
+				detail = `${rule.label} (${projCr}/${reqCr} cr projected) is already met by ${projTags.join(', ')}.`;
+			} else {
+				const doneNote = projTags.length > 0 ? ` Current/in-progress: ${projTags.join(', ')}.` : '';
+				detail = `${rule.label} (${projCr}/${reqCr} cr projected). ${rule.note ?? ''}${doneNote}`.trim();
+			}
+
+			reasons.push({
+				kind: 'min_credits',
+				badge,
+				detail,
+				satisfied: sat,
+				satisfied_by: projTags.length > 0 ? projTags : undefined,
+				min_grade: rule.min_grade || undefined,
+				rollover_note: rule.rollover_note || undefined
+			});
+		}
+
+		void minGradeText;
+	}
+
+	// 2. Track / Custom Plan / Target Role
+	if (mode === 'track' && activeTrack && activeTrack.courses.includes(code)) {
+		inActiveTrackOrTarget = true;
+		const trackNote = activeTrack.course_notes?.[code];
+		reasons.push({
+			kind: 'track',
+			badge: activeTrack.label.replace(/\s+Track$/i, ''),
+			detail: trackNote
+				? `${activeTrack.label}: ${trackNote}`
+				: `Part of the ${activeTrack.label} recommended course list.`
+		});
+	} else if (mode === 'custom' && targetCourses.has(code)) {
+		inActiveTrackOrTarget = true;
+		reasons.push({
+			kind: 'track',
+			badge: 'Custom Plan',
+			detail: 'Explicitly selected as a target course in your Custom Plan.'
+		});
+	} else if (mode === 'course' && targetCourses.has(code)) {
+		inActiveTrackOrTarget = true;
+		reasons.push({
+			kind: 'track',
+			badge: 'Target Course',
+			detail: 'Selected focus course.'
+		});
+	} else if (mode === 'full') {
+		const matchingTracks = prog.tracks
+			.filter((t) => t.courses.includes(code))
+			.map((t) => t.label.replace(/\s+Track$/i, ''));
+		if (matchingTracks.length > 0 && matchingTracks.length <= 4) {
+			reasons.push({
+				kind: 'track',
+				badge: `Tracks (${matchingTracks.length})`,
+				detail: `Featured in: ${matchingTracks.join(', ')}.`
+			});
+		}
+	}
+
+	// 3. Downstream Prerequisite Provenance across the full pre-trim active graph
+	const reqDownstream: string[] = [];
+	const orUnsatDownstream: string[] = [];
+	const orSatDownstream: Array<{ dst: string; satisfiedBy: string[] }> = [];
+	const optionalBranchDownstream: string[] = [];
+	const advDownstream: string[] = [];
+
+	const strictlyRequiredRemaining = new Set<string>();
+	for (const rule of rules) {
+		if (rule.kind === 'required_all' && (!rule.concurrent_with || rule.concurrent_with.length === 0)) {
+			for (const c of rule.courses) {
+				if (!projectedSet.has(c)) strictlyRequiredRemaining.add(c);
+			}
+		}
+	}
+
+	for (const dst of [...visited].sort()) {
+		if (dst === code) continue;
+		if (projectedSet.has(dst)) continue; // Already done or in progress; no longer needs unlocking
+		const enf = fullEnforcedMap.get(dst) ?? null;
+		const role = analyzePrereqRole(enf, code, projectedSet);
+		if (role) {
+			const label = role.coreq ? `${dst} (co-req)` : dst;
+			const isNeededDst = neededChain.has(dst) || strictlyRequiredRemaining.has(dst);
+			if (!isNeededDst) {
+				// dst itself is only in the graph via an already-satisfied alternative branch
+				optionalBranchDownstream.push(label);
+			} else if (role.role === 'enforced_required') {
+				reqDownstream.push(label);
+			} else if (role.role === 'enforced_or_unsatisfied') {
+				orUnsatDownstream.push(label);
+			} else {
+				orSatDownstream.push({ dst: label, satisfiedBy: role.satisfiedBy });
+			}
+			continue;
+		}
+		const adv = fullAdvisoryMap.get(dst) ?? null;
+		if (adv && referencedCourses(adv).has(code) && (neededChain.has(dst) || strictlyRequiredRemaining.has(dst))) {
+			advDownstream.push(dst);
+		}
+	}
+
+	const scopeContext =
+		mode === 'track' && activeTrack
+			? ` in ${activeTrack.label}`
+			: mode === 'custom'
+				? ' in your Custom Plan'
+				: '';
+
+	if (reqDownstream.length > 0) {
+		reasons.push({
+			kind: 'prereq_for',
+			badge: `Unlocks ${reqDownstream.length}`,
+			detail: `Enforced prerequisite for ${reqDownstream.join(', ')}${scopeContext}.`,
+			satisfied: false
+		});
+	}
+	if (orUnsatDownstream.length > 0) {
+		reasons.push({
+			kind: 'prereq_for',
+			badge: 'Prereq Option',
+			detail: `One of the enforced prerequisite options (OR) for ${orUnsatDownstream.join(', ')}${scopeContext} — none of the alternatives are satisfied yet.`,
+			satisfied: false
+		});
+	}
+	if (orSatDownstream.length > 0) {
+		const parts = orSatDownstream.map(
+			(item) =>
+				`${item.dst} (already satisfied by ${item.satisfiedBy
+					.map((c) => formatCourseTag(c, inProgressSet))
+					.join(', ')})`
+		);
+		reasons.push({
+			kind: 'prereq_for',
+			badge: 'OR Prereq · ✓ Satisfied',
+			detail: `Alternative enforced prerequisite option for ${parts.join('; ')}.`,
+			satisfied: true
+		});
+	}
+	if (optionalBranchDownstream.length > 0) {
+		reasons.push({
+			kind: 'prereq_for',
+			badge: 'Alt Branch · ✓ Not Needed',
+			detail: `Prerequisite only for ${optionalBranchDownstream.join(', ')} (which is an already-satisfied alternative path — not needed for your current plan).`,
+			satisfied: true
+		});
+	}
+	if (advDownstream.length > 0) {
+		reasons.push({
+			kind: 'advisory_for',
+			badge: 'Advisory Prereq Only',
+			detail: `Advisory-only (recommended, not enforced) prerequisite for ${advDownstream.join(', ')}${scopeContext}.`,
+			satisfied: false
+		});
+	}
+
+	// 4. Course-level constraints: co-reqs, missing advisory prereqs, standing, term availability
+	const projInfo = projectedProgress.courses[code];
+	if (projInfo?.status === 'eligible_with_coreq' && projInfo.needed_coreqs.length > 0) {
+		reasons.push({
+			kind: 'policy',
+			badge: 'Co-req Required',
+			detail: `Eligible only if taken concurrently with: ${projInfo.needed_coreqs.join(', ')}.`
+		});
+	}
+	const effectiveAdvisory = fullAdvisoryMap.has(code) ? fullAdvisoryMap.get(code) ?? null : rec.advisory;
+	if (effectiveAdvisory) {
+		const advEval = evalExpr(effectiveAdvisory, projectedSet, new Set());
+		if (!advEval.strictOk && advEval.missing) {
+			reasons.push({
+				kind: 'advisory_missing',
+				badge: 'Advisory Not Done',
+				detail: `Recommended (not enforced) prerequisite not yet completed: ${advEval.missing}.`
+			});
+		}
+	}
+	if (rec.standing_note) {
+		reasons.push({
+			kind: 'policy',
+			badge: 'Standing',
+			detail: `Requires ${rec.standing_note}.`
+		});
+	}
+	const allTerms = bundle.terms.map((t) => t.badge);
+	if (allTerms.length > 1 && rec.offered_terms.length === 1) {
+		const onlyTerm = rec.offered_terms[0];
+		const missingTerms = allTerms.filter((t) => t !== onlyTerm);
+		reasons.push({
+			kind: 'policy',
+			badge: `${onlyTerm} Only`,
+			detail: `Offered in ${onlyTerm} only (not listed in ${missingTerms.join(', ')}).`
+		});
+	} else if (allTerms.length > 0 && rec.offered_terms.length === 0) {
+		reasons.push({
+			kind: 'policy',
+			badge: 'Check Schedule',
+			detail: `Not listed in synced UMich terms (${allTerms.join(', ')}) — verify offering term.`
+		});
+	}
+
+	// Fallback if course wasn't matched by any rule, track, or downstream course
+	if (reasons.length === 0) {
+		reasons.push({
+			kind: 'policy',
+			badge: 'Catalog Course',
+			detail: `Included in the current view (not a required course for ${prog.name}).`
+		});
+	}
+
+	// 5. Determine overall actionable Necessity tier
+	const hasUnsatisfiedEnforcedDownstream =
+		reqDownstream.length > 0 || orUnsatDownstream.length > 0;
+	const hasSatisfiedOrDownstream =
+		orSatDownstream.length > 0 || optionalBranchDownstream.length > 0;
+
+	let necessity: CourseNecessity;
+	if (hasSeniorDesignCompanion) {
+		necessity = 'senior_design_concurrent';
+	} else if (hasUnsatisfiedRequiredAll) {
+		necessity = 'strictly_required';
+	} else if (hasUnsatisfiedEnforcedDownstream) {
+		necessity = 'prereq_for_track';
+	} else if (hasUnsatisfiedPool || inActiveTrackOrTarget) {
+		necessity = 'requirement_pool';
+	} else if (hasSatisfiedPool || hasSatisfiedOrDownstream) {
+		necessity = 'slot_satisfied';
+	} else {
+		necessity = 'advisory_only';
+	}
+
+	return {
+		necessity,
+		necessity_label: necessityLabel(necessity, mode),
+		reasons
 	};
 }
 
@@ -612,6 +1267,7 @@ export function buildFlowchart(
 	let targetCourses = new Set<string>();
 	let groupByCategory = req.group_by_category ?? true;
 	let preferredScope: Set<string> | null = null;
+	let activeTrack: TrackSummary | null = null;
 
 	if (req.mode === 'full') {
 		const all = new Set<string>();
@@ -626,6 +1282,7 @@ export function buildFlowchart(
 		if (!trk) {
 			throw new Error(`No tracks defined for program "${prog.key}"`);
 		}
+		activeTrack = trk;
 		title = `${prog.name} — ${trk.label}`;
 		seeds = [...trk.courses];
 		preferredScope = new Set(seeds);
@@ -736,11 +1393,16 @@ export function buildFlowchart(
 		bundle
 	);
 
+	// Snapshot the full pre-trim prerequisite maps so course reasons always reflect
+	// downstream unlock relationships even when onlyEligibleNext trims locked nodes.
+	const fullEnforcedMap = new Map(enforcedMap);
+	const fullAdvisoryMap = new Map(advisoryMap);
+
 	const completedSet = new Set(fullProgress.completed);
 	const inProgressSet = new Set(fullProgress.in_progress);
 	const projectedSet = new Set(projectedProgress.completed);
 
-	const eligibleNextCourses: EligibleNextCourse[] = [];
+	const eligibleNextRaw: Array<{ rec: CourseData; status: 'eligible' | 'eligible_with_coreq'; neededCoreqs: string[] }> = [];
 	const eligibleNextSet = new Set<string>();
 	for (const code of [...visited].sort()) {
 		if (projectedSet.has(code)) continue;
@@ -756,19 +1418,72 @@ export function buildFlowchart(
 			continue;
 		}
 		eligibleNextSet.add(code);
-		eligibleNextCourses.push({
-			code: rec.code,
-			title: rec.title,
-			credits: rec.credits,
-			category_key: rec.category_key,
-			category_label: rec.category_label,
-			is_mde: rec.is_mde,
-			offered_terms: rec.offered_terms,
-			standing_note: rec.standing_note,
-			status: proj.status,
-			needed_coreqs: proj.needed_coreqs
-		});
+		eligibleNextRaw.push({ rec, status: proj.status, neededCoreqs: proj.needed_coreqs });
 	}
+
+	const ruleProgressMap = new Map<string, RuleProgress>();
+	for (const rp of fullProgress.rule_progress ?? []) {
+		ruleProgressMap.set(rp.id, rp);
+	}
+
+	const neededChain = computeNeededPrereqChain(seeds, fullEnforcedMap, projectedSet);
+
+	const provenanceCtx: ProvenanceContext = {
+		prog,
+		bundle,
+		mode: req.mode,
+		activeTrack,
+		targetCourses,
+		visited,
+		neededChain,
+		fullEnforcedMap,
+		fullAdvisoryMap,
+		completedSet,
+		inProgressSet,
+		projectedSet,
+		eligibleNextSet,
+		projectedProgress,
+		ruleProgressMap,
+		customPrereqs
+	};
+
+	const reasonCodes = new Set<string>(visited);
+	for (const rule of getProgramRules(prog)) {
+		for (const c of rule.courses) reasonCodes.add(c);
+	}
+	const courseReasons: Record<string, CourseProvenance> = {};
+	for (const code of [...reasonCodes].sort()) {
+		courseReasons[code] = computeCourseProvenance(code, provenanceCtx);
+	}
+
+	const trackSeedSet = new Set<string>(activeTrack ? activeTrack.courses : targetCourses);
+	const eligibleNextCourses: EligibleNextCourse[] = eligibleNextRaw
+		.map(({ rec, status, neededCoreqs }) => {
+			const prov = courseReasons[rec.code] ?? computeCourseProvenance(rec.code, provenanceCtx);
+			return {
+				code: rec.code,
+				title: rec.title,
+				credits: rec.credits,
+				category_key: rec.category_key,
+				category_label: rec.category_label,
+				is_mde: rec.is_mde,
+				offered_terms: rec.offered_terms,
+				standing_note: rec.standing_note,
+				status,
+				needed_coreqs: neededCoreqs,
+				necessity: prov.necessity,
+				necessity_label: prov.necessity_label,
+				reasons: prov.reasons
+			};
+		})
+		.sort((a, b) => {
+			const rDiff = NECESSITY_ORDER[a.necessity] - NECESSITY_ORDER[b.necessity];
+			if (rDiff !== 0) return rDiff;
+			const aInTrack = trackSeedSet.has(a.code) ? 0 : 1;
+			const bInTrack = trackSeedSet.has(b.code) ? 0 : 1;
+			if (aInTrack !== bInTrack) return aInTrack - bInTrack;
+			return a.code.localeCompare(b.code);
+		});
 
 	// Build display progress map: when filtering for next semester, show courses
 	// unlocked after passing this semester's classes as "eligible" (▶) while keeping
@@ -1070,7 +1785,8 @@ export function buildFlowchart(
 			...fullProgress,
 			courses: filteredCoursesProgress
 		},
-		eligible_next: eligibleNextCourses
+		eligible_next: eligibleNextCourses,
+		course_reasons: courseReasons
 	};
 }
 

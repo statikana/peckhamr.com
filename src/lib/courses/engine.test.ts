@@ -95,4 +95,123 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.ok(res.mermaid.includes('eligibleCourse'));
 		assert.ok(!res.mermaid.includes('EECS_479'));
 	});
+
+	it('explains exact requirement reasons, nuances, and satisfied slots for CE & Quantum track', () => {
+		const res = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum',
+			completed: [
+				'MATH 115',
+				'MATH 116',
+				'MATH 215',
+				'ENGR 100',
+				'ENGR 101',
+				'CHEM 130',
+				'CHEM 125',
+				'CHEM 126',
+				'PHYSICS 140',
+				'PHYSICS 141',
+				'EECS 203',
+				'TCHNCLCM 300'
+			],
+			in_progress: ['EECS 280', 'PHYSICS 240', 'PHYSICS 241', 'STATS 412'],
+			only_eligible_next: true
+		});
+
+		const byCode = new Map(res.eligible_next.map((c) => [c.code, c]));
+
+		// 1. EECS 370: strictly required CE core + enforced prereq for EECS 479 & EECS 470
+		const c370 = byCode.get('EECS 370');
+		assert.ok(c370, 'EECS 370 should be eligible');
+		assert.equal(c370.necessity, 'strictly_required');
+		assert.ok(c370.reasons.some((r) => r.kind === 'required' && r.min_grade === 'C'));
+		assert.ok(
+			c370.reasons.some((r) => r.kind === 'prereq_for' && r.detail.includes('EECS 479')),
+			'EECS 370 should note it unlocks EECS 479 even when only_eligible_next trims locked nodes'
+		);
+
+		// 2. EECS 301: CE Prob & Stats (1 of 3) is ALREADY satisfied by STATS 412 (in progress),
+		//    AND its OR-prereq role for ECE 549 is already satisfied -> slot_satisfied!
+		const c301 = byCode.get('EECS 301');
+		if (c301) {
+			assert.equal(c301.necessity, 'slot_satisfied');
+			assert.ok(
+				c301.reasons.some(
+					(r) =>
+						r.kind === 'choose_n' &&
+						r.satisfied === true &&
+						r.satisfied_by?.some((s) => s.includes('STATS 412'))
+				),
+				'EECS 301 should explicitly show CE Prob & Stats is satisfied by STATS 412'
+			);
+		}
+
+		// 3. EECS 400 / TCHNCLCM 496: Senior Design companions with concurrent MDE warning
+		const tc496 = res.course_reasons['TCHNCLCM 496'];
+		assert.ok(tc496);
+		assert.equal(tc496.necessity, 'senior_design_concurrent');
+		assert.ok(
+			tc496.reasons.some((r) => r.kind === 'policy' && r.detail.includes('concurrently')),
+			'TCHNCLCM 496 should warn about concurrent MDE capstone requirement'
+		);
+
+		// 4. EECS 470: MDE Capstone (0/1) + Upper-Level CE (10 cr) + Quantum track note
+		const c470 = res.course_reasons['EECS 470'];
+		assert.ok(c470);
+		assert.ok(c470.reasons.some((r) => r.kind === 'capstone'));
+		assert.ok(c470.reasons.some((r) => r.kind === 'min_credits' && r.detail.includes('10')));
+		assert.ok(c470.reasons.some((r) => r.kind === 'track' && r.detail.includes('Quantum')));
+
+		// 5. MATH 214: Needed for Quantum Track (enforced prereq for ECE 549 + advisory for EECS 479) + Flex Tech pool
+		const m214 = res.course_reasons['MATH 214'];
+		assert.ok(m214);
+		assert.equal(m214.necessity, 'prereq_for_track');
+		assert.ok(m214.reasons.some((r) => r.kind === 'prereq_for' && r.detail.includes('ECE 549')));
+
+		// 6. EECS 428: Upper-Level CE (10 cr) + advisory prereq not yet done (MATH 216) + FA26 only
+		const c428 = res.course_reasons['EECS 428'];
+		assert.ok(c428);
+		assert.ok(c428.reasons.some((r) => r.kind === 'advisory_missing' && r.detail.includes('MATH 216')));
+		assert.ok(c428.reasons.some((r) => r.kind === 'policy' && r.badge.includes('FA26')));
+
+		// 7. Rule progress report accurately marks ce_prob_stats as projected satisfied
+		const probRule = res.progress.rule_progress?.find((r) => r.id === 'ce_prob_stats');
+		assert.ok(probRule);
+		assert.equal(probRule.satisfied_projected, true);
+		assert.ok(probRule.status_text.includes('STATS 412'));
+	});
+
+	it('identifies CE Core Electives rollover, advisory-only EECS 201, and non-engineering rules', () => {
+		const ceFull = buildFlowchart({
+			program: 'ce',
+			mode: 'full',
+			completed: ['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 203', 'EECS 280']
+		});
+
+		const c281 = ceFull.course_reasons['EECS 281'];
+		assert.ok(c281);
+		assert.ok(
+			c281.reasons.some((r) => r.kind === 'choose_n' && r.rollover_note?.includes('rolls over')),
+			'EECS 281 should include Core Elective rollover nuance'
+		);
+
+		const c201 = ceFull.course_reasons['EECS 201'];
+		assert.ok(c201);
+		assert.equal(c201.necessity, 'advisory_only');
+		assert.ok(c201.reasons.some((r) => r.kind === 'advisory_for' && r.detail.includes('EECS 281')));
+
+		// Non-engineering major (Economics): ECON 251 satisfies Econometrics choice -> ECON 451 slot_satisfied
+		const econ = buildFlowchart({
+			program: 'econ',
+			mode: 'full',
+			completed: ['MATH 115', 'ECON 101', 'ECON 102', 'STATS 250', 'ECON 251']
+		});
+		const econ451 = econ.course_reasons['ECON 451'];
+		assert.ok(econ451);
+		assert.ok(
+			econ451.reasons.some((r) => r.kind === 'choose_n' && r.satisfied === true),
+			'ECON 451 should show Econometrics Core is already satisfied by ECON 251'
+		);
+	});
 });

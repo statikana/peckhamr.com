@@ -6,7 +6,10 @@
 	import type {
 		BootstrapResponse,
 		CourseData,
+		CourseNecessity,
+		CourseProvenance,
 		CustomPrereqLink,
+		EligibleNextCourse,
 		FlowchartDirection,
 		FlowchartMode,
 		FlowchartResponse,
@@ -44,6 +47,8 @@
 	let highlightProgress = $state(true);
 	let onlyEligibleNext = $state(false);
 	let nextTermFilter = $state('');
+	let hideSatisfiedAndAdvisory = $state(false);
+	let expandedEligibleList = $state(false);
 	let showRawCode = $state(false);
 	let mobileSidebarOpen = $state(false);
 
@@ -120,6 +125,103 @@
 			}
 		}
 		return map;
+	});
+
+	const NECESSITY_GROUP_META: Array<{
+		key: CourseNecessity;
+		title: string;
+		hint: string;
+	}> = [
+		{
+			key: 'strictly_required',
+			title: 'Strictly Required for Major',
+			hint: 'Core courses you must take to graduate'
+		},
+		{
+			key: 'prereq_for_track',
+			title: 'Required Prerequisite for Active Plan',
+			hint: 'Unlocks remaining courses in your selected track or plan'
+		},
+		{
+			key: 'requirement_pool',
+			title: 'Fills Requirement Pool / Track Elective',
+			hint: 'Counts toward Core Electives, Upper-Level, Capstone, or Flex Tech pools'
+		},
+		{
+			key: 'senior_design_concurrent',
+			title: 'Senior Design Companions (Concurrent)',
+			hint: 'Required courses that must be taken concurrently with your capstone'
+		},
+		{
+			key: 'slot_satisfied',
+			title: 'Requirement / Prereq Slot Already Satisfied',
+			hint: 'Listed for completeness — another completed or in-progress course already covers this slot'
+		},
+		{
+			key: 'advisory_only',
+			title: 'Advisory / Optional Only',
+			hint: 'Not strictly required for your major (recommended background only)'
+		}
+	];
+
+	let visibleEligibleNext = $derived.by<EligibleNextCourse[]>(() => {
+		const all = flowchart?.eligible_next ?? [];
+		if (!hideSatisfiedAndAdvisory) return all;
+		return all.filter(
+			(item) => item.necessity !== 'slot_satisfied' && item.necessity !== 'advisory_only'
+		);
+	});
+
+	let hiddenOptionalCount = $derived.by(() => {
+		const all = flowchart?.eligible_next ?? [];
+		return all.filter(
+			(item) => item.necessity === 'slot_satisfied' || item.necessity === 'advisory_only'
+		).length;
+	});
+
+	let eligibleNextGroups = $derived.by(() => {
+		const byKey = new Map<CourseNecessity, EligibleNextCourse[]>();
+		for (const item of visibleEligibleNext) {
+			const list = byKey.get(item.necessity) ?? [];
+			list.push(item);
+			byKey.set(item.necessity, list);
+		}
+		return NECESSITY_GROUP_META.filter((g) => (byKey.get(g.key)?.length ?? 0) > 0).map((g) => ({
+			...g,
+			items: byKey.get(g.key)!
+		}));
+	});
+
+	let inspectedProvenance = $derived.by<CourseProvenance | null>(() => {
+		if (!inspectedCourse) return null;
+		const fromFlow = flowchart?.course_reasons?.[inspectedCourse.code];
+		if (fromFlow) return fromFlow;
+		const rules = (activeProgram?.requirement_rules ?? []).filter((r) =>
+			r.courses.includes(inspectedCourse!.code)
+		);
+		if (rules.length === 0) return null;
+		return {
+			necessity: rules.some((r) => r.kind === 'required_all')
+				? 'strictly_required'
+				: 'requirement_pool',
+			necessity_label: rules.some((r) => r.kind === 'required_all')
+				? 'Strictly Required'
+				: 'Fills Requirement',
+			reasons: rules.map((r) => ({
+				kind:
+					r.kind === 'required_all'
+						? 'required'
+						: r.kind === 'capstone'
+							? 'capstone'
+							: r.kind === 'choose_n'
+								? 'choose_n'
+								: 'min_credits',
+				badge: r.label,
+				detail: r.note || r.label,
+				min_grade: r.min_grade || undefined,
+				rollover_note: r.rollover_note || undefined
+			}))
+		};
 	});
 
 	let filteredCoursePicker = $derived.by(() => {
@@ -1000,12 +1102,27 @@
 					</div>
 
 					<div class="cat-progress-list">
-						{#each flowchart.progress.categories as cat}
-							<div class="cat-prog-row">
-								<span class="cat-prog-name">{cat.key.replace(/_/g, ' ')}</span>
-								<span class="mono muted tiny">{cat.target_note}</span>
-							</div>
-						{/each}
+						{#if flowchart.progress.rule_progress && flowchart.progress.rule_progress.length > 0}
+							{#each flowchart.progress.rule_progress as rp}
+								<div class="cat-prog-row" title={rp.label}>
+									<span class="cat-prog-name">{rp.label}</span>
+									<span
+										class="mono tiny"
+										class:rule-done={rp.satisfied_now || rp.satisfied_projected}
+										class:muted={!rp.satisfied_now && !rp.satisfied_projected}
+									>
+										{rp.status_text}
+									</span>
+								</div>
+							{/each}
+						{:else}
+							{#each flowchart.progress.categories as cat}
+								<div class="cat-prog-row">
+									<span class="cat-prog-name">{cat.key.replace(/_/g, ' ')}</span>
+									<span class="mono muted tiny">{cat.target_note}</span>
+								</div>
+							{/each}
+						{/if}
 					</div>
 				{/if}
 
@@ -1143,13 +1260,16 @@
 			{/if}
 
 			{#if onlyEligibleNext && flowchart}
-				<div class="eligible-strip">
+				<div class="eligible-strip" class:expanded={expandedEligibleList}>
 					<div class="eligible-strip-head">
 						<div class="eligible-strip-title">
-							<strong>Eligible Next Semester ({flowchart.eligible_next.length})</strong>
+							<strong>
+								Eligible Next Semester ({visibleEligibleNext.length}{#if hideSatisfiedAndAdvisory && hiddenOptionalCount > 0}
+									of {flowchart.eligible_next.length}{/if})
+							</strong>
 							<span class="muted tiny">
 								Assuming {inProgressCourses.length} in-progress
-								{inProgressCourses.length === 1 ? 'class passes' : 'classes pass'}
+								{inProgressCourses.length === 1 ? 'class passes' : 'classes pass'} · click any card for full catalog details
 							</span>
 						</div>
 						<div class="eligible-strip-controls">
@@ -1186,27 +1306,86 @@
 									</button>
 								{/each}
 							{/if}
+							{#if hiddenOptionalCount > 0}
+								<span class="sep">|</span>
+								<label class="tiny-check eligible-filter-check">
+									<input type="checkbox" bind:checked={hideSatisfiedAndAdvisory} />
+									<span>Hide satisfied/advisory ({hiddenOptionalCount})</span>
+								</label>
+							{/if}
+							<button
+								class="mini-btn"
+								class:active={expandedEligibleList}
+								onclick={() => (expandedEligibleList = !expandedEligibleList)}
+								title="Toggle full-height list vs split view with diagram"
+							>
+								{expandedEligibleList ? 'Split View' : 'Expand List'}
+							</button>
 						</div>
 					</div>
-					{#if flowchart.eligible_next.length > 0}
-						<div class="eligible-chips">
-							{#each flowchart.eligible_next as item}
-								<button
-									class="eligible-chip"
-									onclick={() => inspectCourse(item.code)}
-									title={item.title}
-								>
-									<span class="mono bold">{item.code}</span>
-									{#if item.credits}
-										<span class="muted tiny mono">{item.credits}cr</span>
-									{/if}
-									{#if item.is_mde}
-										<span class="mde-pill">{activeProgram?.capstone_badge ?? '★'}</span>
-									{/if}
-									{#if item.status === 'eligible_with_coreq'}
-										<span class="coreq-pill">co-req</span>
-									{/if}
-								</button>
+					{#if eligibleNextGroups.length > 0}
+						<div class="eligible-groups">
+							{#each eligibleNextGroups as group}
+								<div class="eligible-group">
+									<div class="eligible-group-head">
+										<span class="necessity-dot nec-{group.key}"></span>
+										<strong class="eligible-group-title">{group.title} ({group.items.length})</strong>
+										<span class="muted tiny">{group.hint}</span>
+									</div>
+									<div class="eligible-cards">
+										{#each group.items as item}
+											<button
+												class="eligible-card nec-border-{item.necessity}"
+												class:selected={inspectedCourse?.code === item.code}
+												onclick={() => inspectCourse(item.code)}
+											>
+												<div class="eligible-card-top">
+													<div class="eligible-card-id">
+														<span class="mono bold card-code">{item.code}</span>
+														{#if item.title}
+															<span class="card-title">{item.title}</span>
+														{/if}
+													</div>
+													<div class="eligible-card-badges">
+														{#if item.credits}
+															<span class="meta-pill mono">{item.credits} cr</span>
+														{/if}
+														{#if item.offered_terms.length > 0}
+															<span class="meta-pill mono">{item.offered_terms.join(' · ')}</span>
+														{/if}
+														{#if item.is_mde}
+															<span class="mde-pill">{activeProgram?.capstone_badge ?? '★'}</span>
+														{/if}
+														{#if item.status === 'eligible_with_coreq'}
+															<span class="coreq-pill">co-req: {item.needed_coreqs.join(', ')}</span>
+														{/if}
+													</div>
+												</div>
+												<div class="reason-list">
+													{#each item.reasons as r}
+														<div class="reason-row">
+															<span
+																class="reason-badge reason-{r.kind}"
+																class:reason-satisfied={r.satisfied === true}
+															>
+																{r.badge}
+															</span>
+															<span class="reason-text">
+																{r.detail}
+																{#if r.min_grade}
+																	<span class="reason-meta mono">[Min {r.min_grade}]</span>
+																{/if}
+																{#if r.rollover_note}
+																	<span class="reason-rollover">↳ {r.rollover_note}</span>
+																{/if}
+															</span>
+														</div>
+													{/each}
+												</div>
+											</button>
+										{/each}
+									</div>
+								</div>
 							{/each}
 						</div>
 					{:else}
@@ -1221,7 +1400,7 @@
 				<div class="code-pane">
 					<pre class="mono">{flowchart?.mermaid ?? ''}</pre>
 				</div>
-			{:else}
+			{:else if !(onlyEligibleNext && expandedEligibleList)}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<div
@@ -1325,6 +1504,38 @@
 						+ Custom Plan
 					</button>
 				</div>
+
+				{#if inspectedProvenance}
+					<div class="drawer-block provenance-box nec-border-{inspectedProvenance.necessity}">
+						<div class="provenance-head">
+							<h4>Why This Course Is Listed</h4>
+							<span class="necessity-pill nec-pill-{inspectedProvenance.necessity}">
+								{inspectedProvenance.necessity_label}
+							</span>
+						</div>
+						<div class="reason-list">
+							{#each inspectedProvenance.reasons as r}
+								<div class="reason-row drawer-reason-row">
+									<span
+										class="reason-badge reason-{r.kind}"
+										class:reason-satisfied={r.satisfied === true}
+									>
+										{r.badge}
+									</span>
+									<div class="reason-text">
+										{r.detail}
+										{#if r.min_grade}
+											<span class="reason-meta mono">[Min {r.min_grade}]</span>
+										{/if}
+										{#if r.rollover_note}
+											<div class="reason-rollover">↳ {r.rollover_note}</div>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
 
 				{#if inspectedCourse.description}
 					<div class="drawer-block">
@@ -1838,13 +2049,21 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.4rem;
-		font-size: 0.76rem;
+		gap: 0.45rem;
+		font-size: 0.74rem;
 	}
 
 	.cat-prog-name {
-		text-transform: capitalize;
 		color: var(--mp-text-body);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		min-width: 0;
+	}
+
+	.cat-prog-row .mono {
+		white-space: nowrap;
+		flex-shrink: 0;
 	}
 
 	.transcript-drop {
@@ -2044,13 +2263,26 @@
 		background: color-mix(in srgb, var(--mp-yellow) 24%, var(--mp-bg-elevated));
 	}
 
+	.rule-done {
+		color: var(--mp-green);
+		font-weight: 600;
+	}
+
 	.eligible-strip {
-		padding: 0.6rem 1rem;
-		background: color-mix(in srgb, var(--mp-yellow) 8%, var(--mp-bg-elevated));
+		padding: 0.65rem 1rem;
+		background: color-mix(in srgb, var(--mp-yellow) 6%, var(--mp-bg-elevated));
 		border-bottom: 1px solid var(--mp-border);
 		display: flex;
 		flex-direction: column;
-		gap: 0.45rem;
+		gap: 0.55rem;
+		max-height: 44vh;
+		overflow: hidden;
+	}
+
+	.eligible-strip.expanded {
+		flex: 1;
+		max-height: none;
+		border-bottom: none;
 	}
 
 	.eligible-strip-head {
@@ -2059,47 +2291,349 @@
 		justify-content: space-between;
 		gap: 0.6rem;
 		flex-wrap: wrap;
+		flex-shrink: 0;
 	}
 
 	.eligible-strip-title {
 		display: flex;
 		align-items: baseline;
 		gap: 0.55rem;
-		font-size: 0.85rem;
+		font-size: 0.86rem;
 		flex-wrap: wrap;
 	}
 
 	.eligible-strip-controls {
 		display: flex;
 		align-items: center;
-		gap: 0.3rem;
+		gap: 0.32rem;
 		flex-wrap: wrap;
 	}
 
-	.eligible-chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.35rem;
-		max-height: 86px;
-		overflow-y: auto;
-	}
-
-	.eligible-chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
-		padding: 0.24rem 0.52rem;
-		border-radius: 6px;
-		border: 1px solid var(--mp-border-strong);
+	.eligible-filter-check {
+		padding: 0.16rem 0.42rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border);
 		background: var(--mp-bg);
-		color: var(--mp-text);
-		font-size: 0.76rem;
 		cursor: pointer;
 	}
 
-	.eligible-chip:hover {
-		border-color: var(--mp-yellow);
+	.eligible-groups {
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		padding-right: 0.25rem;
+	}
+
+	.eligible-group {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.eligible-group-head {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+		font-size: 0.78rem;
+	}
+
+	.eligible-group-title {
+		font-family: var(--mono-font);
+		font-size: 0.75rem;
+		letter-spacing: 0.02em;
+	}
+
+	.necessity-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 999px;
+		flex-shrink: 0;
+	}
+
+	.nec-strictly_required {
+		background: var(--mp-red);
+	}
+	.nec-prereq_for_track {
+		background: var(--mp-orange);
+	}
+	.nec-requirement_pool {
+		background: var(--mp-purple);
+	}
+	.nec-senior_design_concurrent {
+		background: var(--mp-yellow);
+	}
+	.nec-slot_satisfied {
+		background: var(--mp-green);
+	}
+	.nec-advisory_only {
+		background: var(--mp-text-muted);
+	}
+
+	.eligible-cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+		gap: 0.5rem;
+	}
+
+	.eligible-card {
+		text-align: left;
+		display: flex;
+		flex-direction: column;
+		gap: 0.42rem;
+		padding: 0.58rem 0.7rem;
+		border-radius: 7px;
+		border: 1px solid var(--mp-border);
+		border-left-width: 3px;
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		cursor: pointer;
+		transition: border-color 0.12s ease, background 0.12s ease;
+	}
+
+	.eligible-card:hover {
 		background: var(--mp-bg-hover);
+		border-color: var(--mp-border-strong);
+	}
+
+	.eligible-card.selected {
+		box-shadow: 0 0 0 1px var(--mp-cyan);
+	}
+
+	.nec-border-strictly_required {
+		border-left-color: var(--mp-red);
+	}
+	.nec-border-prereq_for_track {
+		border-left-color: var(--mp-orange);
+	}
+	.nec-border-requirement_pool {
+		border-left-color: var(--mp-purple);
+	}
+	.nec-border-senior_design_concurrent {
+		border-left-color: var(--mp-yellow);
+	}
+	.nec-border-slot_satisfied {
+		border-left-color: var(--mp-green);
+	}
+	.nec-border-advisory_only {
+		border-left-color: var(--mp-text-muted);
+	}
+
+	.eligible-card-top {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+
+	.eligible-card-id {
+		display: flex;
+		align-items: baseline;
+		gap: 0.42rem;
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+
+	.card-code {
+		font-size: 0.84rem;
+		color: var(--mp-cyan);
+		white-space: nowrap;
+	}
+
+	.card-title {
+		font-size: 0.8rem;
+		font-weight: 500;
+		color: var(--mp-text);
+		line-height: 1.25;
+	}
+
+	.eligible-card-badges {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		flex-wrap: wrap;
+		flex-shrink: 0;
+		justify-content: flex-end;
+	}
+
+	.meta-pill {
+		font-size: 0.66rem;
+		padding: 0.08rem 0.34rem;
+		border-radius: 4px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-subtle);
+		color: var(--mp-text-muted);
+		white-space: nowrap;
+	}
+
+	.reason-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+	}
+
+	.reason-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.4rem;
+		font-size: 0.74rem;
+		line-height: 1.38;
+	}
+
+	.drawer-reason-row {
+		flex-direction: column;
+		gap: 0.16rem;
+		padding-bottom: 0.32rem;
+		border-bottom: 1px dashed var(--mp-border-subtle);
+	}
+
+	.drawer-reason-row:last-child {
+		border-bottom: none;
+		padding-bottom: 0;
+	}
+
+	.reason-badge {
+		font-family: var(--mono-font);
+		font-size: 0.65rem;
+		font-weight: 600;
+		padding: 0.08rem 0.36rem;
+		border-radius: 4px;
+		white-space: nowrap;
+		flex-shrink: 0;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text-body);
+	}
+
+	.reason-required {
+		background: color-mix(in srgb, var(--mp-red) 15%, transparent);
+		border-color: color-mix(in srgb, var(--mp-red) 40%, transparent);
+		color: var(--mp-red);
+	}
+
+	.reason-prereq_for {
+		background: color-mix(in srgb, var(--mp-orange) 16%, transparent);
+		border-color: color-mix(in srgb, var(--mp-orange) 42%, transparent);
+		color: var(--mp-orange);
+	}
+
+	.reason-choose_n,
+	.reason-min_credits {
+		background: color-mix(in srgb, var(--mp-purple) 16%, transparent);
+		border-color: color-mix(in srgb, var(--mp-purple) 40%, transparent);
+		color: var(--mp-purple);
+	}
+
+	.reason-capstone {
+		background: color-mix(in srgb, var(--mp-red) 18%, transparent);
+		border-color: color-mix(in srgb, var(--mp-red) 45%, transparent);
+		color: var(--mp-red);
+	}
+
+	.reason-track {
+		background: color-mix(in srgb, var(--mp-cyan) 15%, transparent);
+		border-color: color-mix(in srgb, var(--mp-cyan) 40%, transparent);
+		color: var(--mp-cyan);
+	}
+
+	.reason-policy,
+	.reason-advisory_missing {
+		background: color-mix(in srgb, var(--mp-yellow) 16%, transparent);
+		border-color: color-mix(in srgb, var(--mp-yellow) 45%, transparent);
+		color: var(--mp-yellow);
+	}
+
+	.reason-advisory_for {
+		background: var(--mp-bg-elevated);
+		border-color: var(--mp-border);
+		color: var(--mp-text-muted);
+	}
+
+	.reason-badge.reason-satisfied {
+		background: color-mix(in srgb, var(--mp-green) 16%, transparent);
+		border-color: color-mix(in srgb, var(--mp-green) 42%, transparent);
+		color: var(--mp-green);
+	}
+
+	.reason-text {
+		color: var(--mp-text-body);
+		min-width: 0;
+	}
+
+	.reason-meta {
+		font-size: 0.67rem;
+		color: var(--mp-text-muted);
+		margin-left: 0.25rem;
+	}
+
+	.reason-rollover {
+		display: block;
+		font-size: 0.7rem;
+		color: var(--mp-text-muted);
+		margin-top: 0.12rem;
+	}
+
+	.provenance-box {
+		padding: 0.62rem 0.7rem;
+		border-radius: 6px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		border-left-width: 3px;
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.provenance-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+
+	.provenance-head h4 {
+		margin: 0;
+	}
+
+	.necessity-pill {
+		font-family: var(--mono-font);
+		font-size: 0.66rem;
+		font-weight: 600;
+		padding: 0.1rem 0.42rem;
+		border-radius: 999px;
+		border: 1px solid var(--mp-border);
+	}
+
+	.nec-pill-strictly_required {
+		background: color-mix(in srgb, var(--mp-red) 15%, transparent);
+		color: var(--mp-red);
+		border-color: color-mix(in srgb, var(--mp-red) 40%, transparent);
+	}
+	.nec-pill-prereq_for_track {
+		background: color-mix(in srgb, var(--mp-orange) 16%, transparent);
+		color: var(--mp-orange);
+		border-color: color-mix(in srgb, var(--mp-orange) 42%, transparent);
+	}
+	.nec-pill-requirement_pool {
+		background: color-mix(in srgb, var(--mp-purple) 16%, transparent);
+		color: var(--mp-purple);
+		border-color: color-mix(in srgb, var(--mp-purple) 40%, transparent);
+	}
+	.nec-pill-senior_design_concurrent {
+		background: color-mix(in srgb, var(--mp-yellow) 16%, transparent);
+		color: var(--mp-yellow);
+		border-color: color-mix(in srgb, var(--mp-yellow) 45%, transparent);
+	}
+	.nec-pill-slot_satisfied {
+		background: color-mix(in srgb, var(--mp-green) 16%, transparent);
+		color: var(--mp-green);
+		border-color: color-mix(in srgb, var(--mp-green) 42%, transparent);
+	}
+	.nec-pill-advisory_only {
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text-muted);
 	}
 
 	.coreq-pill {

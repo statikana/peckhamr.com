@@ -13,6 +13,56 @@ export type CourseStatus =
 export type FlowchartMode = 'full' | 'track' | 'course' | 'custom';
 export type FlowchartDirection = 'TD' | 'LR' | 'TB' | 'BT' | 'RL';
 
+export type RequirementRuleKind = 'required_all' | 'choose_n' | 'min_credits' | 'capstone';
+
+export interface RequirementRule {
+	id: string;
+	label: string;
+	kind: RequirementRuleKind;
+	courses: string[];
+	required_count?: number | null;
+	required_credits?: number | null;
+	min_grade?: string;
+	note?: string;
+	rollover_note?: string;
+	concurrent_with?: string[];
+}
+
+export type CourseReasonKind =
+	| 'required'
+	| 'choose_n'
+	| 'min_credits'
+	| 'capstone'
+	| 'track'
+	| 'prereq_for'
+	| 'advisory_for'
+	| 'policy'
+	| 'advisory_missing';
+
+export type CourseNecessity =
+	| 'strictly_required'
+	| 'prereq_for_track'
+	| 'requirement_pool'
+	| 'senior_design_concurrent'
+	| 'slot_satisfied'
+	| 'advisory_only';
+
+export interface CourseReason {
+	kind: CourseReasonKind;
+	badge: string;
+	detail: string;
+	satisfied?: boolean;
+	satisfied_by?: string[];
+	min_grade?: string;
+	rollover_note?: string;
+}
+
+export interface CourseProvenance {
+	necessity: CourseNecessity;
+	necessity_label: string;
+	reasons: CourseReason[];
+}
+
 export interface TermSummary {
 	term_code: string;
 	descr: string;
@@ -33,6 +83,7 @@ export interface TrackSummary {
 	key: string;
 	label: string;
 	courses: string[];
+	course_notes?: Record<string, string>;
 }
 
 export interface ProgramDefinition {
@@ -45,6 +96,7 @@ export interface ProgramDefinition {
 	categories: CategorySummary[];
 	mde_courses: string[];
 	tracks: TrackSummary[];
+	requirement_rules?: RequirementRule[];
 }
 
 export interface CustomPrereqLink {
@@ -90,6 +142,7 @@ export interface CatalogBundle {
 	categories: CategorySummary[];
 	mde_courses: string[];
 	tracks: TrackSummary[];
+	requirement_rules?: RequirementRule[];
 	courses: Record<string, CourseData>;
 }
 
@@ -110,6 +163,21 @@ export interface CategoryProgress {
 	target_note: string;
 }
 
+export interface RuleProgress {
+	id: string;
+	label: string;
+	kind: RequirementRuleKind;
+	completed_courses: string[];
+	in_progress_courses: string[];
+	completed_credits: number;
+	projected_credits: number;
+	required_count: number | null;
+	required_credits: number | null;
+	satisfied_now: boolean;
+	satisfied_projected: boolean;
+	status_text: string;
+}
+
 export interface DegreeProgressReport {
 	completed: string[];
 	in_progress: string[];
@@ -121,6 +189,7 @@ export interface DegreeProgressReport {
 	mde_completed: string[];
 	senior_design_ready: boolean;
 	categories: CategoryProgress[];
+	rule_progress?: RuleProgress[];
 	courses: Record<string, CourseProgress>;
 }
 
@@ -185,6 +254,9 @@ export interface EligibleNextCourse {
 	standing_note: string;
 	status: 'eligible' | 'eligible_with_coreq';
 	needed_coreqs: string[];
+	necessity: CourseNecessity;
+	necessity_label: string;
+	reasons: CourseReason[];
 }
 
 export interface FlowchartRequest {
@@ -215,6 +287,7 @@ export interface FlowchartResponse {
 	graph: GraphJson;
 	progress: DegreeProgressReport;
 	eligible_next: EligibleNextCourse[];
+	course_reasons: Record<string, CourseProvenance>;
 }
 
 export interface BootstrapResponse {
