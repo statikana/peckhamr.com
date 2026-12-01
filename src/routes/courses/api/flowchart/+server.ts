@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { buildFlowchart } from '../../../../lib/courses/engine.ts';
+import { buildFlowchartAsync } from '../../../../lib/courses/engine.ts';
 import { tryProxyToUmflow } from '../../../../lib/courses/proxy.ts';
 import type { FlowchartRequest } from '../../../../lib/courses/types.ts';
 
@@ -20,7 +20,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (proxied) return proxied;
 
 	try {
-		const res = buildFlowchart(body);
+		const res = await buildFlowchartAsync(body, platform?.env?.ASSETS);
 		return json(res);
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : 'Failed to build flowchart';

@@ -1,9 +1,17 @@
-import catalogData from './catalog.json' with { type: 'json' };
+import {
+	loadCatalogIndex,
+	loadCatalogSlice,
+	loadProgramsPayload,
+	loadSubjectShard,
+	subjectOfCode,
+	type AssetsBindingLike
+} from './loader.ts';
 import type {
 	AtlasStats,
 	BootstrapResponse,
 	CatalogBundle,
 	CategoryProgress,
+	CompactCourseIndexEntry,
 	CourseData,
 	CourseNecessity,
 	CourseProgress,
@@ -32,8 +40,6 @@ import type {
 	UnlockEntry
 } from './types.ts';
 
-export const BUNDLE = catalogData as unknown as CatalogBundle;
-
 const CODE_RE = /^\s*([A-Za-z]+)\s*-?\s*(\d{3}[A-Za-z]?)\s*$/;
 
 export function normalizeCourseCode(code: string): string {
@@ -46,7 +52,7 @@ export function sanitizeNodeId(code: string): string {
 	return code.trim().replace(/[^A-Za-z0-9_]/g, '_');
 }
 
-export function getPrograms(bundle: CatalogBundle = BUNDLE): ProgramDefinition[] {
+export function getPrograms(bundle: CatalogBundle): ProgramDefinition[] {
 	if (bundle.programs && bundle.programs.length > 0) {
 		return bundle.programs;
 	}
@@ -67,8 +73,8 @@ export function getPrograms(bundle: CatalogBundle = BUNDLE): ProgramDefinition[]
 }
 
 export function resolveProgram(
-	programKey?: string | null,
-	bundle: CatalogBundle = BUNDLE
+	programKey: string | null | undefined,
+	bundle: CatalogBundle
 ): ProgramDefinition {
 	const list = getPrograms(bundle);
 	if (!programKey) {
@@ -83,10 +89,111 @@ export function resolveProgram(
 	return found;
 }
 
+/**
+ * Lightweight parser for UMich Atlas / Catalog prerequisite strings (e.g.
+ * "[(EECS 203 or MATH 465) and EECS 280; (C or better)]") so user-imported
+ * Atlas #course-props-data for non-CoE subjects hydrates into live graph edges.
+ */
+export function parsePrereqRawToExpr(raw: string): PrereqExpr | null {
+	if (!raw || /^\s*(none|no\s+prerequisites?)\s*\.?\s*$/i.test(raw)) return null;
+	let text = raw
+		.replace(/\[/g, '(')
+		.replace(/\]/g, ')')
+		.replace(/\b(no\s+credit\s+granted|not\s+open\s+to|fewer\s+than\s+two|minimum\s+grade|no\s+op\/f|enrollment\s+in)[^;.)]*/gi, ' ')
+		.replace(/\b(preceded\s+or\s+accompanied\s+by|accompanied\s+by|co-?req(?:uisite)?)\s*:?/gi, ' COREQ ')
+		.replace(/\bor(\d{3})\b/gi, 'or $1');
+
+	// Tokenize into LPAREN, RPAREN, AND, OR, COREQ, COURSE
+	type Tok = { kind: 'lp' | 'rp' | 'and' | 'or' | 'coreq' | 'course'; val: string };
+	const tokens: Tok[] = [];
+	let lastSubj = '';
+	const re = /(\(|\)|;|,|\band\b|\bor\b|\bCOREQ\b|\b([A-Z]{2,8})\s*-?\s*(\d{3}[A-Z]?)\b|\b(\d{3}[A-Z]?)\b)/gi;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(text)) !== null) {
+		const full = m[0];
+		const low = full.toLowerCase();
+		if (full === '(') tokens.push({ kind: 'lp', val: '(' });
+		else if (full === ')') tokens.push({ kind: 'rp', val: ')' });
+		else if (low === 'and' || full === ';' || full === ',') tokens.push({ kind: 'and', val: 'AND' });
+		else if (low === 'or') tokens.push({ kind: 'or', val: 'OR' });
+		else if (low === 'coreq') tokens.push({ kind: 'coreq', val: 'COREQ' });
+		else if (m[2] && m[3]) {
+			const subj = m[2].toUpperCase();
+			if (!['AND', 'OR', 'FOR', 'THE', 'WITH', 'FROM', 'COREQ'].includes(subj)) {
+				lastSubj = subj;
+				tokens.push({ kind: 'course', val: `${subj} ${m[3].toUpperCase()}` });
+			}
+		} else if (m[4] && lastSubj) {
+			tokens.push({ kind: 'course', val: `${lastSubj} ${m[4].toUpperCase()}` });
+		}
+	}
+
+	if (!tokens.some((t) => t.kind === 'course')) return null;
+
+	let idx = 0;
+	let coreqActive = false;
+
+	const parseOr = (): PrereqExpr | null => {
+		const parts: PrereqExpr[] = [];
+		const first = parseAnd();
+		if (first) parts.push(first);
+		while (idx < tokens.length && tokens[idx].kind === 'or') {
+			idx++;
+			const next = parseAnd();
+			if (next) parts.push(next);
+		}
+		if (parts.length === 0) return null;
+		return parts.length === 1 ? parts[0] : { type: 'or', children: parts };
+	};
+
+	const parseAnd = (): PrereqExpr | null => {
+		const parts: PrereqExpr[] = [];
+		const first = parseAtom();
+		if (first) parts.push(first);
+		while (idx < tokens.length && tokens[idx].kind === 'and') {
+			idx++;
+			if (idx < tokens.length && (tokens[idx].kind === 'or' || tokens[idx].kind === 'rp')) {
+				break;
+			}
+			const next = parseAtom();
+			if (next) parts.push(next);
+		}
+		if (parts.length === 0) return null;
+		return parts.length === 1 ? parts[0] : { type: 'and', children: parts };
+	};
+
+	const parseAtom = (): PrereqExpr | null => {
+		let localCoreq = coreqActive;
+		while (idx < tokens.length && (tokens[idx].kind === 'coreq' || tokens[idx].kind === 'and')) {
+			if (tokens[idx].kind === 'coreq') localCoreq = true;
+			idx++;
+		}
+		if (idx >= tokens.length) return null;
+		const tok = tokens[idx];
+		if (tok.kind === 'lp') {
+			idx++;
+			const prev = coreqActive;
+			coreqActive = localCoreq;
+			const inner = parseOr();
+			coreqActive = prev;
+			if (idx < tokens.length && tokens[idx].kind === 'rp') idx++;
+			return inner;
+		}
+		if (tok.kind === 'course') {
+			idx++;
+			return { type: 'course', code: tok.val, coreq: localCoreq };
+		}
+		return null;
+	};
+
+	return parseOr();
+}
+
 function projectCourseForProgram(
 	raw: CourseData,
 	prog: ProgramDefinition,
-	customLinks?: CustomPrereqLink[]
+	customLinks?: CustomPrereqLink[],
+	atlasOverride?: AtlasStats | null
 ): CourseData {
 	const cat = prog.categories.find((c) => c.courses.includes(raw.code)) ?? null;
 	const isMde = prog.mde_courses.includes(raw.code);
@@ -94,10 +201,31 @@ function projectCourseForProgram(
 	if (isMde) styleClass = 'mde';
 	else if (cat) styleClass = cat.style_class;
 
+	let title = raw.title;
+	let credits = raw.credits;
+	let description = raw.description;
+	let enforcedRaw = raw.enforced_raw;
+	let advisoryRaw = raw.advisory_raw;
 	let enforced = raw.enforced;
 	let advisory = raw.advisory;
 	let enforcedText = raw.enforced_text;
 	let advisoryText = raw.advisory_text;
+
+	if (atlasOverride) {
+		if (!title && atlasOverride.title) title = atlasOverride.title;
+		if (!credits && atlasOverride.credits) credits = atlasOverride.credits;
+		if (!description && atlasOverride.description) description = atlasOverride.description;
+		if (!enforced && atlasOverride.enforced_raw) {
+			enforcedRaw = atlasOverride.enforced_raw;
+			enforced = parsePrereqRawToExpr(atlasOverride.enforced_raw);
+			enforcedText = formatExprHuman(enforced);
+		}
+		if (!advisory && atlasOverride.advisory_raw) {
+			advisoryRaw = atlasOverride.advisory_raw;
+			advisory = parsePrereqRawToExpr(atlasOverride.advisory_raw);
+			advisoryText = formatExprHuman(advisory);
+		}
+	}
 
 	if (customLinks && customLinks.length > 0) {
 		const extraEnf: PrereqExpr[] = customLinks
@@ -119,6 +247,11 @@ function projectCourseForProgram(
 
 	return {
 		...raw,
+		title,
+		credits,
+		description,
+		enforced_raw: enforcedRaw,
+		advisory_raw: advisoryRaw,
 		category_key: cat ? cat.key : null,
 		category_label: cat ? cat.label : null,
 		style_class: styleClass,
@@ -207,13 +340,15 @@ function getCourse(
 	bundle: CatalogBundle,
 	prog: ProgramDefinition,
 	code: string,
-	customPrereqs?: Record<string, CustomPrereqLink[]>
+	customPrereqs?: Record<string, CustomPrereqLink[]>,
+	atlasOverrides?: Record<string, AtlasStats>
 ): CourseData {
 	const norm = normalizeCourseCode(code);
 	const base = bundle.courses[norm] ?? {
 		code: norm,
 		title: '',
 		credits: '',
+		school: '',
 		description: '',
 		category_key: null,
 		category_label: null,
@@ -229,7 +364,7 @@ function getCourse(
 		advisory_text: '',
 		unlocks: []
 	};
-	return projectCourseForProgram(base, prog, customPrereqs?.[norm]);
+	return projectCourseForProgram(base, prog, customPrereqs?.[norm], atlasOverrides?.[norm]);
 }
 
 function parseCreditNum(credits: string): number {
@@ -317,10 +452,11 @@ function evalExpr(
 export function evaluateProgress(
 	completedList: string[],
 	inProgressList: string[] = [],
-	targetCodes?: Set<string>,
-	programKey?: string | null,
-	customPrereqs?: Record<string, CustomPrereqLink[]>,
-	bundle: CatalogBundle = BUNDLE
+	targetCodes: Set<string> | undefined,
+	programKey: string | null | undefined,
+	customPrereqs: Record<string, CustomPrereqLink[]> | undefined,
+	bundle: CatalogBundle,
+	atlasOverrides?: Record<string, AtlasStats>
 ): DegreeProgressReport {
 	const prog = resolveProgram(programKey, bundle);
 	const completed = new Set(completedList.map(normalizeCourseCode).filter(Boolean));
@@ -346,7 +482,7 @@ export function evaluateProgress(
 			courses[code] = { code, status: 'in_progress', missing_enforced: '', needed_coreqs: [] };
 			continue;
 		}
-		const rec = getCourse(bundle, prog, code, customPrereqs);
+		const rec = getCourse(bundle, prog, code, customPrereqs, atlasOverrides);
 		const res = evalExpr(rec.enforced, completed, inProgress);
 		if (res.strictOk) {
 			courses[code] = { code, status: 'eligible', missing_enforced: '', needed_coreqs: [] };
@@ -368,11 +504,11 @@ export function evaluateProgress(
 	}
 
 	const creditsCompleted = [...completed].reduce(
-		(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits),
+		(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c, customPrereqs, atlasOverrides).credits),
 		0
 	);
 	const creditsInProgress = [...inProgress].reduce(
-		(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits),
+		(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c, customPrereqs, atlasOverrides).credits),
 		0
 	);
 
@@ -382,7 +518,10 @@ export function evaluateProgress(
 	const categories: CategoryProgress[] = prog.categories.map((cat) => {
 		const done = cat.courses.filter((c) => completed.has(c)).sort();
 		const inProg = cat.courses.filter((c) => inProgress.has(c)).sort();
-		const doneCr = done.reduce((acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits), 0);
+		const doneCr = done.reduce(
+			(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c, customPrereqs, atlasOverrides).credits),
+			0
+		);
 		let targetNote = '';
 		if (cat.courses.includes('EECS 400') && cat.courses.includes('TCHNCLCM 496')) {
 			const has400 = completed.has('EECS 400') || completed.has('EECS 496');
@@ -755,7 +894,8 @@ function collectCourseRefsWithCoreq(
 
 function buildDependentsIndex(
 	bundle: CatalogBundle,
-	customPrereqs?: Record<string, CustomPrereqLink[]>
+	customPrereqs?: Record<string, CustomPrereqLink[]>,
+	atlasOverrides?: Record<string, AtlasStats>
 ): DependentsIndex {
 	const enfMap = new Map<string, Map<string, boolean>>();
 	const advMap = new Map<string, Map<string, boolean>>();
@@ -777,10 +917,13 @@ function buildDependentsIndex(
 	};
 
 	for (const rec of Object.values(bundle.courses)) {
-		for (const [src, coreq] of collectCourseRefsWithCoreq(rec.enforced).entries()) {
+		const ao = atlasOverrides?.[rec.code];
+		const enf = rec.enforced ?? (ao?.enforced_raw ? parsePrereqRawToExpr(ao.enforced_raw) : null);
+		const adv = rec.advisory ?? (ao?.advisory_raw ? parsePrereqRawToExpr(ao.advisory_raw) : null);
+		for (const [src, coreq] of collectCourseRefsWithCoreq(enf).entries()) {
 			addEdge(enfMap, src, rec.code, coreq);
 		}
-		for (const [src, coreq] of collectCourseRefsWithCoreq(rec.advisory).entries()) {
+		for (const [src, coreq] of collectCourseRefsWithCoreq(adv).entries()) {
 			addEdge(advMap, src, rec.code, coreq);
 		}
 		const extra = customPrereqs?.[rec.code];
@@ -1493,8 +1636,8 @@ function computeCourseProvenance(code: string, ctx: ProvenanceContext): CoursePr
 }
 
 export function getBootstrap(
-	programKey?: string | null,
-	bundle: CatalogBundle = BUNDLE
+	programKey: string | null | undefined,
+	bundle: CatalogBundle
 ): BootstrapResponse {
 	const programs = getPrograms(bundle);
 	const prog = resolveProgram(programKey, bundle);
@@ -1511,6 +1654,7 @@ export function getBootstrap(
 				code: c.code,
 				title: c.title,
 				credits: c.credits,
+				school: c.school ?? '',
 				category_key: c.category_key,
 				style_class: c.style_class,
 				is_mde: c.is_mde,
@@ -1523,7 +1667,9 @@ export function getBootstrap(
 		programs,
 		program: prog,
 		terms: bundle.terms,
+		schools: [],
 		subjects: [...subjectSet].sort(),
+		total_courses: courses.length,
 		categories: prog.categories,
 		mde_courses: prog.mde_courses,
 		tracks: prog.tracks,
@@ -1536,16 +1682,18 @@ export function searchCourses(
 	params: {
 		program?: string | null;
 		q?: string;
+		school?: string;
 		subject?: string;
 		offered?: string;
 		category?: string;
 		limit?: number;
 	},
-	bundle: CatalogBundle = BUNDLE
+	bundle: CatalogBundle
 ): CourseData[] {
 	const prog = resolveProgram(params.program, bundle);
 	const qNorm = (params.q ?? '').trim().toLowerCase();
 	const qCompact = qNorm.replace(/\s+/g, '');
+	const schoolNorm = (params.school ?? '').trim().toUpperCase();
 	const subjNorm = (params.subject ?? '').trim().toUpperCase();
 	const offNorm = (params.offered ?? '').trim().toUpperCase();
 	const catNorm = (params.category ?? '').trim().toLowerCase();
@@ -1554,6 +1702,7 @@ export function searchCourses(
 	const scored: Array<[number, string, CourseData]> = [];
 	for (const raw of Object.values(bundle.courses)) {
 		const rec = projectCourseForProgram(raw, prog);
+		if (schoolNorm && (rec.school ?? '').toUpperCase() !== schoolNorm) continue;
 		if (subjNorm && !rec.code.startsWith(`${subjNorm} `)) continue;
 		if (offNorm && !rec.offered_terms.some((t) => t.toUpperCase() === offNorm)) continue;
 		if (catNorm) {
@@ -1577,8 +1726,7 @@ export function searchCourses(
 				codeCompact.includes(qCompact)
 			) {
 				rank = 1;
-			}
-			else if (titleL.includes(qNorm)) rank = 2;
+			} else if (titleL.includes(qNorm)) rank = 2;
 			else if (rec.description.toLowerCase().includes(qNorm)) rank = 3;
 			else continue;
 		} else {
@@ -1593,20 +1741,21 @@ export function searchCourses(
 
 export function getCourseDetail(
 	code: string,
-	programKey?: string | null,
-	bundle: CatalogBundle = BUNDLE,
-	trackKey?: string | null
+	programKey: string | null | undefined,
+	bundle: CatalogBundle,
+	trackKey?: string | null,
+	atlasOverrides?: Record<string, AtlasStats>
 ): CourseData | null {
 	const prog = resolveProgram(programKey, bundle);
 	const norm = normalizeCourseCode(code);
 	const raw = bundle.courses[norm];
 	if (!raw) return null;
-	const projected = projectCourseForProgram(raw, prog);
+	const projected = projectCourseForProgram(raw, prog, undefined, atlasOverrides?.[norm]);
 	const refTrack =
 		(trackKey ? prog.tracks.find((t) => t.key === trackKey.trim().toLowerCase()) : null) ??
 		prog.tracks[0] ??
 		null;
-	const depsIndex = buildDependentsIndex(bundle);
+	const depsIndex = buildDependentsIndex(bundle, undefined, atlasOverrides);
 	const majorCourseSet = getMajorCourseSet(prog);
 	return {
 		...projected,
@@ -1688,10 +1837,15 @@ function classDefsForTheme(theme: 'light' | 'dark'): string[] {
 
 export function buildFlowchart(
 	req: FlowchartRequest,
-	bundle: CatalogBundle = BUNDLE
+	bundle: CatalogBundle
 ): FlowchartResponse {
 	const prog = resolveProgram(req.program, bundle);
 	const customPrereqs = req.custom_prereqs;
+	const normalizedAtlasOverrides: Record<string, AtlasStats> | undefined = req.atlas_overrides
+		? Object.fromEntries(
+				Object.entries(req.atlas_overrides).map(([k, v]) => [normalizeCourseCode(k), v])
+			)
+		: undefined;
 	const includeAdvisory = req.include_advisory ?? true;
 	const includeUnlocks = req.include_unlocks ?? false;
 	const direction: FlowchartDirection = req.direction ?? 'TD';
@@ -1728,7 +1882,7 @@ export function buildFlowchart(
 	} else if (req.mode === 'course') {
 		if (!req.course) throw new Error('Missing course code');
 		const norm = normalizeCourseCode(req.course);
-		if (!bundle.courses[norm] && !customPrereqs?.[norm]) {
+		if (!bundle.courses[norm] && !customPrereqs?.[norm] && !normalizedAtlasOverrides?.[norm]) {
 			throw new Error(`Course "${norm}" not found`);
 		}
 		title = `${norm}${includeUnlocks ? ' (Prerequisites & Unlocks)' : ' — Prerequisite Path'}`;
@@ -1763,7 +1917,7 @@ export function buildFlowchart(
 			continue;
 		}
 
-		const rec = getCourse(bundle, prog, cur, customPrereqs);
+		const rec = getCourse(bundle, prog, cur, customPrereqs, normalizedAtlasOverrides);
 		const enf = narrowPreferredOr(rec.enforced, preferredScope);
 		const adv = includeAdvisory ? narrowPreferredOr(rec.advisory, preferredScope) : null;
 		enforcedMap.set(cur, enf);
@@ -1781,11 +1935,11 @@ export function buildFlowchart(
 
 	if (includeUnlocks && (req.mode === 'course' || req.mode === 'custom')) {
 		for (const seed of [...seeds].sort()) {
-			const rec = getCourse(bundle, prog, seed, customPrereqs);
+			const rec = getCourse(bundle, prog, seed, customPrereqs, normalizedAtlasOverrides);
 			for (const ucode of rec.unlocks) {
 				if (!visited.has(ucode)) {
 					visited.add(ucode);
-					const urec = getCourse(bundle, prog, ucode, customPrereqs);
+					const urec = getCourse(bundle, prog, ucode, customPrereqs, normalizedAtlasOverrides);
 					const enf = urec.enforced;
 					const adv = includeAdvisory ? urec.advisory : null;
 					enforcedMap.set(ucode, enf);
@@ -1823,7 +1977,8 @@ export function buildFlowchart(
 		evalTargets,
 		prog.key,
 		customPrereqs,
-		bundle
+		bundle,
+		normalizedAtlasOverrides
 	);
 
 	// Next-semester projection: assume all current in-progress classes are passed
@@ -1834,7 +1989,8 @@ export function buildFlowchart(
 		evalTargets,
 		prog.key,
 		customPrereqs,
-		bundle
+		bundle,
+		normalizedAtlasOverrides
 	);
 
 	const ruleProgressMap = new Map<string, RuleProgress>();
@@ -1881,7 +2037,7 @@ export function buildFlowchart(
 	// have their prerequisite expressions loaded before we snapshot fullEnforcedMap.
 	for (const code of eligibleCandidates) {
 		if (!enforcedMap.has(code)) {
-			const rec = getCourse(bundle, prog, code, customPrereqs);
+			const rec = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
 			enforcedMap.set(code, narrowPreferredOr(rec.enforced, preferredScope));
 			advisoryMap.set(code, includeAdvisory ? narrowPreferredOr(rec.advisory, preferredScope) : null);
 		}
@@ -1900,7 +2056,7 @@ export function buildFlowchart(
 		if (!proj || (proj.status !== 'eligible' && proj.status !== 'eligible_with_coreq')) {
 			continue;
 		}
-		const rec = getCourse(bundle, prog, code, customPrereqs);
+		const rec = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
 		if (
 			nextTerm &&
 			!rec.offered_terms.some((t) => t.toUpperCase() === nextTerm)
@@ -1914,7 +2070,7 @@ export function buildFlowchart(
 	const neededChain = computeNeededPrereqChain(seeds, fullEnforcedMap, projectedSet);
 
 	const majorCourseSet = getMajorCourseSet(prog);
-	const depsIndex = buildDependentsIndex(bundle, customPrereqs);
+	const depsIndex = buildDependentsIndex(bundle, customPrereqs, normalizedAtlasOverrides);
 	const enforcedDependentsByCourse = buildEnforcedDependentsIndex(depsIndex);
 	let refTrack: TrackSummary | null = activeTrack;
 	if (!refTrack && req.track) {
@@ -1927,11 +2083,6 @@ export function buildFlowchart(
 	const customUnlockScope = req.mode === 'custom' && targetCourses.size > 0 ? targetCourses : null;
 	const customUnlockLabel =
 		req.mode === 'custom' ? (req.custom_title?.trim() || 'Custom Plan') : null;
-	const normalizedAtlasOverrides: Record<string, AtlasStats> | undefined = req.atlas_overrides
-		? Object.fromEntries(
-				Object.entries(req.atlas_overrides).map(([k, v]) => [normalizeCourseCode(k), v])
-			)
-		: undefined;
 
 	const provenanceCtx: ProvenanceContext = {
 		prog,
@@ -2126,12 +2277,14 @@ export function buildFlowchart(
 		const placed = new Set<string>();
 		for (const cat of prog.categories) {
 			const catCodes = sortedCodes.filter(
-				(code) => getCourse(bundle, prog, code, customPrereqs).category_key === cat.key
+				(code) =>
+					getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides).category_key ===
+					cat.key
 			);
 			if (catCodes.length === 0) continue;
 			lines.push(`    subgraph ${cat.key}["${escapeLabel(cat.label)}"]`);
 			for (const code of catCodes) {
-				const c = getCourse(bundle, prog, code, customPrereqs);
+				const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
 				const nid = sanitizeNodeId(code);
 				const p = overlay?.[code];
 				lines.push(`        ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
@@ -2144,7 +2297,7 @@ export function buildFlowchart(
 		if (remaining.length > 0) {
 			lines.push('    subgraph external["Additional / External Courses"]');
 			for (const code of remaining) {
-				const c = getCourse(bundle, prog, code, customPrereqs);
+				const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
 				const nid = sanitizeNodeId(code);
 				const p = overlay?.[code];
 				lines.push(`        ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
@@ -2158,7 +2311,7 @@ export function buildFlowchart(
 		}
 	} else {
 		for (const code of sortedCodes) {
-			const c = getCourse(bundle, prog, code, customPrereqs);
+			const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
 			const nid = sanitizeNodeId(code);
 			const p = overlay?.[code];
 			lines.push(`    ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
@@ -2166,7 +2319,7 @@ export function buildFlowchart(
 	}
 
 	for (const code of sortedCodes) {
-		const c = getCourse(bundle, prog, code, customPrereqs);
+		const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
 		const p = fullProgress.courses[code];
 		nodes.push({
 			id: sanitizeNodeId(code),
@@ -2347,4 +2500,316 @@ function filterExprToAllowed(expr: PrereqExpr | null, allowed: Set<string>): Pre
 	if (kept.length === 0) return null;
 	if (kept.length === 1) return kept[0];
 	return { type: expr.type, children: kept };
+}
+
+function projectCompactEntry(entry: CompactCourseIndexEntry, prog: ProgramDefinition): CourseData {
+	const cat = prog.categories.find((c) => c.courses.includes(entry.c)) ?? null;
+	const isMde = prog.mde_courses.includes(entry.c);
+	let styleClass = 'otherCourse';
+	if (isMde) styleClass = 'mde';
+	else if (cat) styleClass = cat.style_class;
+	return {
+		code: entry.c,
+		title: entry.t,
+		credits: entry.cr,
+		school: entry.sc,
+		description: '',
+		category_key: cat ? cat.key : null,
+		category_label: cat ? cat.label : null,
+		style_class: styleClass,
+		is_mde: isMde,
+		offered_terms: entry.tm,
+		standing_note: '',
+		enforced_raw: '',
+		advisory_raw: '',
+		enforced: null,
+		advisory: null,
+		enforced_text: '',
+		advisory_text: '',
+		unlocks: [],
+		enrollment_capacity: entry.cap ?? 0,
+		enrollment_total: 0,
+		wait_total: 0
+	};
+}
+
+export function searchIndexCourses(
+	params: {
+		q?: string;
+		school?: string;
+		subject?: string;
+		offered?: string;
+		category?: string;
+		limit?: number;
+	},
+	index: CompactCourseIndexEntry[],
+	prog: ProgramDefinition
+): CompactCourseIndexEntry[] {
+	const qNorm = (params.q ?? '').trim().toLowerCase();
+	const qCompact = qNorm.replace(/\s+/g, '');
+	const schoolNorm = (params.school ?? '').trim().toUpperCase();
+	const subjNorm = (params.subject ?? '').trim().toUpperCase();
+	const offNorm = (params.offered ?? '').trim().toUpperCase();
+	const catNorm = (params.category ?? '').trim().toLowerCase();
+	const limit = params.limit ?? 60;
+
+	const mdeSet = new Set(prog.mde_courses);
+	const catByCode = new Map<string, string>();
+	for (const cat of prog.categories) {
+		for (const c of cat.courses) {
+			if (!catByCode.has(c)) catByCode.set(c, cat.key);
+		}
+	}
+
+	const scored: Array<[number, string, CompactCourseIndexEntry]> = [];
+	for (const entry of index) {
+		if (schoolNorm && entry.sc.toUpperCase() !== schoolNorm) continue;
+		if (subjNorm && !entry.c.startsWith(`${subjNorm} `)) continue;
+		if (offNorm && !entry.tm.some((t) => t.toUpperCase() === offNorm)) continue;
+		if (catNorm) {
+			if (catNorm === 'mde' || catNorm === 'capstone') {
+				if (!mdeSet.has(entry.c)) continue;
+			} else if ((catByCode.get(entry.c) ?? '').toLowerCase() !== catNorm) {
+				continue;
+			}
+		}
+
+		let rank = 3;
+		if (qNorm) {
+			const codeL = entry.c.toLowerCase();
+			const codeCompact = codeL.replace(/\s+/g, '');
+			const titleL = entry.t.toLowerCase();
+			if (codeL === qNorm || codeCompact === qCompact) rank = 0;
+			else if (
+				codeL.startsWith(qNorm) ||
+				codeCompact.startsWith(qCompact) ||
+				codeL.includes(qNorm) ||
+				codeCompact.includes(qCompact)
+			) {
+				rank = 1;
+			} else if (titleL.includes(qNorm)) {
+				rank = 2;
+			} else {
+				continue;
+			}
+		} else {
+			rank = catByCode.has(entry.c) ? 0 : entry.p ? 1 : 2;
+		}
+		scored.push([rank, entry.c, entry]);
+	}
+
+	scored.sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1].localeCompare(b[1])));
+	return scored.slice(0, limit).map((x) => x[2]);
+}
+
+export async function getBootstrapAsync(
+	programKey?: string | null,
+	assets?: AssetsBindingLike | null
+): Promise<BootstrapResponse> {
+	const [progs, index] = await Promise.all([
+		loadProgramsPayload(assets),
+		loadCatalogIndex(assets)
+	]);
+	const list = progs.programs;
+	let prog: ProgramDefinition;
+	if (!programKey) {
+		prog = list.find((p) => p.key === progs.default_program) ?? list[0];
+	} else {
+		const key = programKey.trim().toLowerCase();
+		const found = list.find((p) => p.key === key);
+		if (!found) {
+			throw new Error(`Unknown program "${programKey}"`);
+		}
+		prog = found;
+	}
+
+	const activeSubjects = new Set<string>();
+	const activeCodes = new Set<string>();
+	for (const cat of prog.categories) {
+		for (const c of cat.courses) {
+			activeCodes.add(c);
+			activeSubjects.add(subjectOfCode(c));
+		}
+	}
+	for (const r of prog.requirement_rules ?? []) {
+		for (const c of r.courses) {
+			activeCodes.add(c);
+			activeSubjects.add(subjectOfCode(c));
+		}
+	}
+	for (const t of prog.tracks) {
+		for (const c of t.courses) {
+			activeCodes.add(c);
+			activeSubjects.add(subjectOfCode(c));
+		}
+	}
+
+	const subjectSet = new Set<string>();
+	const catByCode = new Map<string, { key: string; style_class: string }>();
+	for (const cat of prog.categories) {
+		for (const c of cat.courses) {
+			if (!catByCode.has(c)) catByCode.set(c, { key: cat.key, style_class: cat.style_class });
+		}
+	}
+	const mdeSet = new Set(prog.mde_courses);
+
+	const courses: BootstrapResponse['courses'] = [];
+	for (const entry of index) {
+		const subj = subjectOfCode(entry.c);
+		if (subj) subjectSet.add(subj);
+		if (!activeCodes.has(entry.c) && !activeSubjects.has(subj)) continue;
+		const cat = catByCode.get(entry.c) ?? null;
+		const isMde = mdeSet.has(entry.c);
+		courses.push({
+			code: entry.c,
+			title: entry.t,
+			credits: entry.cr,
+			school: entry.sc,
+			category_key: cat ? cat.key : null,
+			style_class: isMde ? 'mde' : (cat ? cat.style_class : 'otherCourse'),
+			is_mde: isMde,
+			offered_terms: entry.tm
+		});
+	}
+
+	return {
+		default_program: progs.default_program,
+		programs: progs.programs,
+		program: prog,
+		terms: progs.terms,
+		schools: progs.schools,
+		subjects: [...subjectSet].sort(),
+		total_courses: index.length,
+		categories: prog.categories,
+		mde_courses: prog.mde_courses,
+		tracks: prog.tracks,
+		sync_meta: progs.sync_meta,
+		courses
+	};
+}
+
+export async function searchCoursesAsync(
+	params: {
+		program?: string | null;
+		q?: string;
+		school?: string;
+		subject?: string;
+		offered?: string;
+		category?: string;
+		limit?: number;
+	},
+	assets?: AssetsBindingLike | null
+): Promise<CourseData[]> {
+	const [progs, index] = await Promise.all([
+		loadProgramsPayload(assets),
+		loadCatalogIndex(assets)
+	]);
+	const list = progs.programs;
+	const prog = params.program
+		? (list.find((p) => p.key === params.program!.trim().toLowerCase()) ?? list[0])
+		: (list.find((p) => p.key === progs.default_program) ?? list[0]);
+
+	const hits = searchIndexCourses(params, index, prog);
+	const distinctSubjects = [...new Set(hits.map((h) => subjectOfCode(h.c)))];
+
+	// Hydrate full shard metadata when the result set spans a modest number of subjects
+	if (distinctSubjects.length > 0 && distinctSubjects.length <= 12) {
+		const shards = await Promise.all(distinctSubjects.map((s) => loadSubjectShard(s, assets)));
+		const merged: Record<string, CourseData> = {};
+		for (const shard of shards) {
+			Object.assign(merged, shard);
+		}
+		return hits.map((h) =>
+			merged[h.c] ? projectCourseForProgram(merged[h.c], prog) : projectCompactEntry(h, prog)
+		);
+	}
+
+	return hits.map((h) => projectCompactEntry(h, prog));
+}
+
+export async function getCourseDetailAsync(
+	code: string,
+	programKey?: string | null,
+	trackKey?: string | null,
+	assets?: AssetsBindingLike | null,
+	atlasOverrides?: Record<string, AtlasStats>
+): Promise<CourseData | null> {
+	const norm = normalizeCourseCode(code);
+	const bundle = await loadCatalogSlice({
+		programKey,
+		seedCodes: [norm],
+		assets
+	});
+	return getCourseDetail(norm, programKey, bundle, trackKey, atlasOverrides);
+}
+
+export async function buildFlowchartAsync(
+	req: FlowchartRequest,
+	assets?: AssetsBindingLike | null
+): Promise<FlowchartResponse> {
+	const seedCodes: string[] = [];
+	if (req.course) seedCodes.push(normalizeCourseCode(req.course));
+	if (req.courses) {
+		for (const c of req.courses) seedCodes.push(normalizeCourseCode(c));
+	}
+	if (req.completed) {
+		for (const c of req.completed) seedCodes.push(normalizeCourseCode(c));
+	}
+	if (req.in_progress) {
+		for (const c of req.in_progress) seedCodes.push(normalizeCourseCode(c));
+	}
+	if (req.atlas_overrides) {
+		for (const [k, v] of Object.entries(req.atlas_overrides)) {
+			seedCodes.push(normalizeCourseCode(k));
+			if (v.enforced_raw) {
+				for (const ref of referencedCourses(parsePrereqRawToExpr(v.enforced_raw))) {
+					seedCodes.push(ref);
+				}
+			}
+			if (v.advisory_raw) {
+				for (const ref of referencedCourses(parsePrereqRawToExpr(v.advisory_raw))) {
+					seedCodes.push(ref);
+				}
+			}
+		}
+	}
+
+	const bundle = await loadCatalogSlice({
+		programKey: req.program,
+		seedCodes,
+		customPrereqs: req.custom_prereqs,
+		assets
+	});
+	return buildFlowchart(req, bundle);
+}
+
+export async function evaluateProgressAsync(
+	completedList: string[],
+	inProgressList: string[] = [],
+	targetCodes?: Set<string>,
+	programKey?: string | null,
+	customPrereqs?: Record<string, CustomPrereqLink[]>,
+	assets?: AssetsBindingLike | null,
+	atlasOverrides?: Record<string, AtlasStats>
+): Promise<DegreeProgressReport> {
+	const seedCodes = [
+		...completedList,
+		...inProgressList,
+		...(targetCodes ? [...targetCodes] : [])
+	].map(normalizeCourseCode);
+	const bundle = await loadCatalogSlice({
+		programKey,
+		seedCodes,
+		customPrereqs,
+		assets
+	});
+	return evaluateProgress(
+		completedList,
+		inProgressList,
+		targetCodes,
+		programKey,
+		customPrereqs,
+		bundle,
+		atlasOverrides
+	);
 }

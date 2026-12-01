@@ -1,57 +1,102 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	buildFlowchart,
-	evaluateProgress,
-	getBootstrap,
-	getCourseDetail,
-	searchCourses
+	buildFlowchartAsync,
+	evaluateProgressAsync,
+	getBootstrapAsync,
+	getCourseDetailAsync,
+	parsePrereqRawToExpr,
+	searchCoursesAsync
 } from './engine.ts';
 
-describe('courses engine (multi-major umflow bundle)', () => {
-	it('loads all 9 UMich programs across CoE, LSA, SI, and Ross', () => {
-		const boot = getBootstrap();
+describe('courses engine (sharded full-UMich catalog)', () => {
+	it('loads all 9 UMich programs plus all 23 Ann Arbor schools & full catalog index', async () => {
+		const boot = await getBootstrapAsync();
 		const keys = new Set(boot.programs.map((p) => p.key));
 		for (const expected of ['ce', 'cs_lsa', 'cs_eng', 'ds_lsa', 'ee', 'math', 'econ', 'si', 'ross_bba']) {
 			assert.ok(keys.has(expected), `missing program ${expected}`);
 		}
-		assert.ok(boot.courses.length >= 1500);
+		assert.ok(boot.schools.length >= 20, `Expected >=20 UMich schools, got ${boot.schools.length}`);
+		assert.ok(boot.total_courses >= 8000, `Expected >=8000 indexed courses, got ${boot.total_courses}`);
+		assert.ok(boot.subjects.length >= 250, `Expected >=250 UMich subjects, got ${boot.subjects.length}`);
 		assert.ok(boot.subjects.includes('ECON'));
 		assert.ok(boot.subjects.includes('SI'));
 		assert.ok(boot.subjects.includes('FIN'));
+		assert.ok(boot.subjects.includes('AEROSP'));
+		assert.ok(boot.subjects.includes('PSYCH'));
 	});
 
-	it('searches courses across subjects and retrieves detail drawer data', () => {
-		const hits = searchCourses({ q: 'quantum' });
+	it('searches courses across all 23 schools/subjects and retrieves detail drawer data', async () => {
+		const hits = await searchCoursesAsync({ q: 'quantum' });
 		assert.ok(hits.some((c) => c.code === 'EECS 479'));
 
-		const econHits = searchCourses({ subject: 'ECON', q: '401' });
+		const econHits = await searchCoursesAsync({ subject: 'ECON', q: '401' });
 		assert.ok(econHits.some((c) => c.code === 'ECON 401'));
 
-		const detail = getCourseDetail('eecs370', 'ce');
+		const aeroHits = await searchCoursesAsync({ school: 'ENG', subject: 'AEROSP', limit: 20 });
+		assert.ok(aeroHits.length > 0, 'Expected AEROSP courses under ENG');
+		assert.ok(aeroHits.every((c) => c.code.startsWith('AEROSP ')));
+
+		const psychHits = await searchCoursesAsync({ school: 'LSA', subject: 'PSYCH', q: '111' });
+		assert.ok(psychHits.some((c) => c.code === 'PSYCH 111'), 'Expected PSYCH 111 under LSA');
+
+		const detail = await getCourseDetailAsync('eecs370', 'ce');
 		assert.ok(detail);
 		assert.equal(detail.code, 'EECS 370');
 		assert.ok(detail.unlocks.includes('EECS 373'));
 	});
 
-	it('builds flowcharts for non-engineering majors (LSA Econ, Ross BBA, SI)', () => {
-		const econ = buildFlowchart({ program: 'econ', mode: 'track', track: 'econometrics' });
+	it('builds real prerequisite flowcharts for newly scraped CoE Bulletin departments (MECHENG, AEROSP, BIOMEDE)', async () => {
+		const me = await buildFlowchartAsync({ mode: 'course', course: 'MECHENG 240' });
+		assert.ok(me.mermaid.includes('MECHENG_240'));
+		assert.ok(me.graph.nodes.length >= 3, 'MECHENG 240 should expand its real CoE Bulletin prerequisites');
+
+		const aero = await buildFlowchartAsync({ mode: 'course', course: 'AEROSP 305' });
+		assert.ok(aero.mermaid.includes('AEROSP_305'));
+		assert.ok(aero.graph.nodes.length >= 3, 'AEROSP 305 should expand its real CoE Bulletin prerequisites');
+	});
+
+	it('hydrates non-CoE prerequisites and descriptions from Atlas #course-props-data overrides', async () => {
+		const expr = parsePrereqRawToExpr('[(PSYCH 111 or PSYCH 112) and STATS 250; (C or better)]');
+		assert.ok(expr);
+		assert.equal(expr.type, 'and');
+
+		const res = await buildFlowchartAsync({
+			mode: 'course',
+			course: 'PSYCH 240',
+			completed: ['PSYCH 111'],
+			atlas_overrides: {
+				'PSYCH 240': {
+					description: 'Introduction to Cognitive Psychology',
+					enforced_raw: 'PSYCH 111 or PSYCH 112',
+					credits: '4',
+					median_grade: 'A-'
+				}
+			}
+		});
+		assert.ok(res.mermaid.includes('PSYCH_111'), 'Atlas enforced_raw should expand PSYCH 111 node');
+		assert.ok(res.mermaid.includes('PSYCH_112'), 'Atlas enforced_raw should expand PSYCH 112 node');
+		assert.equal(res.progress.courses['PSYCH 240']?.status, 'eligible');
+	});
+
+	it('builds flowcharts for non-engineering majors (LSA Econ, Ross BBA, SI)', async () => {
+		const econ = await buildFlowchartAsync({ program: 'econ', mode: 'track', track: 'econometrics' });
 		assert.ok(econ.mermaid.includes('ECON_401'));
 		assert.ok(econ.mermaid.includes('ECON_452'));
 		assert.ok(econ.mermaid.includes('★ Seminar'));
 
-		const ross = buildFlowchart({ program: 'ross_bba', mode: 'track', track: 'finance' });
+		const ross = await buildFlowchartAsync({ program: 'ross_bba', mode: 'track', track: 'finance' });
 		assert.ok(ross.mermaid.includes('FIN_300'));
 		assert.ok(ross.mermaid.includes('ACC_300'));
 		assert.ok(ross.mermaid.includes('BA_453'));
 
-		const si = buildFlowchart({ program: 'si', mode: 'track', track: 'ux_design' });
+		const si = await buildFlowchartAsync({ program: 'si', mode: 'track', track: 'ux_design' });
 		assert.ok(si.mermaid.includes('SI_487'));
 		assert.ok(si.mermaid.includes('SI_339'));
 	});
 
-	it('supports custom user-defined prerequisite links for any course plan', () => {
-		const custom = buildFlowchart({
+	it('supports custom user-defined prerequisite links for any course plan', async () => {
+		const custom = await buildFlowchartAsync({
 			mode: 'custom',
 			custom_title: 'My Custom Minor',
 			courses: ['PSYCH 240'],
@@ -64,14 +109,14 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.equal(custom.progress.courses['PSYCH 240']?.status, 'eligible');
 	});
 
-	it('evaluates co-requisite eligibility accurately', () => {
-		const prog = evaluateProgress(['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 280']);
+	it('evaluates co-requisite eligibility accurately', async () => {
+		const prog = await evaluateProgressAsync(['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 280']);
 		assert.equal(prog.courses['EECS 215']?.status, 'eligible_with_coreq');
 		assert.deepEqual(prog.courses['EECS 215']?.needed_coreqs, ['PHYSICS 240']);
 	});
 
-	it('filters courses eligible next semester assuming current in-progress courses pass', () => {
-		const res = buildFlowchart({
+	it('filters courses eligible next semester assuming current in-progress courses pass', async () => {
+		const res = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'quantum',
@@ -82,22 +127,18 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		});
 
 		const eligibleCodes = new Set(res.eligible_next.map((c) => c.code));
-		// Passing EECS 280 + PHYSICS 240 unlocks EECS 370, EECS 215, EECS 270, MATH 216, MATH 214 for WN27
 		assert.ok(eligibleCodes.has('EECS 370'), 'EECS 370 should be eligible next semester');
 		assert.ok(eligibleCodes.has('EECS 215'), 'EECS 215 should be eligible next semester');
 		assert.ok(eligibleCodes.has('EECS 270'), 'EECS 270 should be eligible next semester');
-		// EECS 479 requires EECS 370, so still locked next semester
 		assert.ok(!eligibleCodes.has('EECS 479'), 'EECS 479 should still be locked');
-		// EECS 428 is only offered FA26, so filtered out when next_term=WN27
 		assert.ok(!eligibleCodes.has('EECS 428'), 'EECS 428 is FA26 only');
-		// Diagram contains EECS 370 highlighted as eligibleCourse and omits locked EECS 479
 		assert.ok(res.mermaid.includes('EECS_370'));
 		assert.ok(res.mermaid.includes('eligibleCourse'));
 		assert.ok(!res.mermaid.includes('EECS_479'));
 	});
 
-	it('explains exact requirement reasons, nuances, and satisfied slots for CE & Quantum track', () => {
-		const res = buildFlowchart({
+	it('explains exact requirement reasons, nuances, and satisfied slots for CE & Quantum track', async () => {
+		const res = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'quantum',
@@ -121,7 +162,6 @@ describe('courses engine (multi-major umflow bundle)', () => {
 
 		const byCode = new Map(res.eligible_next.map((c) => [c.code, c]));
 
-		// 1. EECS 370: strictly required CE core + enforced prereq for EECS 479 & EECS 470
 		const c370 = byCode.get('EECS 370');
 		assert.ok(c370, 'EECS 370 should be eligible');
 		assert.equal(c370.necessity, 'strictly_required');
@@ -131,8 +171,6 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			'EECS 370 should note it unlocks EECS 479 even when only_eligible_next trims locked nodes'
 		);
 
-		// 2. EECS 301: CE Prob & Stats (1 of 3) is ALREADY satisfied by STATS 412 (in progress),
-		//    AND its OR-prereq role for ECE 549 is already satisfied -> slot_satisfied!
 		const c301 = byCode.get('EECS 301');
 		if (c301) {
 			assert.equal(c301.necessity, 'slot_satisfied');
@@ -147,7 +185,6 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			);
 		}
 
-		// 3. EECS 400 / TCHNCLCM 496: Senior Design companions with concurrent MDE warning
 		const tc496 = res.course_reasons['TCHNCLCM 496'];
 		assert.ok(tc496);
 		assert.equal(tc496.necessity, 'senior_design_concurrent');
@@ -156,34 +193,30 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			'TCHNCLCM 496 should warn about concurrent MDE capstone requirement'
 		);
 
-		// 4. EECS 470: MDE Capstone (0/1) + Upper-Level CE (10 cr) + Quantum track note
 		const c470 = res.course_reasons['EECS 470'];
 		assert.ok(c470);
 		assert.ok(c470.reasons.some((r) => r.kind === 'capstone'));
 		assert.ok(c470.reasons.some((r) => r.kind === 'min_credits' && r.detail.includes('10')));
 		assert.ok(c470.reasons.some((r) => r.kind === 'track' && r.detail.includes('Quantum')));
 
-		// 5. MATH 214: Needed for Quantum Track (enforced prereq for ECE 549 + advisory for EECS 479) + Flex Tech pool
 		const m214 = res.course_reasons['MATH 214'];
 		assert.ok(m214);
 		assert.equal(m214.necessity, 'prereq_for_track');
 		assert.ok(m214.reasons.some((r) => r.kind === 'prereq_for' && r.detail.includes('ECE 549')));
 
-		// 6. EECS 428: Upper-Level CE (10 cr) + advisory prereq not yet done (MATH 216) + FA26 only
 		const c428 = res.course_reasons['EECS 428'];
 		assert.ok(c428);
 		assert.ok(c428.reasons.some((r) => r.kind === 'advisory_missing' && r.detail.includes('MATH 216')));
 		assert.ok(c428.reasons.some((r) => r.kind === 'policy' && r.badge.includes('FA26')));
 
-		// 7. Rule progress report accurately marks ce_prob_stats as projected satisfied
 		const probRule = res.progress.rule_progress?.find((r) => r.id === 'ce_prob_stats');
 		assert.ok(probRule);
 		assert.equal(probRule.satisfied_projected, true);
 		assert.ok(probRule.status_text.includes('STATS 412'));
 	});
 
-	it('identifies CE Core Electives rollover, advisory-only EECS 201, and non-engineering rules', () => {
-		const ceFull = buildFlowchart({
+	it('identifies CE Core Electives rollover, advisory-only EECS 201, and non-engineering rules', async () => {
+		const ceFull = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'full',
 			completed: ['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 203', 'EECS 280']
@@ -201,8 +234,7 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.equal(c201.necessity, 'advisory_only');
 		assert.ok(c201.reasons.some((r) => r.kind === 'advisory_for' && r.detail.includes('EECS 281')));
 
-		// Non-engineering major (Economics): ECON 251 satisfies Econometrics choice -> ECON 451 slot_satisfied
-		const econ = buildFlowchart({
+		const econ = await buildFlowchartAsync({
 			program: 'econ',
 			mode: 'full',
 			completed: ['MATH 115', 'ECON 101', 'ECON 102', 'STATS 250', 'ECON 251']
@@ -215,9 +247,8 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		);
 	});
 
-	it('always includes CE Core Electives (e.g. EECS 281) in Quantum & other tracks until 2 of 4 are satisfied', () => {
-		// 1. Quantum track with 0/2 Core Electives done -> EECS 281 is in both track graph & eligible_next
-		const q0 = buildFlowchart({
+	it('always includes CE Core Electives (e.g. EECS 281) in Quantum & other tracks until 2 of 4 are satisfied', async () => {
+		const q0 = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'quantum',
@@ -230,8 +261,7 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.equal(q281.necessity, 'requirement_pool');
 		assert.ok(q281.reasons.some((r) => r.kind === 'choose_n' && r.badge.includes('Choose 2 of 4')));
 
-		// 2. Embedded track (does NOT list EECS 281 in its track seeds) -> STILL includes EECS 281 in eligible_next!
-		const emb = buildFlowchart({
+		const emb = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'embedded',
@@ -244,8 +274,7 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			'Embedded track must also surface EECS 281 as an eligible CE Core Elective when < 2/2 done'
 		);
 
-		// 3. Once 2 of 4 Core Electives (EECS 281 + EECS 373) are completed, EECS 312 moves to slot_satisfied
-		const q2 = buildFlowchart({
+		const q2 = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'quantum',
@@ -273,8 +302,8 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.equal(q312.necessity, 'slot_satisfied', 'EECS 312 should be slot_satisfied once 2/2 Core Electives are done');
 	});
 
-	it('scores non-strictly-required courses by importance (EECS 281 high vs one-off elective low) and incorporates Atlas stats', () => {
-		const res = buildFlowchart({
+	it('scores non-strictly-required courses by importance (EECS 281 high vs one-off elective low) and incorporates Atlas stats', async () => {
+		const res = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'full',
 			completed: [
@@ -293,32 +322,26 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			]
 		});
 
-		// Strictly required course (EECS 370) is mandatory -> no optional importance score
 		assert.equal(res.course_reasons['EECS 370']?.importance, null);
 
-		// EECS 281 (many dependents + Core Elective + 4 tracks + huge SoC enrollment) scores Essential (>= 75)
 		const imp281 = res.course_reasons['EECS 281']?.importance;
 		assert.ok(imp281, 'EECS 281 should receive an importance score');
 		assert.ok(imp281.score >= 75, `Expected EECS 281 score >= 75, got ${imp281.score}`);
 		assert.equal(imp281.tier, 'essential');
 
-		// Terminal one-off elective (EECS 475: 0 dependents, 0 tracks) scores low (<= 35)
 		const imp475 = res.course_reasons['EECS 475']?.importance;
 		assert.ok(imp475);
 		assert.ok(imp475.score <= 35, `Expected EECS 475 score <= 35, got ${imp475.score}`);
 		assert.ok(imp281.score > imp475.score + 35);
 
-		// Already-satisfied slot (EECS 301 when STATS 412 is done) is capped low (<= 34)
 		const imp301 = res.course_reasons['EECS 301']?.importance;
 		assert.ok(imp301);
 		assert.ok(imp301.score <= 34);
 
-		// Official UMich SoC seat capacity is populated on EECS 281
-		const det281 = getCourseDetail('EECS 281', 'ce');
+		const det281 = await getCourseDetailAsync('EECS 281', 'ce');
 		assert.ok((det281?.enrollment_capacity ?? 0) >= 400, 'Expected real SoC lecture capacity for EECS 281');
 
-		// Atlas stats override (e.g. 91% of CE students) feeds directly into Factor 4 & eligible_next
-		const withAtlas = buildFlowchart({
+		const withAtlas = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'quantum',
@@ -341,15 +364,14 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		);
 	});
 
-	it('breaks down direct and transitive unlocks within a selected track', () => {
-		const res = buildFlowchart({
+	it('breaks down direct and transitive unlocks within a selected track', async () => {
+		const res = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'quantum',
 			completed: ['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 203']
 		});
 
-		// EECS 370 directly unlocks EECS 373, EECS 470, EECS 479 inside Quantum Track
 		const u370 = res.course_reasons['EECS 370']?.unlocks_breakdown;
 		assert.ok(u370);
 		assert.equal(u370.track_key, 'quantum');
@@ -358,7 +380,6 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.ok(direct370.has('EECS 470'));
 		assert.ok(direct370.has('EECS 479'));
 
-		// EECS 280 directly unlocks EECS 281 & EECS 479 in Quantum, AND transitively unlocks EECS 373 & EECS 470 via EECS 370!
 		const u280 = res.course_reasons['EECS 280']?.unlocks_breakdown;
 		assert.ok(u280);
 		assert.ok(u280.in_track_direct.some((e) => e.code === 'EECS 281'));
@@ -367,7 +388,6 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.ok(t470, 'EECS 280 should transitively unlock EECS 470 in Quantum track');
 		assert.deepEqual(t470.via, ['EECS 370']);
 
-		// EECS 215 directly unlocks EECS 312 & EECS 320 in Quantum, AND transitively unlocks EECS 351 via EECS 216
 		const u215 = res.course_reasons['EECS 215']?.unlocks_breakdown;
 		assert.ok(u215);
 		assert.ok(u215.in_track_direct.some((e) => e.code === 'EECS 320'));
@@ -375,8 +395,7 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.ok(t351, 'EECS 215 should transitively unlock EECS 351 via EECS 216');
 		assert.deepEqual(t351.via, ['EECS 216']);
 
-		// getCourseDetail supports checking unlocks for ANY track (e.g. EECS 281 in Systems track)
-		const sys281 = getCourseDetail('EECS 281', 'ce', undefined, 'systems');
+		const sys281 = await getCourseDetailAsync('EECS 281', 'ce', 'systems');
 		assert.ok(sys281?.unlocks_breakdown);
 		const sysDirect = new Set(sys281.unlocks_breakdown.in_track_direct.map((e) => e.code));
 		assert.ok(sysDirect.has('EECS 482'));
@@ -384,8 +403,8 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.ok(sysDirect.has('EECS 489'));
 	});
 
-	it('marks unlocked courses as eligible when assume_in_progress_pass is enabled without trimming the graph', () => {
-		const res = buildFlowchart({
+	it('marks unlocked courses as eligible when assume_in_progress_pass is enabled without trimming the graph', async () => {
+		const res = await buildFlowchartAsync({
 			program: 'ce',
 			mode: 'track',
 			track: 'quantum',
@@ -395,9 +414,7 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			only_eligible_next: false
 		});
 
-		// Full track graph is preserved (still includes locked EECS 479)
 		assert.ok(res.mermaid.includes('EECS_479'));
-		// EECS 280 stays marked in_progress while EECS 370 & EECS 281 become eligible!
 		assert.equal(res.progress.courses['EECS 280']?.status, 'in_progress');
 		assert.equal(res.progress.courses['EECS 370']?.status, 'eligible');
 		assert.equal(res.progress.courses['EECS 281']?.status, 'eligible');

@@ -58,6 +58,11 @@ export interface CourseReason {
 }
 
 export interface AtlasStats {
+	title?: string;
+	credits?: string;
+	description?: string;
+	enforced_raw?: string;
+	advisory_raw?: string;
 	median_grade?: string;
 	withdraw_rate?: number;
 	workload_pct?: number;
@@ -69,6 +74,40 @@ export interface AtlasStats {
 	yearly_enrollment?: number;
 	total_students?: number;
 	source?: string;
+}
+
+export interface SchoolSummary {
+	code: string;
+	name: string;
+	subjects: string[];
+}
+
+export interface CompactCourseIndexEntry {
+	/** Course code e.g. "EECS 281" */
+	c: string;
+	/** Title */
+	t: string;
+	/** Credits text */
+	cr: string;
+	/** School code e.g. "ENG", "LSA" */
+	sc: string;
+	/** Offered term badges e.g. ["FA26", "WN27"] */
+	tm: string[];
+	/** 1 if parsed prerequisites exist, else 0 */
+	p: number;
+	/** Lecture enrollment capacity */
+	cap: number;
+}
+
+export interface ShardedProgramsPayload {
+	schema_version: number;
+	default_program: string;
+	programs: ProgramDefinition[];
+	terms: TermSummary[];
+	schools: SchoolSummary[];
+	subjects: string[];
+	total_courses: number;
+	sync_meta: Record<string, unknown>;
 }
 
 export type ImportanceTier = 'essential' | 'high' | 'moderate' | 'low';
@@ -166,6 +205,7 @@ export interface CourseData {
 	category_label: string | null;
 	style_class: string;
 	is_mde: boolean;
+	school?: string;
 	offered_terms: string[];
 	standing_note: string;
 	enrollment_capacity?: number;
@@ -308,6 +348,7 @@ export interface EligibleNextCourse {
 	category_key: string | null;
 	category_label: string | null;
 	is_mde: boolean;
+	school?: string;
 	offered_terms: string[];
 	standing_note: string;
 	enrollment_capacity?: number;
@@ -365,7 +406,9 @@ export interface BootstrapResponse {
 	programs: ProgramDefinition[];
 	program: ProgramDefinition;
 	terms: TermSummary[];
+	schools: SchoolSummary[];
 	subjects: string[];
+	total_courses: number;
 	categories: CategorySummary[];
 	mde_courses: string[];
 	tracks: TrackSummary[];
@@ -374,6 +417,7 @@ export interface BootstrapResponse {
 		code: string;
 		title: string;
 		credits: string;
+		school?: string;
 		category_key: string | null;
 		style_class: string;
 		is_mde: boolean;

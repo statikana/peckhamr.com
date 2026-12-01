@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getCourseDetail } from '../../../../../lib/courses/engine.ts';
+import { getCourseDetailAsync } from '../../../../../lib/courses/engine.ts';
 import { tryProxyToUmflow } from '../../../../../lib/courses/proxy.ts';
 
 export const GET: RequestHandler = async ({ params, url, platform }) => {
@@ -13,7 +13,7 @@ export const GET: RequestHandler = async ({ params, url, platform }) => {
 
 	const program = url.searchParams.get('program');
 	const track = url.searchParams.get('track');
-	const detail = getCourseDetail(code, program, undefined, track);
+	const detail = await getCourseDetailAsync(code, program, track, platform?.env?.ASSETS);
 	if (!detail) {
 		return json({ detail: `Course "${code}" not found` }, { status: 404 });
 	}

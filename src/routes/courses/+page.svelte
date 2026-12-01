@@ -69,9 +69,15 @@
 	let showProgressSection = $state(true);
 
 	// Search & filter inputs
+	let schoolFilter = $state('');
 	let courseSearch = $state('');
 	let subjectFilter = $state('');
 	let progressSearch = $state('');
+	let remoteCourseHits = $state<BootstrapResponse['courses'] | null>(null);
+	let searchingCourses = $state(false);
+	let remoteProgressHits = $state<BootstrapResponse['courses'] | null>(null);
+	let courseSearchSeq = 0;
+	let progressSearchSeq = 0;
 	let newPrereqCode = $state('');
 	let newPrereqKind = $state<'enforced' | 'advisory'>('enforced');
 	let newPrereqCoreq = $state(false);
@@ -416,13 +422,28 @@
 		};
 	});
 
+	let availableSubjects = $derived.by(() => {
+		if (!bootstrap) return [];
+		if (schoolFilter) {
+			const sc = bootstrap.schools?.find((s) => s.code === schoolFilter);
+			if (sc) return sc.subjects;
+		}
+		return bootstrap.subjects ?? [];
+	});
+
 	let filteredCoursePicker = $derived.by(() => {
+		if (remoteCourseHits !== null) {
+			return remoteCourseHits;
+		}
 		const all = bootstrap?.courses ?? [];
 		const q = courseSearch.trim().toLowerCase();
 		const qCompact = q.replace(/\s+/g, '');
 		const subj = subjectFilter.trim().toUpperCase();
 
 		let list = all;
+		if (schoolFilter) {
+			list = list.filter((c) => (c.school ?? '').toUpperCase() === schoolFilter);
+		}
 		if (subj) {
 			list = list.filter((c) => c.code.startsWith(`${subj} `));
 		}
@@ -443,6 +464,9 @@
 	});
 
 	let filteredProgressPicker = $derived.by(() => {
+		if (remoteProgressHits !== null) {
+			return remoteProgressHits;
+		}
 		const all = bootstrap?.courses ?? [];
 		const q = progressSearch.trim().toLowerCase();
 		const qCompact = q.replace(/\s+/g, '');
@@ -460,6 +484,78 @@
 				);
 			})
 			.slice(0, 24);
+	});
+
+	function handleSchoolFilterChange(nextSchool: string) {
+		schoolFilter = nextSchool;
+		if (nextSchool && subjectFilter) {
+			const sc = bootstrap?.schools?.find((s) => s.code === nextSchool);
+			if (sc && !sc.subjects.includes(subjectFilter)) {
+				subjectFilter = '';
+			}
+		}
+	}
+
+	$effect(() => {
+		const q = courseSearch.trim();
+		const sc = schoolFilter.trim();
+		const subj = subjectFilter.trim();
+		const prog = selectedProgram;
+		if (!bootstrap || (!q && !sc && !subj)) {
+			remoteCourseHits = null;
+			searchingCourses = false;
+			return;
+		}
+		const seq = ++courseSearchSeq;
+		searchingCourses = true;
+		const timer = setTimeout(async () => {
+			try {
+				const sp = new URLSearchParams();
+				sp.set('program', prog);
+				if (q) sp.set('q', q);
+				if (sc) sp.set('school', sc);
+				if (subj) sp.set('subject', subj);
+				sp.set('limit', '45');
+				const res = await fetch(apiPath(`/api/courses?${sp.toString()}`));
+				if (!res.ok || seq !== courseSearchSeq) return;
+				const data = (await res.json()) as { courses: BootstrapResponse['courses'] };
+				if (seq === courseSearchSeq) {
+					remoteCourseHits = data.courses;
+				}
+			} catch {
+				// keep local fallback
+			} finally {
+				if (seq === courseSearchSeq) searchingCourses = false;
+			}
+		}, 150);
+		return () => clearTimeout(timer);
+	});
+
+	$effect(() => {
+		const q = progressSearch.trim();
+		const prog = selectedProgram;
+		if (!bootstrap || !q) {
+			remoteProgressHits = null;
+			return;
+		}
+		const seq = ++progressSearchSeq;
+		const timer = setTimeout(async () => {
+			try {
+				const sp = new URLSearchParams();
+				sp.set('program', prog);
+				sp.set('q', q);
+				sp.set('limit', '30');
+				const res = await fetch(apiPath(`/api/courses?${sp.toString()}`));
+				if (!res.ok || seq !== progressSearchSeq) return;
+				const data = (await res.json()) as { courses: BootstrapResponse['courses'] };
+				if (seq === progressSearchSeq) {
+					remoteProgressHits = data.courses;
+				}
+			} catch {
+				// keep local fallback
+			}
+		}, 150);
+		return () => clearTimeout(timer);
 	});
 
 	function apiPath(path: string): string {
@@ -527,6 +623,8 @@
 		for (const c of prog.categories) for (const x of c.courses) codeSet.add(x);
 		for (const r of prog.requirement_rules ?? []) for (const x of r.courses) codeSet.add(x);
 		for (const t of prog.tracks) for (const x of t.courses) codeSet.add(x);
+		for (const x of customCourses) codeSet.add(x);
+		if (selectedCourse) codeSet.add(selectedCourse);
 		const codes = [...codeSet].sort();
 		const slug = ATLAS_MAJOR_SLUGS[prog.key] ?? '';
 		const slugJson = JSON.stringify(slug);
@@ -563,7 +661,7 @@
     console.log('[Atlas Export] Major graduate completion stats loaded:', majorHits, 'courses');
   }
 
-  // 2. Fetch each course page and extract #cached-course-data (grades, evals, enrollment)
+  // 2. Fetch each course page and extract #cached-course-data (grades, evals) + #course-props-data (prereqs, description)
   const fetchCourseDoc = async (code) => {
     const candidates = [code.replace(/\\s+/g, '')];
     if (code.startsWith('ECE ')) candidates.push('EECS' + code.slice(4).trim());
@@ -579,10 +677,11 @@
     try {
       const doc = await fetchCourseDoc(code);
       if (doc) {
+        const entry = out[code] || { source: 'UMich Atlas' };
+        let touched = false;
         const script = doc.querySelector('#cached-course-data');
         if (script && script.textContent) {
           const d = JSON.parse(script.textContent);
-          const entry = out[code] || { source: 'UMich Atlas' };
           const med = d?.grades?.median_grade;
           if (Array.isArray(med) && med[0]) entry.median_grade = String(med[0]);
           if (typeof d?.grades?.withdraw_rate === 'number') entry.withdraw_rate = Math.round(d.grades.withdraw_rate * 100) / 100;
@@ -594,8 +693,29 @@
           if (typeof resp.q1633 === 'number') entry.expectations_pct = Math.round(resp.q1633);
           if (typeof d?.yearly_enrollment === 'number') entry.yearly_enrollment = Math.round(d.yearly_enrollment);
           if (typeof d?.totalenrollment === 'number') entry.total_students = Math.round(d.totalenrollment);
-          out[code] = entry;
+          touched = true;
         }
+        const propsScript = doc.querySelector('#course-props-data');
+        if (propsScript && propsScript.textContent) {
+          const pRaw = JSON.parse(propsScript.textContent);
+          const p = Array.isArray(pRaw) ? pRaw[0] : pRaw;
+          if (p && typeof p === 'object') {
+            if (p.title) entry.title = String(p.title).trim();
+            if (p.description) entry.description = String(p.description).trim();
+            const enf = p.enforced_prereqs || p.enforced_prerequisites || p.enforced_prereq;
+            if (enf) entry.enforced_raw = String(enf).trim();
+            const adv = p.advisory_prereqs || p.advisory_prerequisites || p.advisory_prereq;
+            if (adv) entry.advisory_raw = String(adv).trim();
+            if (p.credits) entry.credits = String(p.credits).trim();
+            else if (p.min_credits != null) {
+              entry.credits = p.max_credits != null && p.max_credits !== p.min_credits
+                ? p.min_credits + '-' + p.max_credits
+                : String(p.min_credits);
+            }
+            touched = true;
+          }
+        }
+        if (touched) out[code] = entry;
       }
     } catch (e) { console.warn('[Atlas Export] Failed', code, e); }
     if ((i + 1) % 10 === 0 || i === CODES.length - 1) {
@@ -1255,6 +1375,11 @@
 				<span class="term-pill">
 					{bootstrap.terms.map((t) => t.badge).join(' · ')}
 				</span>
+				{#if bootstrap.total_courses && bootstrap.schools?.length}
+					<span class="term-pill catalog-pill" title="Full University of Michigan Ann Arbor course catalog indexed">
+						{bootstrap.total_courses.toLocaleString()} courses · {bootstrap.schools.length} schools
+					</span>
+				{/if}
 			{/if}
 		</div>
 
@@ -1366,9 +1491,26 @@
 				<section class="panel">
 					<h2 class="panel-title">Target Course ({selectedCourse})</h2>
 					{#if bootstrap}
+						{#if bootstrap.schools && bootstrap.schools.length > 0}
+							<select
+								class="search-input"
+								value={schoolFilter}
+								onchange={(e) => handleSchoolFilterChange((e.target as HTMLSelectElement).value)}
+								aria-label="Filter by school"
+							>
+								<option value="">All UMich Schools ({bootstrap.schools.length})</option>
+								{#each bootstrap.schools as sc}
+									<option value={sc.code}>{sc.name} ({sc.subjects.length})</option>
+								{/each}
+							</select>
+						{/if}
 						<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
-							<option value="">All UMich Subjects ({bootstrap.subjects.length})</option>
-							{#each bootstrap.subjects as subj}
+							<option value="">
+								{schoolFilter
+									? `All ${schoolFilter} Subjects (${availableSubjects.length})`
+									: `All UMich Subjects (${availableSubjects.length})`}
+							</option>
+							{#each availableSubjects as subj}
 								<option value={subj}>{subj}</option>
 							{/each}
 						</select>
@@ -1376,7 +1518,7 @@
 					<input
 						class="search-input"
 						type="search"
-						placeholder="Search any course (e.g. ECON 401, SI 330, EECS 479)..."
+						placeholder="Search all {bootstrap?.total_courses?.toLocaleString() ?? '9,000+'} courses (e.g. AEROSP 305, PSYCH 111)..."
 						bind:value={courseSearch}
 					/>
 					<label class="toggle-row">
@@ -1384,6 +1526,9 @@
 						<span>Also show courses unlocked by {selectedCourse}</span>
 					</label>
 					<div class="course-list">
+						{#if searchingCourses}
+							<div class="tiny muted" style="padding: 0.35rem 0.5rem">Searching catalog…</div>
+						{/if}
 						{#each filteredCoursePicker as c}
 							<button
 								class="course-row"
@@ -1393,6 +1538,10 @@
 								<span class="mono bold">{c.code}</span>
 								<span class="course-row-title">{c.title}</span>
 							</button>
+						{:else}
+							{#if !searchingCourses}
+								<div class="tiny muted" style="padding: 0.35rem 0.5rem">No matching courses found.</div>
+							{/if}
 						{/each}
 					</div>
 				</section>
@@ -1439,9 +1588,26 @@
 						</button>
 					{/if}
 					{#if bootstrap}
+						{#if bootstrap.schools && bootstrap.schools.length > 0}
+							<select
+								class="search-input"
+								value={schoolFilter}
+								onchange={(e) => handleSchoolFilterChange((e.target as HTMLSelectElement).value)}
+								aria-label="Filter by school"
+							>
+								<option value="">All UMich Schools ({bootstrap.schools.length})</option>
+								{#each bootstrap.schools as sc}
+									<option value={sc.code}>{sc.name} ({sc.subjects.length})</option>
+								{/each}
+							</select>
+						{/if}
 						<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
-							<option value="">All UMich Subjects ({bootstrap.subjects.length})</option>
-							{#each bootstrap.subjects as subj}
+							<option value="">
+								{schoolFilter
+									? `All ${schoolFilter} Subjects (${availableSubjects.length})`
+									: `All UMich Subjects (${availableSubjects.length})`}
+							</option>
+							{#each availableSubjects as subj}
 								<option value={subj}>{subj}</option>
 							{/each}
 						</select>
@@ -1449,7 +1615,7 @@
 					<input
 						class="search-input"
 						type="search"
-						placeholder="Add any UMich course..."
+						placeholder="Add any of {bootstrap?.total_courses?.toLocaleString() ?? '9,000+'} UMich courses..."
 						bind:value={courseSearch}
 					/>
 					<label class="toggle-row">
@@ -1457,6 +1623,9 @@
 						<span>Include unlocked follow-on courses</span>
 					</label>
 					<div class="course-list">
+						{#if searchingCourses}
+							<div class="tiny muted" style="padding: 0.35rem 0.5rem">Searching catalog…</div>
+						{/if}
 						{#each filteredCoursePicker as c}
 							<button
 								class="course-row"
@@ -1466,6 +1635,10 @@
 								<span class="mono bold">+ {c.code}</span>
 								<span class="course-row-title">{c.title}</span>
 							</button>
+						{:else}
+							{#if !searchingCourses}
+								<div class="tiny muted" style="padding: 0.35rem 0.5rem">No matching courses found.</div>
+							{/if}
 						{/each}
 					</div>
 				</section>
@@ -2231,8 +2404,11 @@
 				</div>
 
 				<div class="drawer-meta mono">
-					{#if inspectedCourse.credits}
-						<span>{inspectedCourse.credits} credits</span>
+					{#if inspectedCourse.school}
+						<span>{bootstrap?.schools?.find((s) => s.code === inspectedCourse!.school)?.name ?? inspectedCourse.school}</span>
+					{/if}
+					{#if inspectedCourse.credits || drawerAtlas?.credits}
+						<span>{inspectedCourse.credits || drawerAtlas?.credits} credits</span>
 					{/if}
 					{#if inspectedCourse.offered_terms.length > 0}
 						<span>Offered: {inspectedCourse.offered_terms.join(' · ')}</span>
@@ -2451,24 +2627,34 @@
 					</div>
 				</div>
 
-				{#if inspectedCourse.description}
+				{#if inspectedCourse.description || drawerAtlas?.description}
 					<div class="drawer-block">
 						<h4>Description</h4>
-						<p>{inspectedCourse.description}</p>
+						<p>{inspectedCourse.description || drawerAtlas?.description}</p>
 					</div>
 				{/if}
 
 				<div class="drawer-block">
 					<h4>Enforced Prerequisites</h4>
-					<p class="mono small">{inspectedCourse.enforced_text || 'None'}</p>
-					{#if inspectedCourse.enforced_raw && inspectedCourse.enforced_raw !== 'None'}
-						<p class="muted tiny">Catalog: {inspectedCourse.enforced_raw}</p>
+					<p class="mono small">
+						{inspectedCourse.enforced_text || drawerAtlas?.enforced_raw || 'None'}
+					</p>
+					{#if (inspectedCourse.enforced_raw && inspectedCourse.enforced_raw !== 'None') || drawerAtlas?.enforced_raw}
+						<p class="muted tiny">
+							Catalog: {inspectedCourse.enforced_raw || drawerAtlas?.enforced_raw}
+						</p>
+					{:else if inspectedCourse.school && inspectedCourse.school !== 'ENG' && !inspectedCourse.enforced_text}
+						<p class="muted tiny">
+							Public prerequisites aren't included in UMich's SoC API for {inspectedCourse.school} courses. Add Custom Prerequisite Links below or import from Atlas.
+						</p>
 					{/if}
 				</div>
 
 				<div class="drawer-block">
 					<h4>Advisory Prerequisites</h4>
-					<p class="mono small">{inspectedCourse.advisory_text || 'None'}</p>
+					<p class="mono small">
+						{inspectedCourse.advisory_text || drawerAtlas?.advisory_raw || 'None'}
+					</p>
 				</div>
 
 				<div class="drawer-block custom-prereq-box">
