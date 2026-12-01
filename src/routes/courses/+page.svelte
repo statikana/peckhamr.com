@@ -61,6 +61,7 @@
 	let canvasView = $state<'diagram' | 'board' | 'code'>('diagram');
 	let boardFilter = $state<'all' | 'eligible' | 'remaining' | 'done'>('all');
 	let boardTrackOnly = $state(false);
+	let focusedSection = $state<{ label: string; courses: string[] } | null>(null);
 	let mobileSidebarOpen = $state(false);
 
 	// User progress (persisted in localStorage)
@@ -804,6 +805,7 @@
 
 	function handleProgramChange(nextKey: string) {
 		selectedProgram = nextKey;
+		focusedSection = null;
 		const prog = bootstrap?.programs.find((p) => p.key === nextKey);
 		if (prog) {
 			if (prog.tracks.length === 0) {
@@ -1000,12 +1002,38 @@
 	}
 
 	function focusOnCourse(code: string) {
+		focusedSection = null;
 		selectedCourse = code;
 		mode = 'course';
 		canvasView = 'diagram';
 		onlyEligibleNext = false;
 		courseSearch = '';
 		mobileSidebarOpen = false;
+	}
+
+	function focusOnSection(label: string, codes: string[]) {
+		if (codes.length === 0) return;
+		focusedSection = { label, courses: [...codes] };
+		canvasView = 'diagram';
+		onlyEligibleNext = false;
+		mobileSidebarOpen = false;
+	}
+
+	function clearFocusedSection(returnToBoard = false) {
+		focusedSection = null;
+		if (returnToBoard) {
+			canvasView = 'board';
+			persistState();
+		}
+	}
+
+	function saveFocusedSectionAsCustomPlan() {
+		if (!focusedSection) return;
+		customCourses = [...focusedSection.courses];
+		customPlanTitle = focusedSection.label;
+		focusedSection = null;
+		mode = 'custom';
+		persistState();
 	}
 
 	async function inspectCourse(code: string, trackOverride?: string) {
@@ -1053,7 +1081,7 @@
 
 	async function fetchFlowchart() {
 		if (!bootstrap) return;
-		if (mode === 'custom' && customCourses.length === 0) {
+		if (!focusedSection && mode === 'custom' && customCourses.length === 0) {
 			flowchart = null;
 			svgHtml = '';
 			return;
@@ -1061,16 +1089,19 @@
 		loadingFlowchart = true;
 		errorMessage = '';
 		try {
+			const effectiveMode = focusedSection ? 'custom' : mode;
+			const effectiveCourses = focusedSection ? focusedSection.courses : customCourses;
+			const effectiveTitle = focusedSection ? focusedSection.label : customPlanTitle;
 			const res = await fetch(apiPath('/api/flowchart'), {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					program: selectedProgram,
-					mode,
+					mode: effectiveMode,
 					track: selectedTrack,
 					course: selectedCourse,
-					courses: customCourses,
-					custom_title: customPlanTitle,
+					courses: effectiveCourses,
+					custom_title: effectiveTitle,
 					custom_prereqs: customPrereqs,
 					atlas_overrides: Object.keys(atlasOverrides).length > 0 ? atlasOverrides : undefined,
 					completed: completedCourses,
@@ -1079,6 +1110,7 @@
 					include_unlocks: includeUnlocks,
 					direction,
 					include_legend: includeLegend,
+					group_by_category: focusedSection ? true : undefined,
 					highlight_progress: highlightProgress,
 					assume_in_progress_pass: assumeInProgressPass,
 					only_eligible_next: onlyEligibleNext,
@@ -1245,6 +1277,14 @@
 	}
 
 	function fileSlug(): string {
+		if (focusedSection) {
+			return (
+				focusedSection.label
+					.toLowerCase()
+					.replace(/[^a-z0-9]+/g, '_')
+					.replace(/^_|_$/g, '') || 'section_tree'
+			);
+		}
 		if (mode === 'full') return `umich_${selectedProgram}_full`;
 		if (mode === 'track') return `umich_${selectedProgram}_${selectedTrack}`;
 		if (mode === 'course') return `umich_${selectedCourse.toLowerCase().replace(/\s+/g, '_')}`;
@@ -1286,6 +1326,7 @@
 		void nextTermFilter;
 		void completedCourses;
 		void inProgressCourses;
+		void focusedSection;
 		void theme;
 		if (bootstrap) {
 			fetchFlowchart();
@@ -1434,6 +1475,7 @@
 					class="action-btn"
 					class:active={canvasView === 'board'}
 					onclick={() => {
+						focusedSection = null;
 						canvasView = 'board';
 						persistState();
 					}}
@@ -1486,21 +1528,30 @@
 						title={activeProgram && activeProgram.tracks.length === 0
 							? 'Select a degree major to explore built-in tracks'
 							: 'Explore specialization tracks'}
-						onclick={() => (mode = 'track')}
+						onclick={() => {
+							focusedSection = null;
+							mode = 'track';
+						}}
 					>
 						Tracks
 					</button>
 					<button
 						class="mode-btn"
 						class:active={mode === 'course'}
-						onclick={() => (mode = 'course')}
+						onclick={() => {
+							focusedSection = null;
+							mode = 'course';
+						}}
 					>
 						Single Class
 					</button>
 					<button
 						class="mode-btn"
 						class:active={mode === 'custom'}
-						onclick={() => (mode = 'custom')}
+						onclick={() => {
+							focusedSection = null;
+							mode = 'custom';
+						}}
 					>
 						Custom Plan
 					</button>
@@ -1511,7 +1562,10 @@
 						title={activeProgram && activeProgram.categories.length === 0
 							? 'Select a degree major to view its full requirement flowchart'
 							: 'Full degree requirement flowchart'}
-						onclick={() => (mode = 'full')}
+						onclick={() => {
+							focusedSection = null;
+							mode = 'full';
+						}}
 					>
 						Full Major
 					</button>
@@ -1527,6 +1581,7 @@
 								class="track-item"
 								class:active={selectedTrack === trk.key}
 								onclick={() => {
+									focusedSection = null;
 									selectedTrack = trk.key;
 									mobileSidebarOpen = false;
 								}}
@@ -1711,6 +1766,7 @@
 						class="mini-btn"
 						class:active={canvasView === 'board'}
 						onclick={() => {
+							focusedSection = null;
 							canvasView = 'board';
 							persistState();
 						}}
@@ -2010,6 +2066,32 @@
 				<div class="error-banner">{errorMessage || renderError}</div>
 			{/if}
 
+			{#if focusedSection && canvasView !== 'board'}
+				<div class="section-focus-bar">
+					<div class="section-focus-info">
+						<span class="mono bold">Section Tree</span>
+						<span class="section-focus-name">{focusedSection.label}</span>
+						<span class="mono tiny muted">({focusedSection.courses.length} courses)</span>
+					</div>
+					<div class="section-focus-actions">
+						<button class="mini-btn" onclick={() => clearFocusedSection(true)}>
+							← Back to Sections
+						</button>
+						<button class="mini-btn" onclick={saveFocusedSectionAsCustomPlan}>
+							Save as Custom Plan
+						</button>
+						<button
+							class="icon-btn"
+							onclick={() => clearFocusedSection(false)}
+							title="Return to full track / major flowchart"
+							aria-label="Exit section tree"
+						>
+							×
+						</button>
+					</div>
+				</div>
+			{/if}
+
 			{#if onlyEligibleNext && flowchart}
 				<div class="eligible-strip" class:expanded={expandedEligibleList}>
 					<div class="eligible-strip-head">
@@ -2289,6 +2371,17 @@
 													{sec.statusText}
 												</span>
 											{/if}
+											<button
+												class="board-section-tree-btn mono"
+												onclick={() =>
+													focusOnSection(
+														sec.label,
+														sec.cards.map((c) => c.code)
+													)}
+												title="Open arrow dependency tree for all {sec.cards.length} courses in {sec.label}"
+											>
+												Tree ({sec.cards.length})
+											</button>
 										</div>
 										{#if sec.note}
 											<p class="board-section-note">{sec.note}</p>
@@ -4709,6 +4802,53 @@
 	.board-tree-btn:hover {
 		border-color: var(--mp-cyan);
 		color: var(--mp-cyan);
+	}
+
+	.board-section-tree-btn {
+		margin-left: auto;
+		font-size: 0.72rem;
+		font-weight: 600;
+		padding: 0.18rem 0.52rem;
+		border-radius: 5px;
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 42%, var(--mp-border));
+		background: color-mix(in srgb, var(--mp-cyan) 10%, var(--mp-bg-elevated));
+		color: var(--mp-cyan);
+		cursor: pointer;
+	}
+
+	.board-section-tree-btn:hover {
+		background: color-mix(in srgb, var(--mp-cyan) 20%, var(--mp-bg-elevated));
+		border-color: var(--mp-cyan);
+	}
+
+	.section-focus-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.65rem;
+		flex-wrap: wrap;
+		padding: 0.42rem 0.9rem;
+		background: color-mix(in srgb, var(--mp-cyan) 10%, var(--mp-bg-elevated));
+		border-bottom: 1px solid color-mix(in srgb, var(--mp-cyan) 32%, var(--mp-border));
+		font-size: 0.8rem;
+	}
+
+	.section-focus-info {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+	}
+
+	.section-focus-name {
+		color: var(--mp-text);
+		font-weight: 600;
+	}
+
+	.section-focus-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
 	}
 
 	@media (max-width: 960px) {
