@@ -272,4 +272,72 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.ok(q312, 'EECS 312 is eligible once 215 + 270 are done');
 		assert.equal(q312.necessity, 'slot_satisfied', 'EECS 312 should be slot_satisfied once 2/2 Core Electives are done');
 	});
+
+	it('scores non-strictly-required courses by importance (EECS 281 high vs one-off elective low) and incorporates Atlas stats', () => {
+		const res = buildFlowchart({
+			program: 'ce',
+			mode: 'full',
+			completed: [
+				'MATH 115',
+				'MATH 116',
+				'MATH 215',
+				'MATH 216',
+				'ENGR 100',
+				'ENGR 101',
+				'EECS 203',
+				'EECS 215',
+				'EECS 216',
+				'EECS 270',
+				'EECS 280',
+				'STATS 412'
+			]
+		});
+
+		// Strictly required course (EECS 370) is mandatory -> no optional importance score
+		assert.equal(res.course_reasons['EECS 370']?.importance, null);
+
+		// EECS 281 (many dependents + Core Elective + 4 tracks + huge SoC enrollment) scores Essential (>= 75)
+		const imp281 = res.course_reasons['EECS 281']?.importance;
+		assert.ok(imp281, 'EECS 281 should receive an importance score');
+		assert.ok(imp281.score >= 75, `Expected EECS 281 score >= 75, got ${imp281.score}`);
+		assert.equal(imp281.tier, 'essential');
+
+		// Terminal one-off elective (EECS 475: 0 dependents, 0 tracks) scores low (<= 35)
+		const imp475 = res.course_reasons['EECS 475']?.importance;
+		assert.ok(imp475);
+		assert.ok(imp475.score <= 35, `Expected EECS 475 score <= 35, got ${imp475.score}`);
+		assert.ok(imp281.score > imp475.score + 35);
+
+		// Already-satisfied slot (EECS 301 when STATS 412 is done) is capped low (<= 34)
+		const imp301 = res.course_reasons['EECS 301']?.importance;
+		assert.ok(imp301);
+		assert.ok(imp301.score <= 34);
+
+		// Official UMich SoC seat capacity is populated on EECS 281
+		const det281 = getCourseDetail('EECS 281', 'ce');
+		assert.ok((det281?.enrollment_capacity ?? 0) >= 400, 'Expected real SoC lecture capacity for EECS 281');
+
+		// Atlas stats override (e.g. 91% of CE students) feeds directly into Factor 4 & eligible_next
+		const withAtlas = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum',
+			completed: ['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 203', 'EECS 280'],
+			atlas_overrides: {
+				'EECS 281': {
+					median_grade: 'B+',
+					workload_pct: 89,
+					major_take_pct: { ce: 91 }
+				}
+			}
+		});
+		const e281 = withAtlas.eligible_next.find((c) => c.code === 'EECS 281');
+		assert.ok(e281);
+		assert.equal(e281.atlas_stats?.median_grade, 'B+');
+		assert.equal(e281.atlas_stats?.major_take_pct?.ce, 91);
+		assert.ok(
+			e281.importance?.factors.some((f) => f.detail.includes('91% of CE students (UMich Atlas)')),
+			'Importance score should cite Atlas major adoption % when imported'
+		);
+	});
 });

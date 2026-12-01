@@ -57,10 +57,40 @@ export interface CourseReason {
 	rollover_note?: string;
 }
 
+export interface AtlasStats {
+	median_grade?: string;
+	workload_pct?: number;
+	desire_to_take_pct?: number;
+	understanding_pct?: number;
+	expectations_pct?: number;
+	increased_interest_pct?: number;
+	major_take_pct?: Record<string, number>;
+	total_students?: number;
+	source?: string;
+}
+
+export type ImportanceTier = 'essential' | 'high' | 'moderate' | 'low';
+
+export interface ImportanceFactor {
+	label: string;
+	points: number;
+	max_points: number;
+	detail: string;
+}
+
+export interface ImportanceScore {
+	score: number;
+	tier: ImportanceTier;
+	tier_label: string;
+	summary: string;
+	factors: ImportanceFactor[];
+}
+
 export interface CourseProvenance {
 	necessity: CourseNecessity;
 	necessity_label: string;
 	reasons: CourseReason[];
+	importance?: ImportanceScore | null;
 }
 
 export interface TermSummary {
@@ -116,6 +146,11 @@ export interface CourseData {
 	is_mde: boolean;
 	offered_terms: string[];
 	standing_note: string;
+	enrollment_capacity?: number;
+	enrollment_total?: number;
+	wait_total?: number;
+	lecture_sections?: number;
+	atlas_stats?: AtlasStats | null;
 	enforced_raw: string;
 	advisory_raw: string;
 	enforced: PrereqExpr | null;
@@ -252,11 +287,16 @@ export interface EligibleNextCourse {
 	is_mde: boolean;
 	offered_terms: string[];
 	standing_note: string;
+	enrollment_capacity?: number;
+	enrollment_total?: number;
+	wait_total?: number;
+	atlas_stats?: AtlasStats | null;
 	status: 'eligible' | 'eligible_with_coreq';
 	needed_coreqs: string[];
 	necessity: CourseNecessity;
 	necessity_label: string;
 	reasons: CourseReason[];
+	importance?: ImportanceScore | null;
 }
 
 export interface FlowchartRequest {
@@ -267,6 +307,7 @@ export interface FlowchartRequest {
 	courses?: string[];
 	custom_title?: string | null;
 	custom_prereqs?: Record<string, CustomPrereqLink[]>;
+	atlas_overrides?: Record<string, AtlasStats>;
 	completed?: string[];
 	in_progress?: string[];
 	include_advisory?: boolean;

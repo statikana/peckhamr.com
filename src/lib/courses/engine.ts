@@ -1,5 +1,6 @@
 import catalogData from './catalog.json' with { type: 'json' };
 import type {
+	AtlasStats,
 	BootstrapResponse,
 	CatalogBundle,
 	CategoryProgress,
@@ -19,6 +20,9 @@ import type {
 	GraphJunctionNode,
 	GraphNode,
 	GraphSubgraph,
+	ImportanceFactor,
+	ImportanceScore,
+	ImportanceTier,
 	PrereqExpr,
 	ProgramDefinition,
 	RequirementRule,
@@ -688,6 +692,8 @@ interface ProvenanceContext {
 	targetCourses: Set<string>;
 	visited: Set<string>;
 	neededChain: Set<string>;
+	majorCourseSet: Set<string>;
+	enforcedDependentsByCourse: Map<string, string[]>;
 	fullEnforcedMap: Map<string, PrereqExpr | null>;
 	fullAdvisoryMap: Map<string, PrereqExpr | null>;
 	completedSet: Set<string>;
@@ -697,6 +703,63 @@ interface ProvenanceContext {
 	projectedProgress: DegreeProgressReport;
 	ruleProgressMap: Map<string, RuleProgress>;
 	customPrereqs?: Record<string, CustomPrereqLink[]>;
+	atlasOverrides?: Record<string, AtlasStats>;
+}
+
+function resolveAtlasStats(
+	code: string,
+	rec: CourseData,
+	overrides?: Record<string, AtlasStats>
+): AtlasStats | null {
+	const base = rec.atlas_stats ?? null;
+	const ov = overrides?.[code] ?? null;
+	if (!base && !ov) return null;
+	return {
+		...(base ?? {}),
+		...(ov ?? {}),
+		major_take_pct: {
+			...(base?.major_take_pct ?? {}),
+			...(ov?.major_take_pct ?? {})
+		}
+	};
+}
+
+function buildEnforcedDependentsIndex(
+	bundle: CatalogBundle,
+	customPrereqs?: Record<string, CustomPrereqLink[]>
+): Map<string, string[]> {
+	const map = new Map<string, Set<string>>();
+	for (const rec of Object.values(bundle.courses)) {
+		const refs = new Set<string>();
+		referencedCourses(rec.enforced, refs);
+		const extra = customPrereqs?.[rec.code];
+		if (extra) {
+			for (const l of extra) {
+				if (l.kind === 'enforced') refs.add(normalizeCourseCode(l.code));
+			}
+		}
+		for (const src of refs) {
+			if (src === rec.code) continue;
+			let set = map.get(src);
+			if (!set) {
+				set = new Set<string>();
+				map.set(src, set);
+			}
+			set.add(rec.code);
+		}
+	}
+	const out = new Map<string, string[]>();
+	for (const [src, dsts] of map.entries()) {
+		out.set(src, [...dsts].sort());
+	}
+	return out;
+}
+
+function importanceTierFor(score: number): { tier: ImportanceTier; label: string } {
+	if (score >= 75) return { tier: 'essential', label: 'Essential' };
+	if (score >= 55) return { tier: 'high', label: 'High Impact' };
+	if (score >= 35) return { tier: 'moderate', label: 'Moderate' };
+	return { tier: 'low', label: 'Niche / Optional' };
 }
 
 function formatCourseTag(code: string, inProgressSet: Set<string>): string {
@@ -712,6 +775,8 @@ function computeCourseProvenance(code: string, ctx: ProvenanceContext): CoursePr
 		targetCourses,
 		visited,
 		neededChain,
+		majorCourseSet,
+		enforcedDependentsByCourse,
 		fullEnforcedMap,
 		fullAdvisoryMap,
 		completedSet,
@@ -720,7 +785,8 @@ function computeCourseProvenance(code: string, ctx: ProvenanceContext): CoursePr
 		eligibleNextSet,
 		projectedProgress,
 		ruleProgressMap,
-		customPrereqs
+		customPrereqs,
+		atlasOverrides
 	} = ctx;
 
 	const rec = getCourse(bundle, prog, code, customPrereqs);
@@ -1070,10 +1136,169 @@ function computeCourseProvenance(code: string, ctx: ProvenanceContext): CoursePr
 		necessity = 'advisory_only';
 	}
 
+	// 6. Importance Score (0-100) for all NOT strictly required courses
+	let importance: ImportanceScore | null = null;
+	if (necessity !== 'strictly_required' && necessity !== 'senior_design_concurrent') {
+		const factors: ImportanceFactor[] = [];
+
+		// Factor A: Downstream Unlocks & Dependents (0-35 pts)
+		const allEnfDeps = enforcedDependentsByCourse.get(code) ?? [];
+		const majorEnfDeps = allEnfDeps.filter((d) => majorCourseSet.has(d) && !projectedSet.has(d));
+		const trackEnfCount = reqDownstream.length + orUnsatDownstream.length;
+		const trackPts = Math.min(15, trackEnfCount * 9 + Math.min(5, advDownstream.length * 4));
+		let majorPts = 0;
+		if (majorEnfDeps.length > 0) {
+			majorPts = Math.min(
+				20,
+				Math.round((20 * Math.log1p(majorEnfDeps.length)) / Math.log1p(10))
+			);
+		} else if (allEnfDeps.length > 0) {
+			majorPts = Math.min(4, Math.round(Math.log1p(allEnfDeps.length) * 1.8));
+		}
+		const unlockPts = Math.min(35, trackPts + majorPts);
+		let unlockDetail = '';
+		if (majorEnfDeps.length > 0) {
+			const preview = majorEnfDeps.slice(0, 4).join(', ') + (majorEnfDeps.length > 4 ? '…' : '');
+			unlockDetail = `Enforced prereq for ${majorEnfDeps.length} remaining ${prog.key.toUpperCase()} course${majorEnfDeps.length === 1 ? '' : 's'} (${preview})`;
+		} else if (trackEnfCount > 0) {
+			unlockDetail = `Unlocks ${trackEnfCount} course${trackEnfCount === 1 ? '' : 's'} in current plan`;
+		} else if (advDownstream.length > 0) {
+			unlockDetail = `Advisory-only prereq for ${advDownstream.join(', ')}`;
+		} else if (allEnfDeps.length > 0) {
+			unlockDetail = `0 remaining ${prog.key.toUpperCase()} dependents (${allEnfDeps.length} catalog-wide)`;
+		} else {
+			unlockDetail = '0 downstream dependents (terminal / one-off elective)';
+		}
+		factors.push({
+			label: 'Dependents & Unlocks',
+			points: unlockPts,
+			max_points: 35,
+			detail: unlockDetail
+		});
+
+		// Factor B: Degree Requirement Leverage (0-25 pts)
+		const matchingRules = rules.filter((r) => r.courses.includes(code));
+		const unsatCapstone = matchingRules.some(
+			(r) => r.kind === 'capstone' && !ruleProgressMap.get(r.id)?.satisfied_projected
+		);
+		const unsatChoose = matchingRules.find(
+			(r) => r.kind === 'choose_n' && !ruleProgressMap.get(r.id)?.satisfied_projected
+		);
+		const unsatCredits = matchingRules.find(
+			(r) => r.kind === 'min_credits' && !ruleProgressMap.get(r.id)?.satisfied_projected
+		);
+		let reqPts = 0;
+		let reqDetail = 'Not part of a major degree requirement pool';
+		if (unsatCapstone) {
+			reqPts = unsatCredits ? 23 : 18;
+			reqDetail = unsatCredits
+				? 'Satisfies Capstone / MDE requirement + Upper-Level credit pool'
+				: 'Satisfies mandatory Capstone / MDE requirement';
+		} else if (unsatChoose) {
+			reqPts = unsatChoose.rollover_note ? 22 : 18;
+			reqDetail = `Fills unsatisfied "${unsatChoose.label}" core requirement${unsatChoose.rollover_note ? ' (with rollover)' : ''}`;
+		} else if (unsatCredits) {
+			const isFlex = /flex|general/i.test(unsatCredits.label);
+			reqPts = isFlex ? 9 : 13;
+			reqDetail = `Counts toward unsatisfied "${unsatCredits.label}" credit pool`;
+		} else if (hasSatisfiedPool) {
+			reqPts = 2;
+			reqDetail = 'Requirement slot already satisfied (surplus/rollover credit only)';
+		}
+		factors.push({
+			label: 'Degree Requirement',
+			points: reqPts,
+			max_points: 25,
+			detail: reqDetail
+		});
+
+		// Factor C: Track & Cross-Track Centrality (0-20 pts)
+		const tracksWithCourse = prog.tracks.filter((t) => t.courses.includes(code));
+		const activeTrackPts = inActiveTrackOrTarget ? 10 : 0;
+		const breadthDenom = Math.max(1, Math.min(4, prog.tracks.length));
+		const breadthPts = Math.min(10, Math.round((10 * tracksWithCourse.length) / breadthDenom));
+		const trackCentralityPts = Math.min(20, activeTrackPts + breadthPts);
+		let centralityDetail = '';
+		if (inActiveTrackOrTarget && tracksWithCourse.length > 1) {
+			centralityDetail = `In active plan + featured in ${tracksWithCourse.length} of ${prog.tracks.length} ${prog.key.toUpperCase()} tracks`;
+		} else if (inActiveTrackOrTarget) {
+			centralityDetail =
+				mode === 'track' && activeTrack
+					? `Featured specifically in ${activeTrack.label}`
+					: 'Directly in your selected plan';
+		} else if (tracksWithCourse.length > 0) {
+			centralityDetail = `Featured in ${tracksWithCourse.length} of ${prog.tracks.length} ${prog.key.toUpperCase()} tracks`;
+		} else {
+			centralityDetail = 'Not featured in any major track (standalone elective)';
+		}
+		factors.push({
+			label: 'Track Centrality',
+			points: trackCentralityPts,
+			max_points: 20,
+			detail: centralityDetail
+		});
+
+		// Factor D: Adoption & Demand (UMich Atlas % of Major if imported, else official SoC enrollment scale) (0-20 pts)
+		const atlas = resolveAtlasStats(code, rec, atlasOverrides);
+		const majorTakePct = atlas?.major_take_pct?.[prog.key];
+		let demandPts = 0;
+		let demandDetail = '';
+		if (typeof majorTakePct === 'number' && Number.isFinite(majorTakePct)) {
+			demandPts = Math.round((20 * Math.min(100, Math.max(0, majorTakePct))) / 100);
+			demandDetail = `Taken by ${majorTakePct}% of ${prog.key.toUpperCase()} students (UMich Atlas)`;
+		} else {
+			const cap = rec.enrollment_capacity ?? 0;
+			const wait = rec.wait_total ?? 0;
+			const capPts =
+				cap > 0 ? Math.min(16, Math.round((16 * Math.log1p(cap)) / Math.log1p(500))) : 0;
+			const termPts = rec.offered_terms.length >= 2 ? 3 : rec.offered_terms.length === 1 ? 1 : 0;
+			const waitPts = wait > 0 ? 1 : 0;
+			demandPts = Math.min(20, capPts + termPts + waitPts);
+			if (cap > 0) {
+				const termsStr =
+					rec.offered_terms.length > 0 ? ` · ${rec.offered_terms.join(' & ')}` : '';
+				const waitStr = wait > 0 ? ` · ${wait} waitlisted` : '';
+				demandDetail = `${cap} seats/term (UMich SoC)${termsStr}${waitStr}`;
+			} else if (rec.offered_terms.length > 0) {
+				demandDetail = `Offered ${rec.offered_terms.join(' & ')} (UMich SoC)`;
+			} else {
+				demandDetail = 'Not offered in synced terms';
+			}
+		}
+		factors.push({
+			label: typeof majorTakePct === 'number' ? 'Major Adoption (Atlas)' : 'Enrollment & Demand',
+			points: demandPts,
+			max_points: 20,
+			detail: demandDetail
+		});
+
+		const rawScore = factors.reduce((acc, f) => acc + f.points, 0);
+		let finalScore = Math.min(100, Math.max(0, rawScore));
+		if (necessity === 'slot_satisfied') {
+			finalScore = Math.min(34, Math.round(finalScore * 0.4));
+		} else if (necessity === 'advisory_only') {
+			finalScore = Math.min(30, finalScore);
+		}
+		const { tier, label: tierLabel } = importanceTierFor(finalScore);
+		const summary =
+			necessity === 'slot_satisfied'
+				? `Capped (slot already satisfied) · ${unlockDetail}`
+				: `${tierLabel} for ${mode === 'track' && activeTrack ? activeTrack.label : prog.name}`;
+
+		importance = {
+			score: finalScore,
+			tier,
+			tier_label: tierLabel,
+			summary,
+			factors
+		};
+	}
+
 	return {
 		necessity,
 		necessity_label: necessityLabel(necessity, mode),
-		reasons
+		reasons,
+		importance
 	};
 }
 
@@ -1478,6 +1703,24 @@ export function buildFlowchart(
 
 	const neededChain = computeNeededPrereqChain(seeds, fullEnforcedMap, projectedSet);
 
+	const majorCourseSet = new Set<string>();
+	for (const cat of prog.categories) {
+		for (const c of cat.courses) majorCourseSet.add(c);
+	}
+	for (const rule of getProgramRules(prog)) {
+		for (const c of rule.courses) majorCourseSet.add(c);
+	}
+	for (const trk of prog.tracks) {
+		for (const c of trk.courses) majorCourseSet.add(c);
+	}
+
+	const enforcedDependentsByCourse = buildEnforcedDependentsIndex(bundle, customPrereqs);
+	const normalizedAtlasOverrides: Record<string, AtlasStats> | undefined = req.atlas_overrides
+		? Object.fromEntries(
+				Object.entries(req.atlas_overrides).map(([k, v]) => [normalizeCourseCode(k), v])
+			)
+		: undefined;
+
 	const provenanceCtx: ProvenanceContext = {
 		prog,
 		bundle,
@@ -1486,6 +1729,8 @@ export function buildFlowchart(
 		targetCourses,
 		visited,
 		neededChain,
+		majorCourseSet,
+		enforcedDependentsByCourse,
 		fullEnforcedMap,
 		fullAdvisoryMap,
 		completedSet,
@@ -1494,7 +1739,8 @@ export function buildFlowchart(
 		eligibleNextSet,
 		projectedProgress,
 		ruleProgressMap,
-		customPrereqs
+		customPrereqs,
+		atlasOverrides: normalizedAtlasOverrides
 	};
 
 	const reasonCodes = new Set<string>(visited);
@@ -1510,6 +1756,7 @@ export function buildFlowchart(
 	const eligibleNextCourses: EligibleNextCourse[] = eligibleNextRaw
 		.map(({ rec, status, neededCoreqs }) => {
 			const prov = courseReasons[rec.code] ?? computeCourseProvenance(rec.code, provenanceCtx);
+			const atlas = resolveAtlasStats(rec.code, rec, normalizedAtlasOverrides);
 			return {
 				code: rec.code,
 				title: rec.title,
@@ -1519,16 +1766,24 @@ export function buildFlowchart(
 				is_mde: rec.is_mde,
 				offered_terms: rec.offered_terms,
 				standing_note: rec.standing_note,
+				enrollment_capacity: rec.enrollment_capacity ?? 0,
+				enrollment_total: rec.enrollment_total ?? 0,
+				wait_total: rec.wait_total ?? 0,
+				atlas_stats: atlas,
 				status,
 				needed_coreqs: neededCoreqs,
 				necessity: prov.necessity,
 				necessity_label: prov.necessity_label,
-				reasons: prov.reasons
+				reasons: prov.reasons,
+				importance: prov.importance ?? null
 			};
 		})
 		.sort((a, b) => {
 			const rDiff = NECESSITY_ORDER[a.necessity] - NECESSITY_ORDER[b.necessity];
 			if (rDiff !== 0) return rDiff;
+			const impA = a.importance?.score ?? -1;
+			const impB = b.importance?.score ?? -1;
+			if (impA !== impB) return impB - impA;
 			const aInTrack = trackSeedSet.has(a.code) ? 0 : 1;
 			const bInTrack = trackSeedSet.has(b.code) ? 0 : 1;
 			if (aInTrack !== bInTrack) return aInTrack - bInTrack;

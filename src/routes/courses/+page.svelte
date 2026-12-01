@@ -4,6 +4,7 @@
 	import { parseTranscriptFile } from '../../lib/courses/pdfTranscript.ts';
 	import type { ParsedTranscript } from '../../lib/courses/transcript.ts';
 	import type {
+		AtlasStats,
 		BootstrapResponse,
 		CourseData,
 		CourseNecessity,
@@ -13,6 +14,7 @@
 		FlowchartDirection,
 		FlowchartMode,
 		FlowchartResponse,
+		ImportanceScore,
 		ProgramDefinition
 	} from '../../lib/courses/types.ts';
 
@@ -22,6 +24,7 @@
 	const STORAGE_CUSTOM = 'umflow-custom-courses-v1';
 	const STORAGE_CUSTOM_TITLE = 'umflow-custom-title-v1';
 	const STORAGE_CUSTOM_PREREQS = 'umflow-custom-prereqs-v1';
+	const STORAGE_ATLAS_STATS = 'umflow-atlas-stats-v1';
 
 	let theme = $state<'light' | 'dark'>('light');
 	let mermaidReady = $state(false);
@@ -40,6 +43,9 @@
 	let customPlanTitle = $state('My Course Plan');
 	let customCourses = $state<string[]>(['EECS 473', 'EECS 479', 'EECS 400']);
 	let customPrereqs = $state<Record<string, CustomPrereqLink[]>>({});
+	let atlasOverrides = $state<Record<string, AtlasStats>>({});
+	let atlasFileInput = $state<HTMLInputElement | null>(null);
+	let atlasImportMessage = $state('');
 	let direction = $state<FlowchartDirection>('TD');
 	let includeAdvisory = $state(true);
 	let includeUnlocks = $state(false);
@@ -298,8 +304,40 @@
 			localStorage.setItem(STORAGE_CUSTOM, JSON.stringify(customCourses));
 			localStorage.setItem(STORAGE_CUSTOM_TITLE, customPlanTitle);
 			localStorage.setItem(STORAGE_CUSTOM_PREREQS, JSON.stringify(customPrereqs));
+			localStorage.setItem(STORAGE_ATLAS_STATS, JSON.stringify(atlasOverrides));
 		} catch {
 			// ignore
+		}
+	}
+
+	function atlasCourseUrl(code: string): string {
+		return `https://atlas.ai.umich.edu/courses/${encodeURIComponent(code.replace(/\s+/g, ''))}/`;
+	}
+
+	function formatImportanceTooltip(imp: ImportanceScore): string {
+		const lines = [`Importance Score: ${imp.score}/100 (${imp.tier_label})`];
+		for (const f of imp.factors) {
+			lines.push(`• ${f.label} (${f.points}/${f.max_points}): ${f.detail}`);
+		}
+		return lines.join('\n');
+	}
+
+	async function handleAtlasImport(event: Event) {
+		const input = event.target as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		try {
+			const parsed = JSON.parse(await file.text()) as Record<string, AtlasStats>;
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				throw new Error('Expected a JSON object mapping course codes to Atlas stats.');
+			}
+			atlasOverrides = { ...atlasOverrides, ...parsed };
+			persistState();
+			atlasImportMessage = `Imported Atlas stats for ${Object.keys(parsed).length} courses.`;
+		} catch (err) {
+			atlasImportMessage = err instanceof Error ? err.message : 'Invalid Atlas JSON file.';
+		} finally {
+			input.value = '';
 		}
 	}
 
@@ -564,6 +602,7 @@
 					courses: customCourses,
 					custom_title: customPlanTitle,
 					custom_prereqs: customPrereqs,
+					atlas_overrides: Object.keys(atlasOverrides).length > 0 ? atlasOverrides : undefined,
 					completed: completedCourses,
 					in_progress: inProgressCourses,
 					include_advisory: includeAdvisory,
@@ -736,6 +775,7 @@
 		void customPlanTitle;
 		void customCourses;
 		void customPrereqs;
+		void atlasOverrides;
 		void direction;
 		void includeAdvisory;
 		void includeUnlocks;
@@ -775,6 +815,8 @@
 			if (savedTitle) customPlanTitle = savedTitle;
 			const savedPrereqs = localStorage.getItem(STORAGE_CUSTOM_PREREQS);
 			if (savedPrereqs) customPrereqs = JSON.parse(savedPrereqs);
+			const savedAtlas = localStorage.getItem(STORAGE_ATLAS_STATS);
+			if (savedAtlas) atlasOverrides = JSON.parse(savedAtlas);
 		} catch {
 			// ignore malformed localStorage
 		}
@@ -1334,55 +1376,100 @@
 									</div>
 									<div class="eligible-cards">
 										{#each group.items as item}
-											<button
+											{@const atlasMajorPct = item.atlas_stats?.major_take_pct?.[selectedProgram]}
+											<div
 												class="eligible-card nec-border-{item.necessity}"
 												class:selected={inspectedCourse?.code === item.code}
-												onclick={() => inspectCourse(item.code)}
 											>
-												<div class="eligible-card-top">
-													<div class="eligible-card-id">
-														<span class="mono bold card-code">{item.code}</span>
-														{#if item.title}
-															<span class="card-title">{item.title}</span>
-														{/if}
-													</div>
-													<div class="eligible-card-badges">
-														{#if item.credits}
-															<span class="meta-pill mono">{item.credits} cr</span>
-														{/if}
-														{#if item.offered_terms.length > 0}
-															<span class="meta-pill mono">{item.offered_terms.join(' · ')}</span>
-														{/if}
-														{#if item.is_mde}
-															<span class="mde-pill">{activeProgram?.capstone_badge ?? '★'}</span>
-														{/if}
-														{#if item.status === 'eligible_with_coreq'}
-															<span class="coreq-pill">co-req: {item.needed_coreqs.join(', ')}</span>
-														{/if}
-													</div>
-												</div>
-												<div class="reason-list">
-													{#each item.reasons as r}
-														<div class="reason-row">
-															<span
-																class="reason-badge reason-{r.kind}"
-																class:reason-satisfied={r.satisfied === true}
-															>
-																{r.badge}
-															</span>
-															<span class="reason-text">
-																{r.detail}
-																{#if r.min_grade}
-																	<span class="reason-meta mono">[Min {r.min_grade}]</span>
-																{/if}
-																{#if r.rollover_note}
-																	<span class="reason-rollover">↳ {r.rollover_note}</span>
-																{/if}
-															</span>
+												<button
+													class="eligible-card-hit"
+													onclick={() => inspectCourse(item.code)}
+												>
+													<div class="eligible-card-top">
+														<div class="eligible-card-id">
+															<span class="mono bold card-code">{item.code}</span>
+															{#if item.title}
+																<span class="card-title">{item.title}</span>
+															{/if}
 														</div>
-													{/each}
+														<div class="eligible-card-badges">
+															{#if item.importance}
+																<span
+																	class="imp-pill imp-{item.importance.tier}"
+																	title={formatImportanceTooltip(item.importance)}
+																>
+																	{item.importance.score}/100 · {item.importance.tier_label}
+																</span>
+															{/if}
+															{#if item.credits}
+																<span class="meta-pill mono">{item.credits} cr</span>
+															{/if}
+															{#if item.offered_terms.length > 0}
+																<span class="meta-pill mono">{item.offered_terms.join(' · ')}</span>
+															{/if}
+															{#if item.is_mde}
+																<span class="mde-pill">{activeProgram?.capstone_badge ?? '★'}</span>
+															{/if}
+															{#if item.status === 'eligible_with_coreq'}
+																<span class="coreq-pill">co-req: {item.needed_coreqs.join(', ')}</span>
+															{/if}
+														</div>
+													</div>
+													<div class="reason-list">
+														{#each item.reasons as r}
+															<div class="reason-row">
+																<span
+																	class="reason-badge reason-{r.kind}"
+																	class:reason-satisfied={r.satisfied === true}
+																>
+																	{r.badge}
+																</span>
+																<span class="reason-text">
+																	{r.detail}
+																	{#if r.min_grade}
+																		<span class="reason-meta mono">[Min {r.min_grade}]</span>
+																	{/if}
+																	{#if r.rollover_note}
+																		<span class="reason-rollover">↳ {r.rollover_note}</span>
+																	{/if}
+																</span>
+															</div>
+														{/each}
+													</div>
+												</button>
+												<div class="eligible-card-foot mono">
+													<div class="card-stats-row">
+														{#if item.enrollment_capacity && item.enrollment_capacity > 0}
+															<span class="stat-tag" title="Official UMich Schedule of Classes lecture capacity">
+																{item.enrollment_capacity} seats/term
+															</span>
+														{/if}
+														{#if item.wait_total && item.wait_total > 0}
+															<span class="stat-tag warn">{item.wait_total} waitlisted</span>
+														{/if}
+														{#if item.atlas_stats?.median_grade}
+															<span class="stat-tag atlas-tag">Median {item.atlas_stats.median_grade}</span>
+														{/if}
+														{#if typeof item.atlas_stats?.workload_pct === 'number'}
+															<span class="stat-tag atlas-tag">Workload {item.atlas_stats.workload_pct}%</span>
+														{/if}
+														{#if typeof atlasMajorPct === 'number'}
+															<span class="stat-tag atlas-tag">
+																{atlasMajorPct}% of {selectedProgram.toUpperCase()}
+															</span>
+														{/if}
+													</div>
+													<a
+														class="atlas-link"
+														href={atlasCourseUrl(item.code)}
+														target="_blank"
+														rel="noopener noreferrer"
+														title="Open {item.code} profile on UMich Atlas (grades, workload, evaluations)"
+													>
+														Atlas ↗
+													</a>
 												</div>
-											</button>
+											</div>
 										{/each}
 									</div>
 								</div>
@@ -1440,6 +1527,8 @@
 			{@const isIp = inProgressCourses.includes(inspectedCourse.code)}
 			{@const progInfo = flowchart?.progress.courses[inspectedCourse.code]}
 			{@const userLinks = customPrereqs[inspectedCourse.code] ?? []}
+			{@const drawerAtlas = atlasOverrides[inspectedCourse.code] ?? inspectedCourse.atlas_stats ?? null}
+			{@const drawerMajorPct = drawerAtlas?.major_take_pct?.[selectedProgram]}
 			<aside class="drawer">
 				<div class="drawer-head">
 					<div>
@@ -1534,8 +1623,122 @@
 								</div>
 							{/each}
 						</div>
+
+						{#if inspectedProvenance.importance}
+							{@const imp = inspectedProvenance.importance}
+							<div class="importance-breakdown">
+								<div class="provenance-head">
+									<h4>Importance Score</h4>
+									<span class="imp-pill imp-{imp.tier}">
+										{imp.score}/100 · {imp.tier_label}
+									</span>
+								</div>
+								<div class="imp-factors">
+									{#each imp.factors as f}
+										<div class="imp-factor">
+											<div class="imp-factor-top">
+												<span>{f.label}</span>
+												<span class="mono muted">{f.points}/{f.max_points}</span>
+											</div>
+											<div class="imp-bar">
+												<div
+													class="imp-bar-fill imp-fill-{imp.tier}"
+													style="width: {Math.round((f.points / Math.max(1, f.max_points)) * 100)}%"
+												></div>
+											</div>
+											<div class="tiny muted">{f.detail}</div>
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/if}
 					</div>
 				{/if}
+
+				<div class="drawer-block stats-panel">
+					<div class="provenance-head">
+						<h4>UMich Statistics &amp; Atlas</h4>
+						<a
+							class="atlas-link"
+							href={atlasCourseUrl(inspectedCourse.code)}
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							Open in Atlas ↗
+						</a>
+					</div>
+					<div class="stats-kv-grid mono">
+						{#if inspectedCourse.enrollment_capacity && inspectedCourse.enrollment_capacity > 0}
+							<div class="stats-kv">
+								<span class="muted tiny">SoC Capacity</span>
+								<strong>{inspectedCourse.enrollment_capacity} seats</strong>
+							</div>
+							<div class="stats-kv">
+								<span class="muted tiny">Enrolled</span>
+								<strong>
+									{inspectedCourse.enrollment_total ?? 0}
+									({Math.round(((inspectedCourse.enrollment_total ?? 0) / inspectedCourse.enrollment_capacity) * 100)}%)
+								</strong>
+							</div>
+							{#if (inspectedCourse.wait_total ?? 0) > 0}
+								<div class="stats-kv">
+									<span class="muted tiny">Waitlist</span>
+									<strong>{inspectedCourse.wait_total}</strong>
+								</div>
+							{/if}
+						{/if}
+						{#if drawerAtlas?.median_grade}
+							<div class="stats-kv">
+								<span class="muted tiny">Atlas Median</span>
+								<strong>{drawerAtlas.median_grade}</strong>
+							</div>
+						{/if}
+						{#if typeof drawerAtlas?.workload_pct === 'number'}
+							<div class="stats-kv">
+								<span class="muted tiny">Atlas Workload</span>
+								<strong>{drawerAtlas.workload_pct}%</strong>
+							</div>
+						{/if}
+						{#if typeof drawerAtlas?.desire_to_take_pct === 'number'}
+							<div class="stats-kv">
+								<span class="muted tiny">Desire to Take</span>
+								<strong>{drawerAtlas.desire_to_take_pct}%</strong>
+							</div>
+						{/if}
+						{#if typeof drawerAtlas?.understanding_pct === 'number'}
+							<div class="stats-kv">
+								<span class="muted tiny">Understanding</span>
+								<strong>{drawerAtlas.understanding_pct}%</strong>
+							</div>
+						{/if}
+						{#if typeof drawerMajorPct === 'number'}
+							<div class="stats-kv">
+								<span class="muted tiny">{selectedProgram.toUpperCase()} Students</span>
+								<strong>{drawerMajorPct}% take it</strong>
+							</div>
+						{/if}
+					</div>
+					{#if !drawerAtlas}
+						<div class="tiny muted atlas-note">
+							Grade distributions, workload %, and major-take % live behind UMich WebLogin SSO on Atlas. Use <strong>Open in Atlas ↗</strong> above, or import an Atlas JSON export:
+						</div>
+					{/if}
+					<div class="atlas-import-row">
+						<button class="mini-btn" onclick={() => atlasFileInput?.click()}>
+							Import Atlas JSON
+						</button>
+						<input
+							bind:this={atlasFileInput}
+							type="file"
+							accept="application/json,.json"
+							style="display:none"
+							onchange={handleAtlasImport}
+						/>
+						{#if atlasImportMessage}
+							<span class="tiny muted">{atlasImportMessage}</span>
+						{/if}
+					</div>
+				</div>
 
 				{#if inspectedCourse.description}
 					<div class="drawer-block">
@@ -2381,20 +2584,209 @@
 		text-align: left;
 		display: flex;
 		flex-direction: column;
-		gap: 0.42rem;
-		padding: 0.58rem 0.7rem;
+		gap: 0.35rem;
+		padding: 0.56rem 0.68rem;
 		border-radius: 7px;
 		border: 1px solid var(--mp-border);
 		border-left-width: 3px;
 		background: var(--mp-bg);
 		color: var(--mp-text);
-		cursor: pointer;
 		transition: border-color 0.12s ease, background 0.12s ease;
 	}
 
 	.eligible-card:hover {
 		background: var(--mp-bg-hover);
 		border-color: var(--mp-border-strong);
+	}
+
+	.eligible-card-hit {
+		all: unset;
+		display: flex;
+		flex-direction: column;
+		gap: 0.42rem;
+		cursor: pointer;
+		width: 100%;
+	}
+
+	.eligible-card-foot {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		padding-top: 0.32rem;
+		margin-top: 0.1rem;
+		border-top: 1px dashed var(--mp-border-subtle);
+		font-size: 0.68rem;
+	}
+
+	.card-stats-row {
+		display: flex;
+		align-items: center;
+		gap: 0.32rem;
+		flex-wrap: wrap;
+	}
+
+	.stat-tag {
+		padding: 0.06rem 0.32rem;
+		border-radius: 4px;
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text-muted);
+		border: 1px solid var(--mp-border-subtle);
+	}
+
+	.stat-tag.warn {
+		color: var(--mp-orange);
+		border-color: color-mix(in srgb, var(--mp-orange) 40%, transparent);
+	}
+
+	.stat-tag.atlas-tag {
+		color: var(--mp-cyan);
+		border-color: color-mix(in srgb, var(--mp-cyan) 35%, transparent);
+	}
+
+	.atlas-link {
+		font-family: var(--mono-font);
+		font-size: 0.69rem;
+		font-weight: 600;
+		color: var(--mp-cyan);
+		text-decoration: none;
+		white-space: nowrap;
+		padding: 0.08rem 0.36rem;
+		border-radius: 4px;
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 35%, transparent);
+		background: color-mix(in srgb, var(--mp-cyan) 10%, transparent);
+	}
+
+	.atlas-link:hover {
+		background: color-mix(in srgb, var(--mp-cyan) 22%, transparent);
+		text-decoration: none;
+	}
+
+	.imp-pill {
+		font-family: var(--mono-font);
+		font-size: 0.66rem;
+		font-weight: 700;
+		padding: 0.08rem 0.38rem;
+		border-radius: 999px;
+		white-space: nowrap;
+		border: 1px solid var(--mp-border);
+	}
+
+	.imp-essential {
+		background: color-mix(in srgb, var(--mp-red) 16%, transparent);
+		border-color: color-mix(in srgb, var(--mp-red) 45%, transparent);
+		color: var(--mp-red);
+	}
+
+	.imp-high {
+		background: color-mix(in srgb, var(--mp-orange) 16%, transparent);
+		border-color: color-mix(in srgb, var(--mp-orange) 45%, transparent);
+		color: var(--mp-orange);
+	}
+
+	.imp-moderate {
+		background: color-mix(in srgb, var(--mp-purple) 16%, transparent);
+		border-color: color-mix(in srgb, var(--mp-purple) 45%, transparent);
+		color: var(--mp-purple);
+	}
+
+	.imp-low {
+		background: var(--mp-bg-elevated);
+		border-color: var(--mp-border);
+		color: var(--mp-text-muted);
+	}
+
+	.importance-breakdown {
+		margin-top: 0.35rem;
+		padding-top: 0.48rem;
+		border-top: 1px solid var(--mp-border-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+
+	.imp-factors {
+		display: flex;
+		flex-direction: column;
+		gap: 0.38rem;
+	}
+
+	.imp-factor {
+		display: flex;
+		flex-direction: column;
+		gap: 0.14rem;
+		font-size: 0.74rem;
+	}
+
+	.imp-factor-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		font-weight: 500;
+	}
+
+	.imp-bar {
+		height: 5px;
+		border-radius: 999px;
+		background: var(--mp-bg-elevated);
+		overflow: hidden;
+	}
+
+	.imp-bar-fill {
+		height: 100%;
+		border-radius: 999px;
+	}
+
+	.imp-fill-essential {
+		background: var(--mp-red);
+	}
+	.imp-fill-high {
+		background: var(--mp-orange);
+	}
+	.imp-fill-moderate {
+		background: var(--mp-purple);
+	}
+	.imp-fill-low {
+		background: var(--mp-text-muted);
+	}
+
+	.stats-panel {
+		padding: 0.62rem 0.7rem;
+		border-radius: 6px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.stats-kv-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.35rem;
+	}
+
+	.stats-kv {
+		display: flex;
+		flex-direction: column;
+		gap: 0.08rem;
+		padding: 0.32rem 0.42rem;
+		border-radius: 5px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-subtle);
+		font-size: 0.76rem;
+	}
+
+	.atlas-note {
+		line-height: 1.4;
+	}
+
+	.atlas-import-row {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
 	}
 
 	.eligible-card.selected {
