@@ -214,4 +214,62 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			'ECON 451 should show Econometrics Core is already satisfied by ECON 251'
 		);
 	});
+
+	it('always includes CE Core Electives (e.g. EECS 281) in Quantum & other tracks until 2 of 4 are satisfied', () => {
+		// 1. Quantum track with 0/2 Core Electives done -> EECS 281 is in both track graph & eligible_next
+		const q0 = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum',
+			completed: ['MATH 115', 'MATH 116', 'MATH 215', 'ENGR 100', 'ENGR 101', 'EECS 203'],
+			in_progress: ['EECS 280', 'PHYSICS 240'],
+			only_eligible_next: true
+		});
+		const q281 = q0.eligible_next.find((c) => c.code === 'EECS 281');
+		assert.ok(q281, 'EECS 281 must appear in Quantum track eligible_next when < 2 Core Electives done');
+		assert.equal(q281.necessity, 'requirement_pool');
+		assert.ok(q281.reasons.some((r) => r.kind === 'choose_n' && r.badge.includes('Choose 2 of 4')));
+
+		// 2. Embedded track (does NOT list EECS 281 in its track seeds) -> STILL includes EECS 281 in eligible_next!
+		const emb = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'embedded',
+			completed: ['MATH 115', 'MATH 116', 'MATH 215', 'ENGR 100', 'ENGR 101', 'EECS 203'],
+			in_progress: ['EECS 280', 'PHYSICS 240'],
+			only_eligible_next: true
+		});
+		assert.ok(
+			emb.eligible_next.some((c) => c.code === 'EECS 281'),
+			'Embedded track must also surface EECS 281 as an eligible CE Core Elective when < 2/2 done'
+		);
+
+		// 3. Once 2 of 4 Core Electives (EECS 281 + EECS 373) are completed, EECS 312 moves to slot_satisfied
+		const q2 = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum',
+			completed: [
+				'MATH 115',
+				'MATH 116',
+				'MATH 215',
+				'MATH 216',
+				'ENGR 100',
+				'ENGR 101',
+				'PHYSICS 140',
+				'PHYSICS 240',
+				'EECS 203',
+				'EECS 215',
+				'EECS 270',
+				'EECS 280',
+				'EECS 370',
+				'EECS 281',
+				'EECS 373'
+			],
+			only_eligible_next: true
+		});
+		const q312 = q2.eligible_next.find((c) => c.code === 'EECS 312');
+		assert.ok(q312, 'EECS 312 is eligible once 215 + 270 are done');
+		assert.equal(q312.necessity, 'slot_satisfied', 'EECS 312 should be slot_satisfied once 2/2 Core Electives are done');
+	});
 });

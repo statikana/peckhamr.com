@@ -1058,10 +1058,12 @@ function computeCourseProvenance(code: string, ctx: ProvenanceContext): CoursePr
 		necessity = 'strictly_required';
 	} else if (hasUnsatisfiedEnforcedDownstream) {
 		necessity = 'prereq_for_track';
-	} else if (hasUnsatisfiedPool || inActiveTrackOrTarget) {
+	} else if (hasUnsatisfiedPool) {
 		necessity = 'requirement_pool';
 	} else if (hasSatisfiedPool || hasSatisfiedOrDownstream) {
 		necessity = 'slot_satisfied';
+	} else if (inActiveTrackOrTarget) {
+		necessity = 'requirement_pool';
 	} else {
 		necessity = 'advisory_only';
 	}
@@ -1373,10 +1375,15 @@ export function buildFlowchart(
 	const onlyEligibleNext = req.only_eligible_next ?? false;
 	const nextTerm = (req.next_term ?? '').trim().toUpperCase();
 
+	const evalTargets = new Set<string>(visited);
+	for (const rule of getProgramRules(prog)) {
+		for (const c of rule.courses) evalTargets.add(c);
+	}
+
 	const fullProgress = evaluateProgress(
 		completed,
 		inProgress,
-		visited,
+		evalTargets,
 		prog.key,
 		customPrereqs,
 		bundle
@@ -1387,24 +1394,70 @@ export function buildFlowchart(
 	const projectedProgress = evaluateProgress(
 		projectedCompletedList,
 		[],
-		visited,
+		evalTargets,
 		prog.key,
 		customPrereqs,
 		bundle
 	);
+
+	const ruleProgressMap = new Map<string, RuleProgress>();
+	for (const rp of fullProgress.rule_progress ?? []) {
+		ruleProgressMap.set(rp.id, rp);
+	}
+
+	const completedSet = new Set(fullProgress.completed);
+	const inProgressSet = new Set(fullProgress.in_progress);
+	const projectedSet = new Set(projectedProgress.completed);
+
+	// Build candidate set for "Eligible Next Semester":
+	// In track/full mode, ALWAYS include unsatisfied mandatory major requirements
+	// (required_all core + unsatisfied choose_n pools such as CE's 2-of-4 Core Electives)
+	// so no student can miss a major-required course or Core Elective just because a track
+	// focuses on specific upper-level electives.
+	const eligibleCandidates = new Set<string>(visited);
+	if (req.mode === 'track' || req.mode === 'full') {
+		const trackCourseSet = new Set(activeTrack?.courses ?? []);
+		for (const rule of getProgramRules(prog)) {
+			const rp = ruleProgressMap.get(rule.id);
+			if (rule.kind === 'required_all') {
+				for (const c of rule.courses) {
+					if (!projectedSet.has(c)) eligibleCandidates.add(c);
+				}
+			} else if (rule.kind === 'choose_n' && !rp?.satisfied_projected) {
+				for (const c of rule.courses) {
+					if (!projectedSet.has(c)) eligibleCandidates.add(c);
+				}
+			} else if (
+				rule.kind === 'capstone' &&
+				!rp?.satisfied_projected &&
+				req.mode === 'track' &&
+				!rule.courses.some((c) => trackCourseSet.has(c))
+			) {
+				for (const c of rule.courses) {
+					if (!projectedSet.has(c)) eligibleCandidates.add(c);
+				}
+			}
+		}
+	}
+
+	// Ensure any major-requirement candidates pulled in for next-semester eligibility
+	// have their prerequisite expressions loaded before we snapshot fullEnforcedMap.
+	for (const code of eligibleCandidates) {
+		if (!enforcedMap.has(code)) {
+			const rec = getCourse(bundle, prog, code, customPrereqs);
+			enforcedMap.set(code, narrowPreferredOr(rec.enforced, preferredScope));
+			advisoryMap.set(code, includeAdvisory ? narrowPreferredOr(rec.advisory, preferredScope) : null);
+		}
+	}
 
 	// Snapshot the full pre-trim prerequisite maps so course reasons always reflect
 	// downstream unlock relationships even when onlyEligibleNext trims locked nodes.
 	const fullEnforcedMap = new Map(enforcedMap);
 	const fullAdvisoryMap = new Map(advisoryMap);
 
-	const completedSet = new Set(fullProgress.completed);
-	const inProgressSet = new Set(fullProgress.in_progress);
-	const projectedSet = new Set(projectedProgress.completed);
-
 	const eligibleNextRaw: Array<{ rec: CourseData; status: 'eligible' | 'eligible_with_coreq'; neededCoreqs: string[] }> = [];
 	const eligibleNextSet = new Set<string>();
-	for (const code of [...visited].sort()) {
+	for (const code of [...eligibleCandidates].sort()) {
 		if (projectedSet.has(code)) continue;
 		const proj = projectedProgress.courses[code];
 		if (!proj || (proj.status !== 'eligible' && proj.status !== 'eligible_with_coreq')) {
@@ -1419,11 +1472,6 @@ export function buildFlowchart(
 		}
 		eligibleNextSet.add(code);
 		eligibleNextRaw.push({ rec, status: proj.status, neededCoreqs: proj.needed_coreqs });
-	}
-
-	const ruleProgressMap = new Map<string, RuleProgress>();
-	for (const rp of fullProgress.rule_progress ?? []) {
-		ruleProgressMap.set(rp.id, rp);
 	}
 
 	const neededChain = computeNeededPrereqChain(seeds, fullEnforcedMap, projectedSet);
