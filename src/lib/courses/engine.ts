@@ -921,8 +921,10 @@ function computeCourseProvenance(code: string, ctx: ProvenanceContext): CoursePr
 			const label = role.coreq ? `${dst} (co-req)` : dst;
 			const isNeededDst = neededChain.has(dst) || strictlyRequiredRemaining.has(dst);
 			if (!isNeededDst) {
-				// dst itself is only in the graph via an already-satisfied alternative branch
-				optionalBranchDownstream.push(label);
+				// Skip dead OR-branches into non-needed courses (e.g. EECS 281 -> EECS 201 already satisfied by EECS 280)
+				if (role.role !== 'enforced_or_satisfied') {
+					optionalBranchDownstream.push(label);
+				}
 			} else if (role.role === 'enforced_required') {
 				reqDownstream.push(label);
 			} else if (role.role === 'enforced_or_unsatisfied') {
@@ -975,7 +977,7 @@ function computeCourseProvenance(code: string, ctx: ProvenanceContext): CoursePr
 			satisfied: true
 		});
 	}
-	if (optionalBranchDownstream.length > 0) {
+	if (optionalBranchDownstream.length > 0 && !inActiveTrackOrTarget && !hasUnsatisfiedRequiredAll) {
 		reasons.push({
 			kind: 'prereq_for',
 			badge: 'Alt Branch · ✓ Not Needed',
