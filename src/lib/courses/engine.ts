@@ -7,6 +7,7 @@ import type {
 	CourseProgress,
 	CustomPrereqLink,
 	DegreeProgressReport,
+	EligibleNextCourse,
 	FlowchartDirection,
 	FlowchartRequest,
 	FlowchartResponse,
@@ -712,6 +713,9 @@ export function buildFlowchart(
 	const completed = req.completed ?? [];
 	const inProgress = req.in_progress ?? [];
 	const hasProgress = completed.length > 0 || inProgress.length > 0;
+	const onlyEligibleNext = req.only_eligible_next ?? false;
+	const nextTerm = (req.next_term ?? '').trim().toUpperCase();
+
 	const fullProgress = evaluateProgress(
 		completed,
 		inProgress,
@@ -720,9 +724,109 @@ export function buildFlowchart(
 		customPrereqs,
 		bundle
 	);
-	const overlay = hasProgress && highlightProgress ? fullProgress.courses : null;
 
-	const sortedCodes = [...visited].sort();
+	// Next-semester projection: assume all current in-progress classes are passed
+	const projectedCompletedList = [...new Set([...completed, ...inProgress])];
+	const projectedProgress = evaluateProgress(
+		projectedCompletedList,
+		[],
+		visited,
+		prog.key,
+		customPrereqs,
+		bundle
+	);
+
+	const completedSet = new Set(fullProgress.completed);
+	const inProgressSet = new Set(fullProgress.in_progress);
+	const projectedSet = new Set(projectedProgress.completed);
+
+	const eligibleNextCourses: EligibleNextCourse[] = [];
+	const eligibleNextSet = new Set<string>();
+	for (const code of [...visited].sort()) {
+		if (projectedSet.has(code)) continue;
+		const proj = projectedProgress.courses[code];
+		if (!proj || (proj.status !== 'eligible' && proj.status !== 'eligible_with_coreq')) {
+			continue;
+		}
+		const rec = getCourse(bundle, prog, code, customPrereqs);
+		if (
+			nextTerm &&
+			!rec.offered_terms.some((t) => t.toUpperCase() === nextTerm)
+		) {
+			continue;
+		}
+		eligibleNextSet.add(code);
+		eligibleNextCourses.push({
+			code: rec.code,
+			title: rec.title,
+			credits: rec.credits,
+			category_key: rec.category_key,
+			category_label: rec.category_label,
+			is_mde: rec.is_mde,
+			offered_terms: rec.offered_terms,
+			standing_note: rec.standing_note,
+			status: proj.status,
+			needed_coreqs: proj.needed_coreqs
+		});
+	}
+
+	// Build display progress map: when filtering for next semester, show courses
+	// unlocked after passing this semester's classes as "eligible" (▶) while keeping
+	// completed (✓) and in-progress (◔) visually distinct!
+	const displayProgressMap: Record<string, CourseProgress> = { ...fullProgress.courses };
+	if (onlyEligibleNext) {
+		for (const item of eligibleNextCourses) {
+			displayProgressMap[item.code] = {
+				code: item.code,
+				status: item.status,
+				missing_enforced:
+					item.needed_coreqs.length > 0
+						? item.needed_coreqs.map((c) => `${c} (co-req)`).join(' AND ')
+						: '',
+				needed_coreqs: item.needed_coreqs
+			};
+		}
+	}
+
+	// When "Eligible Next Semester" filter is enabled, trim the graph to the eligible
+	// next-semester courses + their direct prerequisite context (completed, in-progress,
+	// or needed co-reqs) so the diagram stays focused and actionable.
+	let displayCodes = [...visited].sort();
+	if (onlyEligibleNext) {
+		const kept = new Set<string>(eligibleNextSet);
+		for (const code of eligibleNextSet) {
+			const refs = new Set<string>();
+			referencedCourses(enforcedMap.get(code) ?? null, refs);
+			if (includeAdvisory) {
+				referencedCourses(advisoryMap.get(code) ?? null, refs);
+			}
+			for (const ref of refs) {
+				if (completedSet.has(ref) || inProgressSet.has(ref) || eligibleNextSet.has(ref)) {
+					kept.add(ref);
+				}
+			}
+		}
+		// Keep prerequisite edges ONLY for the eligible-next target courses (avoid cluttering
+		// with internal chains among already-completed classes)
+		for (const code of kept) {
+			if (!eligibleNextSet.has(code)) {
+				enforcedMap.set(code, null);
+				advisoryMap.set(code, null);
+			} else {
+				// Prune any branch referencing courses outside `kept`
+				enforcedMap.set(code, filterExprToAllowed(enforcedMap.get(code) ?? null, kept));
+				advisoryMap.set(code, filterExprToAllowed(advisoryMap.get(code) ?? null, kept));
+			}
+		}
+		displayCodes = [...kept].sort();
+		const termTag = nextTerm ? ` (${nextTerm})` : '';
+		title = `${title} — Eligible Next Semester${termTag}`;
+	}
+
+	const overlay =
+		(hasProgress || onlyEligibleNext) && highlightProgress ? displayProgressMap : null;
+
+	const sortedCodes = displayCodes;
 	const lines: string[] = [`%% ${title}`, `flowchart ${direction}`];
 	const subgraphs: GraphSubgraph[] = [];
 	const nodes: GraphNode[] = [];
@@ -944,8 +1048,8 @@ export function buildFlowchart(
 
 	const filteredCoursesProgress: Record<string, CourseProgress> = {};
 	for (const code of sortedCodes) {
-		if (fullProgress.courses[code]) {
-			filteredCoursesProgress[code] = fullProgress.courses[code];
+		if (displayProgressMap[code]) {
+			filteredCoursesProgress[code] = displayProgressMap[code];
 		}
 	}
 
@@ -965,6 +1069,20 @@ export function buildFlowchart(
 		progress: {
 			...fullProgress,
 			courses: filteredCoursesProgress
-		}
+		},
+		eligible_next: eligibleNextCourses
 	};
+}
+
+function filterExprToAllowed(expr: PrereqExpr | null, allowed: Set<string>): PrereqExpr | null {
+	if (!expr) return null;
+	if (expr.type === 'course') {
+		return allowed.has(expr.code) ? expr : null;
+	}
+	const kept = expr.children
+		.map((ch) => filterExprToAllowed(ch, allowed))
+		.filter((x): x is PrereqExpr => x !== null);
+	if (kept.length === 0) return null;
+	if (kept.length === 1) return kept[0];
+	return { type: expr.type, children: kept };
 }

@@ -42,6 +42,8 @@
 	let includeUnlocks = $state(false);
 	let includeLegend = $state(true);
 	let highlightProgress = $state(true);
+	let onlyEligibleNext = $state(false);
+	let nextTermFilter = $state('');
 	let showRawCode = $state(false);
 	let mobileSidebarOpen = $state(false);
 
@@ -382,9 +384,20 @@
 		}
 	}
 
+	function toggleEligibleNextFilter() {
+		onlyEligibleNext = !onlyEligibleNext;
+		if (onlyEligibleNext) {
+			highlightProgress = true;
+			if (mode === 'course') {
+				mode = 'track';
+			}
+		}
+	}
+
 	function focusOnCourse(code: string) {
 		selectedCourse = code;
 		mode = 'course';
+		onlyEligibleNext = false;
 		courseSearch = '';
 		mobileSidebarOpen = false;
 	}
@@ -456,6 +469,8 @@
 					direction,
 					include_legend: includeLegend,
 					highlight_progress: highlightProgress,
+					only_eligible_next: onlyEligibleNext,
+					next_term: nextTermFilter || null,
 					theme
 				})
 			});
@@ -624,6 +639,8 @@
 		void includeUnlocks;
 		void includeLegend;
 		void highlightProgress;
+		void onlyEligibleNext;
+		void nextTermFilter;
 		void completedCourses;
 		void inProgressCourses;
 		void theme;
@@ -728,6 +745,15 @@
 		</div>
 
 		<div class="top-actions">
+			<button
+				class="action-btn eligible-toggle"
+				class:active={onlyEligibleNext}
+				onclick={toggleEligibleNextFilter}
+				disabled={!bootstrap}
+				title="Filter to classes you can take next semester assuming you pass your in-progress courses"
+			>
+				▶ Next Semester{#if flowchart} ({flowchart.eligible_next.length}){/if}
+			</button>
 			<button class="action-btn" onclick={copyMermaid} disabled={!flowchart}>
 				{copyLabel}
 			</button>
@@ -933,6 +959,15 @@
 					<input type="checkbox" bind:checked={highlightProgress} />
 					<span>Highlight completed / eligible</span>
 				</label>
+				<button
+					class="eligible-side-btn"
+					class:active={onlyEligibleNext}
+					onclick={toggleEligibleNextFilter}
+				>
+					{onlyEligibleNext
+						? '✓ Showing Eligible Next Semester'
+						: '▶ Filter: Eligible Next Semester'}
+				</button>
 			</section>
 
 			<section class="panel">
@@ -1105,6 +1140,81 @@
 
 			{#if errorMessage || renderError}
 				<div class="error-banner">{errorMessage || renderError}</div>
+			{/if}
+
+			{#if onlyEligibleNext && flowchart}
+				<div class="eligible-strip">
+					<div class="eligible-strip-head">
+						<div class="eligible-strip-title">
+							<strong>Eligible Next Semester ({flowchart.eligible_next.length})</strong>
+							<span class="muted tiny">
+								Assuming {inProgressCourses.length} in-progress
+								{inProgressCourses.length === 1 ? 'class passes' : 'classes pass'}
+							</span>
+						</div>
+						<div class="eligible-strip-controls">
+							<button
+								class="mini-btn"
+								class:active={mode === 'track'}
+								onclick={() => (mode = 'track')}
+							>
+								Track
+							</button>
+							<button
+								class="mini-btn"
+								class:active={mode === 'full'}
+								onclick={() => (mode = 'full')}
+							>
+								Full Major
+							</button>
+							{#if bootstrap && bootstrap.terms.length > 0}
+								<span class="sep">|</span>
+								<button
+									class="mini-btn"
+									class:active={nextTermFilter === ''}
+									onclick={() => (nextTermFilter = '')}
+								>
+									All Terms
+								</button>
+								{#each bootstrap.terms as t}
+									<button
+										class="mini-btn"
+										class:active={nextTermFilter === t.badge}
+										onclick={() => (nextTermFilter = t.badge)}
+									>
+										{t.badge}
+									</button>
+								{/each}
+							{/if}
+						</div>
+					</div>
+					{#if flowchart.eligible_next.length > 0}
+						<div class="eligible-chips">
+							{#each flowchart.eligible_next as item}
+								<button
+									class="eligible-chip"
+									onclick={() => inspectCourse(item.code)}
+									title={item.title}
+								>
+									<span class="mono bold">{item.code}</span>
+									{#if item.credits}
+										<span class="muted tiny mono">{item.credits}cr</span>
+									{/if}
+									{#if item.is_mde}
+										<span class="mde-pill">{activeProgram?.capstone_badge ?? '★'}</span>
+									{/if}
+									{#if item.status === 'eligible_with_coreq'}
+										<span class="coreq-pill">co-req</span>
+									{/if}
+								</button>
+							{/each}
+						</div>
+					{:else}
+						<div class="muted tiny">
+							No remaining eligible courses match this filter{nextTermFilter ? ` for ${nextTermFilter}` : ''}.
+						</div>
+					{/if}
+				</div>
 			{/if}
 
 			{#if showRawCode}
@@ -1907,6 +2017,98 @@
 		border: 1px solid var(--mp-red);
 		color: var(--mp-red);
 		font-size: 0.84rem;
+	}
+
+	.eligible-toggle.active,
+	.eligible-side-btn.active {
+		background: var(--mp-yellow);
+		border-color: var(--mp-yellow);
+		color: #19181a;
+		font-weight: 700;
+	}
+
+	.eligible-side-btn {
+		margin-top: 0.2rem;
+		width: 100%;
+		font-family: var(--mono-font);
+		font-size: 0.76rem;
+		padding: 0.42rem 0.6rem;
+		border-radius: 6px;
+		border: 1px solid var(--mp-yellow);
+		background: color-mix(in srgb, var(--mp-yellow) 12%, var(--mp-bg-elevated));
+		color: var(--mp-text);
+		cursor: pointer;
+	}
+
+	.eligible-side-btn:hover {
+		background: color-mix(in srgb, var(--mp-yellow) 24%, var(--mp-bg-elevated));
+	}
+
+	.eligible-strip {
+		padding: 0.6rem 1rem;
+		background: color-mix(in srgb, var(--mp-yellow) 8%, var(--mp-bg-elevated));
+		border-bottom: 1px solid var(--mp-border);
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.eligible-strip-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+	}
+
+	.eligible-strip-title {
+		display: flex;
+		align-items: baseline;
+		gap: 0.55rem;
+		font-size: 0.85rem;
+		flex-wrap: wrap;
+	}
+
+	.eligible-strip-controls {
+		display: flex;
+		align-items: center;
+		gap: 0.3rem;
+		flex-wrap: wrap;
+	}
+
+	.eligible-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		max-height: 86px;
+		overflow-y: auto;
+	}
+
+	.eligible-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding: 0.24rem 0.52rem;
+		border-radius: 6px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-size: 0.76rem;
+		cursor: pointer;
+	}
+
+	.eligible-chip:hover {
+		border-color: var(--mp-yellow);
+		background: var(--mp-bg-hover);
+	}
+
+	.coreq-pill {
+		font-family: var(--mono-font);
+		font-size: 0.66rem;
+		padding: 0.08rem 0.32rem;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--mp-cyan) 18%, transparent);
+		color: var(--mp-cyan);
 	}
 
 	.svg-viewport {

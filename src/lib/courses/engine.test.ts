@@ -69,4 +69,30 @@ describe('courses engine (multi-major umflow bundle)', () => {
 		assert.equal(prog.courses['EECS 215']?.status, 'eligible_with_coreq');
 		assert.deepEqual(prog.courses['EECS 215']?.needed_coreqs, ['PHYSICS 240']);
 	});
+
+	it('filters courses eligible next semester assuming current in-progress courses pass', () => {
+		const res = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum',
+			completed: ['MATH 115', 'MATH 116', 'MATH 215', 'ENGR 101', 'PHYSICS 140', 'EECS 203'],
+			in_progress: ['EECS 280', 'PHYSICS 240'],
+			only_eligible_next: true,
+			next_term: 'WN27'
+		});
+
+		const eligibleCodes = new Set(res.eligible_next.map((c) => c.code));
+		// Passing EECS 280 + PHYSICS 240 unlocks EECS 370, EECS 215, EECS 270, MATH 216, MATH 214 for WN27
+		assert.ok(eligibleCodes.has('EECS 370'), 'EECS 370 should be eligible next semester');
+		assert.ok(eligibleCodes.has('EECS 215'), 'EECS 215 should be eligible next semester');
+		assert.ok(eligibleCodes.has('EECS 270'), 'EECS 270 should be eligible next semester');
+		// EECS 479 requires EECS 370, so still locked next semester
+		assert.ok(!eligibleCodes.has('EECS 479'), 'EECS 479 should still be locked');
+		// EECS 428 is only offered FA26, so filtered out when next_term=WN27
+		assert.ok(!eligibleCodes.has('EECS 428'), 'EECS 428 is FA26 only');
+		// Diagram contains EECS 370 highlighted as eligibleCourse and omits locked EECS 479
+		assert.ok(res.mermaid.includes('EECS_370'));
+		assert.ok(res.mermaid.includes('eligibleCourse'));
+		assert.ok(!res.mermaid.includes('EECS_479'));
+	});
 });

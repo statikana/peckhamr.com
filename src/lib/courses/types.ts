@@ -174,6 +174,19 @@ export interface GraphJson {
 	edges: GraphEdge[];
 }
 
+export interface EligibleNextCourse {
+	code: string;
+	title: string;
+	credits: string;
+	category_key: string | null;
+	category_label: string | null;
+	is_mde: boolean;
+	offered_terms: string[];
+	standing_note: string;
+	status: 'eligible' | 'eligible_with_coreq';
+	needed_coreqs: string[];
+}
+
 export interface FlowchartRequest {
 	program?: string | null;
 	mode: FlowchartMode;
@@ -191,6 +204,8 @@ export interface FlowchartRequest {
 	include_legend?: boolean;
 	group_by_category?: boolean;
 	highlight_progress?: boolean;
+	only_eligible_next?: boolean;
+	next_term?: string | null;
 	theme?: 'light' | 'dark';
 }
 
@@ -199,6 +214,7 @@ export interface FlowchartResponse {
 	mermaid: string;
 	graph: GraphJson;
 	progress: DegreeProgressReport;
+	eligible_next: EligibleNextCourse[];
 }
 
 export interface BootstrapResponse {
