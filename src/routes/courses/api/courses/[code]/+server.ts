@@ -12,7 +12,8 @@ export const GET: RequestHandler = async ({ params, url, platform }) => {
 	if (proxied) return proxied;
 
 	const program = url.searchParams.get('program');
-	const detail = getCourseDetail(code, program);
+	const track = url.searchParams.get('track');
+	const detail = getCourseDetail(code, program, undefined, track);
 	if (!detail) {
 		return json({ detail: `Course "${code}" not found` }, { status: 404 });
 	}

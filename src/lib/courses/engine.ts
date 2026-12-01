@@ -9,6 +9,7 @@ import type {
 	CourseProgress,
 	CourseProvenance,
 	CourseReason,
+	CourseUnlocksBreakdown,
 	CustomPrereqLink,
 	DegreeProgressReport,
 	EligibleNextCourse,
@@ -27,7 +28,8 @@ import type {
 	ProgramDefinition,
 	RequirementRule,
 	RuleProgress,
-	TrackSummary
+	TrackSummary,
+	UnlockEntry
 } from './types.ts';
 
 export const BUNDLE = catalogData as unknown as CatalogBundle;
@@ -724,33 +726,221 @@ function resolveAtlasStats(
 	};
 }
 
-function buildEnforcedDependentsIndex(
+interface DependentEdge {
+	code: string;
+	coreq: boolean;
+}
+
+interface DependentsIndex {
+	enforced: Map<string, DependentEdge[]>;
+	advisory: Map<string, DependentEdge[]>;
+}
+
+function collectCourseRefsWithCoreq(
+	expr: PrereqExpr | null,
+	out = new Map<string, boolean>()
+): Map<string, boolean> {
+	if (!expr) return out;
+	if (expr.type === 'course') {
+		const prev = out.get(expr.code);
+		// If referenced both strictly and as coreq, non-coreq takes precedence
+		out.set(expr.code, prev === undefined ? expr.coreq : prev && expr.coreq);
+		return out;
+	}
+	for (const ch of expr.children) {
+		collectCourseRefsWithCoreq(ch, out);
+	}
+	return out;
+}
+
+function buildDependentsIndex(
 	bundle: CatalogBundle,
 	customPrereqs?: Record<string, CustomPrereqLink[]>
-): Map<string, string[]> {
-	const map = new Map<string, Set<string>>();
+): DependentsIndex {
+	const enfMap = new Map<string, Map<string, boolean>>();
+	const advMap = new Map<string, Map<string, boolean>>();
+
+	const addEdge = (
+		targetMap: Map<string, Map<string, boolean>>,
+		src: string,
+		dst: string,
+		coreq: boolean
+	) => {
+		if (src === dst) return;
+		let inner = targetMap.get(src);
+		if (!inner) {
+			inner = new Map<string, boolean>();
+			targetMap.set(src, inner);
+		}
+		const prev = inner.get(dst);
+		inner.set(dst, prev === undefined ? coreq : prev && coreq);
+	};
+
 	for (const rec of Object.values(bundle.courses)) {
-		const refs = new Set<string>();
-		referencedCourses(rec.enforced, refs);
+		for (const [src, coreq] of collectCourseRefsWithCoreq(rec.enforced).entries()) {
+			addEdge(enfMap, src, rec.code, coreq);
+		}
+		for (const [src, coreq] of collectCourseRefsWithCoreq(rec.advisory).entries()) {
+			addEdge(advMap, src, rec.code, coreq);
+		}
 		const extra = customPrereqs?.[rec.code];
 		if (extra) {
 			for (const l of extra) {
-				if (l.kind === 'enforced') refs.add(normalizeCourseCode(l.code));
+				const src = normalizeCourseCode(l.code);
+				if (l.kind === 'enforced') addEdge(enfMap, src, rec.code, Boolean(l.coreq));
+				else addEdge(advMap, src, rec.code, Boolean(l.coreq));
 			}
-		}
-		for (const src of refs) {
-			if (src === rec.code) continue;
-			let set = map.get(src);
-			if (!set) {
-				set = new Set<string>();
-				map.set(src, set);
-			}
-			set.add(rec.code);
 		}
 	}
+
+	const finalize = (m: Map<string, Map<string, boolean>>): Map<string, DependentEdge[]> => {
+		const out = new Map<string, DependentEdge[]>();
+		for (const [src, dsts] of m.entries()) {
+			out.set(
+				src,
+				[...dsts.entries()]
+					.sort((a, b) => a[0].localeCompare(b[0]))
+					.map(([code, coreq]) => ({ code, coreq }))
+			);
+		}
+		return out;
+	};
+
+	return { enforced: finalize(enfMap), advisory: finalize(advMap) };
+}
+
+function getMajorCourseSet(prog: ProgramDefinition): Set<string> {
+	const set = new Set<string>();
+	for (const cat of prog.categories) {
+		for (const c of cat.courses) set.add(c);
+	}
+	for (const rule of getProgramRules(prog)) {
+		for (const c of rule.courses) set.add(c);
+	}
+	for (const trk of prog.tracks) {
+		for (const c of trk.courses) set.add(c);
+	}
+	return set;
+}
+
+function computeCourseUnlocksBreakdown(params: {
+	code: string;
+	prog: ProgramDefinition;
+	track: TrackSummary | null;
+	customScope?: Set<string> | null;
+	customScopeLabel?: string | null;
+	majorCourseSet: Set<string>;
+	depsIndex: DependentsIndex;
+	bundle: CatalogBundle;
+	progressMap?: Record<string, CourseProgress>;
+}): CourseUnlocksBreakdown {
+	const {
+		code,
+		track,
+		customScope,
+		customScopeLabel,
+		majorCourseSet,
+		depsIndex,
+		bundle,
+		progressMap
+	} = params;
+
+	const trackSet =
+		customScope && customScope.size > 0
+			? customScope
+			: new Set<string>(track ? track.courses : []);
+	const trackKey = customScope && customScope.size > 0 ? '__custom__' : (track?.key ?? null);
+	const trackLabel =
+		customScope && customScope.size > 0
+			? (customScopeLabel ?? 'Custom Plan')
+			: (track?.label ?? null);
+
+	const enfDirect = depsIndex.enforced.get(code) ?? [];
+	const advDirect = depsIndex.advisory.get(code) ?? [];
+	const directAll = new Map<string, { kind: 'enforced' | 'advisory'; coreq: boolean }>();
+	for (const e of enfDirect) directAll.set(e.code, { kind: 'enforced', coreq: e.coreq });
+	for (const a of advDirect) {
+		if (!directAll.has(a.code)) directAll.set(a.code, { kind: 'advisory', coreq: a.coreq });
+	}
+
+	const makeEntry = (
+		dst: string,
+		kind: 'enforced' | 'advisory',
+		coreq: boolean,
+		depth: number,
+		via?: string[]
+	): UnlockEntry => ({
+		code: dst,
+		title: bundle.courses[dst]?.title ?? '',
+		kind,
+		coreq,
+		depth,
+		via,
+		status: progressMap?.[dst]?.status ?? null
+	});
+
+	const inTrackDirect: UnlockEntry[] = [];
+	const inMajorDirect: UnlockEntry[] = [];
+	const otherDirect: string[] = [];
+
+	for (const [dst, meta] of [...directAll.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+		if (trackSet.has(dst)) {
+			inTrackDirect.push(makeEntry(dst, meta.kind, meta.coreq, 1));
+		} else if (majorCourseSet.has(dst)) {
+			inMajorDirect.push(makeEntry(dst, meta.kind, meta.coreq, 1));
+		} else {
+			otherDirect.push(dst);
+		}
+	}
+
+	// Transitive enforced unlocks into the selected track (depth 2..4)
+	const inTrackDirectSet = new Set(inTrackDirect.map((e) => e.code));
+	const inTrackTransitive: UnlockEntry[] = [];
+	if (trackSet.size > 0 && enfDirect.length > 0) {
+		const visitedBfs = new Set<string>([code]);
+		const queue: Array<{ cur: string; depth: number; via: string[] }> = [];
+		const orderedEnfDirect = [...enfDirect].sort((a, b) =>
+			a.coreq !== b.coreq ? (a.coreq ? 1 : -1) : a.code.localeCompare(b.code)
+		);
+		for (const e of orderedEnfDirect) {
+			if (!visitedBfs.has(e.code)) {
+				visitedBfs.add(e.code);
+				queue.push({ cur: e.code, depth: 1, via: [e.code] });
+			}
+		}
+		while (queue.length > 0) {
+			const { cur, depth, via } = queue.shift()!;
+			if (depth >= 4) continue;
+			for (const nxt of depsIndex.enforced.get(cur) ?? []) {
+				if (visitedBfs.has(nxt.code)) continue;
+				visitedBfs.add(nxt.code);
+				if (trackSet.has(nxt.code) && !inTrackDirectSet.has(nxt.code)) {
+					inTrackTransitive.push(makeEntry(nxt.code, 'enforced', nxt.coreq, depth + 1, via));
+				}
+				queue.push({ cur: nxt.code, depth: depth + 1, via: [...via, nxt.code] });
+			}
+		}
+		inTrackTransitive.sort((a, b) =>
+			a.depth !== b.depth ? a.depth - b.depth : a.code.localeCompare(b.code)
+		);
+	}
+
+	return {
+		track_key: trackKey,
+		track_label: trackLabel,
+		in_track_direct: inTrackDirect,
+		in_track_transitive: inTrackTransitive,
+		in_major_direct: inMajorDirect,
+		other_direct: otherDirect
+	};
+}
+
+function buildEnforcedDependentsIndex(
+	depsIndex: DependentsIndex
+): Map<string, string[]> {
 	const out = new Map<string, string[]>();
-	for (const [src, dsts] of map.entries()) {
-		out.set(src, [...dsts].sort());
+	for (const [src, edges] of depsIndex.enforced.entries()) {
+		out.set(src, edges.map((e) => e.code));
 	}
 	return out;
 }
@@ -1404,12 +1594,31 @@ export function searchCourses(
 export function getCourseDetail(
 	code: string,
 	programKey?: string | null,
-	bundle: CatalogBundle = BUNDLE
+	bundle: CatalogBundle = BUNDLE,
+	trackKey?: string | null
 ): CourseData | null {
 	const prog = resolveProgram(programKey, bundle);
 	const norm = normalizeCourseCode(code);
 	const raw = bundle.courses[norm];
-	return raw ? projectCourseForProgram(raw, prog) : null;
+	if (!raw) return null;
+	const projected = projectCourseForProgram(raw, prog);
+	const refTrack =
+		(trackKey ? prog.tracks.find((t) => t.key === trackKey.trim().toLowerCase()) : null) ??
+		prog.tracks[0] ??
+		null;
+	const depsIndex = buildDependentsIndex(bundle);
+	const majorCourseSet = getMajorCourseSet(prog);
+	return {
+		...projected,
+		unlocks_breakdown: computeCourseUnlocksBreakdown({
+			code: norm,
+			prog,
+			track: refTrack,
+			majorCourseSet,
+			depsIndex,
+			bundle
+		})
+	};
 }
 
 function shortHash(input: string): string {
@@ -1599,6 +1808,7 @@ export function buildFlowchart(
 	const completed = req.completed ?? [];
 	const inProgress = req.in_progress ?? [];
 	const hasProgress = completed.length > 0 || inProgress.length > 0;
+	const assumeInProgressPass = req.assume_in_progress_pass ?? false;
 	const onlyEligibleNext = req.only_eligible_next ?? false;
 	const nextTerm = (req.next_term ?? '').trim().toUpperCase();
 
@@ -1703,18 +1913,20 @@ export function buildFlowchart(
 
 	const neededChain = computeNeededPrereqChain(seeds, fullEnforcedMap, projectedSet);
 
-	const majorCourseSet = new Set<string>();
-	for (const cat of prog.categories) {
-		for (const c of cat.courses) majorCourseSet.add(c);
+	const majorCourseSet = getMajorCourseSet(prog);
+	const depsIndex = buildDependentsIndex(bundle, customPrereqs);
+	const enforcedDependentsByCourse = buildEnforcedDependentsIndex(depsIndex);
+	let refTrack: TrackSummary | null = activeTrack;
+	if (!refTrack && req.track) {
+		const rk = req.track.trim().toLowerCase();
+		refTrack = prog.tracks.find((t) => t.key === rk) ?? null;
 	}
-	for (const rule of getProgramRules(prog)) {
-		for (const c of rule.courses) majorCourseSet.add(c);
+	if (!refTrack && prog.tracks.length > 0) {
+		refTrack = prog.tracks[0];
 	}
-	for (const trk of prog.tracks) {
-		for (const c of trk.courses) majorCourseSet.add(c);
-	}
-
-	const enforcedDependentsByCourse = buildEnforcedDependentsIndex(bundle, customPrereqs);
+	const customUnlockScope = req.mode === 'custom' && targetCourses.size > 0 ? targetCourses : null;
+	const customUnlockLabel =
+		req.mode === 'custom' ? (req.custom_title?.trim() || 'Custom Plan') : null;
 	const normalizedAtlasOverrides: Record<string, AtlasStats> | undefined = req.atlas_overrides
 		? Object.fromEntries(
 				Object.entries(req.atlas_overrides).map(([k, v]) => [normalizeCourseCode(k), v])
@@ -1749,13 +1961,38 @@ export function buildFlowchart(
 	}
 	const courseReasons: Record<string, CourseProvenance> = {};
 	for (const code of [...reasonCodes].sort()) {
-		courseReasons[code] = computeCourseProvenance(code, provenanceCtx);
+		const prov = computeCourseProvenance(code, provenanceCtx);
+		prov.unlocks_breakdown = computeCourseUnlocksBreakdown({
+			code,
+			prog,
+			track: refTrack,
+			customScope: customUnlockScope,
+			customScopeLabel: customUnlockLabel,
+			majorCourseSet,
+			depsIndex,
+			bundle,
+			progressMap: fullProgress.courses
+		});
+		courseReasons[code] = prov;
 	}
 
 	const trackSeedSet = new Set<string>(activeTrack ? activeTrack.courses : targetCourses);
 	const eligibleNextCourses: EligibleNextCourse[] = eligibleNextRaw
 		.map(({ rec, status, neededCoreqs }) => {
 			const prov = courseReasons[rec.code] ?? computeCourseProvenance(rec.code, provenanceCtx);
+			const ub =
+				prov.unlocks_breakdown ??
+				computeCourseUnlocksBreakdown({
+					code: rec.code,
+					prog,
+					track: refTrack,
+					customScope: customUnlockScope,
+					customScopeLabel: customUnlockLabel,
+					majorCourseSet,
+					depsIndex,
+					bundle,
+					progressMap: fullProgress.courses
+				});
 			const atlas = resolveAtlasStats(rec.code, rec, normalizedAtlasOverrides);
 			return {
 				code: rec.code,
@@ -1775,7 +2012,12 @@ export function buildFlowchart(
 				necessity: prov.necessity,
 				necessity_label: prov.necessity_label,
 				reasons: prov.reasons,
-				importance: prov.importance ?? null
+				importance: prov.importance ?? null,
+				unlocks_in_track: {
+					track_label: ub.track_label,
+					direct: ub.in_track_direct,
+					transitive: ub.in_track_transitive
+				}
 			};
 		})
 		.sort((a, b) => {
@@ -1790,21 +2032,14 @@ export function buildFlowchart(
 			return a.code.localeCompare(b.code);
 		});
 
-	// Build display progress map: when filtering for next semester, show courses
-	// unlocked after passing this semester's classes as "eligible" (▶) while keeping
-	// completed (✓) and in-progress (◔) visually distinct!
+	// Build display progress map: when assumeInProgressPass or onlyEligibleNext is enabled,
+	// evaluate remaining courses assuming current in-progress classes pass (so unlocked classes
+	// highlight as ▶ eligible) while keeping completed (✓) and in-progress (◔) visually distinct!
 	const displayProgressMap: Record<string, CourseProgress> = { ...fullProgress.courses };
-	if (onlyEligibleNext) {
-		for (const item of eligibleNextCourses) {
-			displayProgressMap[item.code] = {
-				code: item.code,
-				status: item.status,
-				missing_enforced:
-					item.needed_coreqs.length > 0
-						? item.needed_coreqs.map((c) => `${c} (co-req)`).join(' AND ')
-						: '',
-				needed_coreqs: item.needed_coreqs
-			};
+	if (assumeInProgressPass || onlyEligibleNext) {
+		for (const [code, proj] of Object.entries(projectedProgress.courses)) {
+			if (completedSet.has(code) || inProgressSet.has(code)) continue;
+			displayProgressMap[code] = proj;
 		}
 	}
 
@@ -1844,7 +2079,9 @@ export function buildFlowchart(
 	}
 
 	const overlay =
-		(hasProgress || onlyEligibleNext) && highlightProgress ? displayProgressMap : null;
+		(hasProgress || assumeInProgressPass || onlyEligibleNext) && highlightProgress
+			? displayProgressMap
+			: null;
 
 	const sortedCodes = displayCodes;
 	const lines: string[] = [`%% ${title}`, `flowchart ${direction}`];
@@ -2067,7 +2304,11 @@ export function buildFlowchart(
 	}
 
 	const filteredCoursesProgress: Record<string, CourseProgress> = {};
-	for (const code of sortedCodes) {
+	const progressOutCodes = new Set<string>(sortedCodes);
+	for (const rule of getProgramRules(prog)) {
+		for (const c of rule.courses) progressOutCodes.add(c);
+	}
+	for (const code of progressOutCodes) {
 		if (displayProgressMap[code]) {
 			filteredCoursesProgress[code] = displayProgressMap[code];
 		}

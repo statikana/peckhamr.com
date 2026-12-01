@@ -340,4 +340,67 @@ describe('courses engine (multi-major umflow bundle)', () => {
 			'Importance score should cite Atlas major adoption % when imported'
 		);
 	});
+
+	it('breaks down direct and transitive unlocks within a selected track', () => {
+		const res = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum',
+			completed: ['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 203']
+		});
+
+		// EECS 370 directly unlocks EECS 373, EECS 470, EECS 479 inside Quantum Track
+		const u370 = res.course_reasons['EECS 370']?.unlocks_breakdown;
+		assert.ok(u370);
+		assert.equal(u370.track_key, 'quantum');
+		const direct370 = new Set(u370.in_track_direct.map((e) => e.code));
+		assert.ok(direct370.has('EECS 373'));
+		assert.ok(direct370.has('EECS 470'));
+		assert.ok(direct370.has('EECS 479'));
+
+		// EECS 280 directly unlocks EECS 281 & EECS 479 in Quantum, AND transitively unlocks EECS 373 & EECS 470 via EECS 370!
+		const u280 = res.course_reasons['EECS 280']?.unlocks_breakdown;
+		assert.ok(u280);
+		assert.ok(u280.in_track_direct.some((e) => e.code === 'EECS 281'));
+		assert.ok(u280.in_track_direct.some((e) => e.code === 'EECS 479'));
+		const t470 = u280.in_track_transitive.find((e) => e.code === 'EECS 470');
+		assert.ok(t470, 'EECS 280 should transitively unlock EECS 470 in Quantum track');
+		assert.deepEqual(t470.via, ['EECS 370']);
+
+		// EECS 215 directly unlocks EECS 312 & EECS 320 in Quantum, AND transitively unlocks EECS 351 via EECS 216
+		const u215 = res.course_reasons['EECS 215']?.unlocks_breakdown;
+		assert.ok(u215);
+		assert.ok(u215.in_track_direct.some((e) => e.code === 'EECS 320'));
+		const t351 = u215.in_track_transitive.find((e) => e.code === 'EECS 351');
+		assert.ok(t351, 'EECS 215 should transitively unlock EECS 351 via EECS 216');
+		assert.deepEqual(t351.via, ['EECS 216']);
+
+		// getCourseDetail supports checking unlocks for ANY track (e.g. EECS 281 in Systems track)
+		const sys281 = getCourseDetail('EECS 281', 'ce', undefined, 'systems');
+		assert.ok(sys281?.unlocks_breakdown);
+		const sysDirect = new Set(sys281.unlocks_breakdown.in_track_direct.map((e) => e.code));
+		assert.ok(sysDirect.has('EECS 482'));
+		assert.ok(sysDirect.has('EECS 485'));
+		assert.ok(sysDirect.has('EECS 489'));
+	});
+
+	it('marks unlocked courses as eligible when assume_in_progress_pass is enabled without trimming the graph', () => {
+		const res = buildFlowchart({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum',
+			completed: ['MATH 115', 'MATH 116', 'ENGR 101', 'EECS 203'],
+			in_progress: ['EECS 280', 'PHYSICS 240'],
+			assume_in_progress_pass: true,
+			only_eligible_next: false
+		});
+
+		// Full track graph is preserved (still includes locked EECS 479)
+		assert.ok(res.mermaid.includes('EECS_479'));
+		// EECS 280 stays marked in_progress while EECS 370 & EECS 281 become eligible!
+		assert.equal(res.progress.courses['EECS 280']?.status, 'in_progress');
+		assert.equal(res.progress.courses['EECS 370']?.status, 'eligible');
+		assert.equal(res.progress.courses['EECS 281']?.status, 'eligible');
+		assert.ok(res.mermaid.includes('EECS_370["<b>▶ EECS 370</b>'));
+	});
 });

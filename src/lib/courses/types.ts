@@ -86,11 +86,31 @@ export interface ImportanceScore {
 	factors: ImportanceFactor[];
 }
 
+export interface UnlockEntry {
+	code: string;
+	title: string;
+	kind: 'enforced' | 'advisory';
+	coreq: boolean;
+	depth: number;
+	via?: string[];
+	status?: CourseStatus | null;
+}
+
+export interface CourseUnlocksBreakdown {
+	track_key: string | null;
+	track_label: string | null;
+	in_track_direct: UnlockEntry[];
+	in_track_transitive: UnlockEntry[];
+	in_major_direct: UnlockEntry[];
+	other_direct: string[];
+}
+
 export interface CourseProvenance {
 	necessity: CourseNecessity;
 	necessity_label: string;
 	reasons: CourseReason[];
 	importance?: ImportanceScore | null;
+	unlocks_breakdown?: CourseUnlocksBreakdown;
 }
 
 export interface TermSummary {
@@ -158,6 +178,7 @@ export interface CourseData {
 	enforced_text: string;
 	advisory_text: string;
 	unlocks: string[];
+	unlocks_breakdown?: CourseUnlocksBreakdown;
 }
 
 export interface CatalogBundle {
@@ -297,6 +318,11 @@ export interface EligibleNextCourse {
 	necessity_label: string;
 	reasons: CourseReason[];
 	importance?: ImportanceScore | null;
+	unlocks_in_track?: {
+		track_label: string | null;
+		direct: UnlockEntry[];
+		transitive: UnlockEntry[];
+	};
 }
 
 export interface FlowchartRequest {
@@ -317,6 +343,7 @@ export interface FlowchartRequest {
 	include_legend?: boolean;
 	group_by_category?: boolean;
 	highlight_progress?: boolean;
+	assume_in_progress_pass?: boolean;
 	only_eligible_next?: boolean;
 	next_term?: string | null;
 	theme?: 'light' | 'dark';

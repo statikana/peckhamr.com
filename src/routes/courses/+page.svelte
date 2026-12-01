@@ -25,6 +25,8 @@
 	const STORAGE_CUSTOM_TITLE = 'umflow-custom-title-v1';
 	const STORAGE_CUSTOM_PREREQS = 'umflow-custom-prereqs-v1';
 	const STORAGE_ATLAS_STATS = 'umflow-atlas-stats-v1';
+	const STORAGE_ASSUME_IP = 'umflow-assume-ip-pass-v1';
+	const STORAGE_CANVAS_VIEW = 'umflow-canvas-view-v1';
 
 	let theme = $state<'light' | 'dark'>('light');
 	let mermaidReady = $state(false);
@@ -51,11 +53,14 @@
 	let includeUnlocks = $state(false);
 	let includeLegend = $state(true);
 	let highlightProgress = $state(true);
+	let assumeInProgressPass = $state(false);
 	let onlyEligibleNext = $state(false);
 	let nextTermFilter = $state('');
 	let hideSatisfiedAndAdvisory = $state(false);
 	let expandedEligibleList = $state(false);
-	let showRawCode = $state(false);
+	let canvasView = $state<'diagram' | 'board' | 'code'>('diagram');
+	let boardFilter = $state<'all' | 'eligible' | 'remaining' | 'done'>('all');
+	let boardTrackOnly = $state(false);
 	let mobileSidebarOpen = $state(false);
 
 	// User progress (persisted in localStorage)
@@ -80,6 +85,7 @@
 	// Detail drawer
 	let inspectedCourse = $state<CourseData | null>(null);
 	let loadingDetail = $state(false);
+	let drawerUnlockTrack = $state('');
 
 	// SVG Pan/Zoom state
 	let svgHtml = $state('');
@@ -122,6 +128,171 @@
 			for (const c of cat.courses) s.add(c);
 		}
 		return s;
+	});
+
+	let courseSummaryMap = $derived.by(() => {
+		const map = new Map<
+			string,
+			{
+				code: string;
+				title: string;
+				credits: string;
+				is_mde: boolean;
+				offered_terms: string[];
+			}
+		>();
+		for (const c of bootstrap?.courses ?? []) {
+			map.set(c.code, c);
+		}
+		return map;
+	});
+
+	let activeTrackObj = $derived.by(() => {
+		if (!activeProgram) return null;
+		return activeProgram.tracks.find((t) => t.key === selectedTrack) ?? activeProgram.tracks[0] ?? null;
+	});
+
+	let boardSections = $derived.by(() => {
+		if (!activeProgram || !flowchart) return [];
+		const rules = activeProgram.requirement_rules ?? [];
+		const rpMap = new Map(
+			(flowchart.progress.rule_progress ?? []).map((rp) => [rp.id, rp])
+		);
+		const progMap = flowchart.progress.courses;
+		const reasonsMap = flowchart.course_reasons ?? {};
+		const trackSet = new Set(activeTrackObj?.courses ?? []);
+		const eligibleNextSet = new Set(flowchart.eligible_next.map((c) => c.code));
+		const graphCourseSet = new Set(
+			flowchart.graph.nodes
+				.filter((n): n is Extract<typeof n, { kind: 'course' }> => n.kind === 'course')
+				.map((n) => n.code)
+		);
+
+		const matchesStatusFilter = (code: string) => {
+			if (onlyEligibleNext && !eligibleNextSet.has(code)) return false;
+			const st = progMap[code]?.status ?? 'locked';
+			if (boardFilter === 'eligible') {
+				return st === 'eligible' || st === 'eligible_with_coreq';
+			}
+			if (boardFilter === 'remaining') {
+				return st !== 'completed' && st !== 'in_progress';
+			}
+			if (boardFilter === 'done') {
+				return st === 'completed' || st === 'in_progress';
+			}
+			return true;
+		};
+
+		const buildCard = (code: string) => {
+			const meta = courseSummaryMap.get(code);
+			const p = progMap[code];
+			const prov = reasonsMap[code];
+			return {
+				code,
+				title: meta?.title ?? '',
+				credits: meta?.credits ?? '',
+				offered_terms: meta?.offered_terms ?? [],
+				is_mde: activeProgram.mde_courses.includes(code),
+				in_track: trackSet.has(code),
+				status: p?.status ?? 'locked',
+				missing_enforced: p?.missing_enforced ?? '',
+				needed_coreqs: p?.needed_coreqs ?? [],
+				importance: prov?.importance ?? null,
+				necessity: prov?.necessity ?? null,
+				track_note: activeTrackObj?.course_notes?.[code] ?? ''
+			};
+		};
+
+		const sections: Array<{
+			id: string;
+			label: string;
+			kind: string;
+			ruleBadge: string;
+			statusText: string;
+			satisfied: boolean;
+			minGrade: string;
+			note: string;
+			rolloverNote: string;
+			concurrentWith: string[];
+			cards: ReturnType<typeof buildCard>[];
+		}> = [];
+
+		const placed = new Set<string>();
+		for (const rule of rules) {
+			let codes = rule.courses;
+			if (mode === 'course' || mode === 'custom') {
+				codes = codes.filter((c) => graphCourseSet.has(c));
+			} else if (mode === 'track' && boardTrackOnly) {
+				codes = codes.filter((c) => trackSet.has(c));
+			}
+			const visible = codes.filter(matchesStatusFilter);
+			if (visible.length === 0) continue;
+
+			const cards = visible.map(buildCard);
+			if (rule.kind !== 'required_all') {
+				cards.sort((a, b) => {
+					const tDiff = (b.in_track ? 1 : 0) - (a.in_track ? 1 : 0);
+					if (mode === 'track' && tDiff !== 0) return tDiff;
+					const impDiff = (b.importance?.score ?? -1) - (a.importance?.score ?? -1);
+					if (impDiff !== 0) return impDiff;
+					return a.code.localeCompare(b.code);
+				});
+			}
+
+			for (const c of visible) placed.add(c);
+			const rp = rpMap.get(rule.id);
+			let ruleBadge = 'Required';
+			if (rule.kind === 'required_all') ruleBadge = 'Strictly Required';
+			else if (rule.kind === 'capstone') ruleBadge = `Capstone · Choose ${rule.required_count ?? 1}`;
+			else if (rule.kind === 'choose_n')
+				ruleBadge = `Choose ${rule.required_count ?? 1} of ${rule.courses.length}${rule.required_credits ? ` · ${rule.required_credits} cr` : ''}`;
+			else if (rule.kind === 'min_credits') ruleBadge = `Min ${rule.required_credits ?? 0} credits`;
+
+			sections.push({
+				id: rule.id,
+				label: rule.label,
+				kind: rule.kind,
+				ruleBadge,
+				statusText: rp?.status_text ?? '',
+				satisfied: Boolean(
+					assumeInProgressPass || onlyEligibleNext ? rp?.satisfied_projected : rp?.satisfied_now
+				),
+				minGrade: rule.min_grade ?? '',
+				note: rule.note ?? '',
+				rolloverNote: rule.rollover_note ?? '',
+				concurrentWith: rule.concurrent_with ?? [],
+				cards
+			});
+		}
+
+		// Any extra courses in the active graph/track not covered by a major requirement rule
+		const extraPool =
+			mode === 'track'
+				? [...trackSet]
+				: mode === 'course' || mode === 'custom'
+					? [...graphCourseSet]
+					: [];
+		const extras = extraPool
+			.filter((c) => !placed.has(c) && matchesStatusFilter(c))
+			.sort()
+			.map(buildCard);
+		if (extras.length > 0) {
+			sections.push({
+				id: '__extra__',
+				label: mode === 'custom' ? 'Custom / External Courses' : 'Additional Track / Prerequisite Courses',
+				kind: 'extra',
+				ruleBadge: 'Additional',
+				statusText: `${extras.length} courses`,
+				satisfied: false,
+				minGrade: '',
+				note: 'Courses in your selected plan outside the major requirement sections above.',
+				rolloverNote: '',
+				concurrentWith: [],
+				cards: extras
+			});
+		}
+
+		return sections;
 	});
 
 	let nodeIdToCode = $derived.by(() => {
@@ -198,6 +369,19 @@
 			...g,
 			items: byKey.get(g.key)!
 		}));
+	});
+
+	let inspectedUnlocks = $derived.by(() => {
+		if (!inspectedCourse) return null;
+		// Prefer inspectedCourse.unlocks_breakdown when drawerUnlockTrack differs from active flowchart track
+		if (drawerUnlockTrack && drawerUnlockTrack !== selectedTrack) {
+			return inspectedCourse.unlocks_breakdown ?? null;
+		}
+		return (
+			flowchart?.course_reasons?.[inspectedCourse.code]?.unlocks_breakdown ??
+			inspectedCourse.unlocks_breakdown ??
+			null
+		);
 	});
 
 	let inspectedProvenance = $derived.by<CourseProvenance | null>(() => {
@@ -307,6 +491,8 @@
 			localStorage.setItem(STORAGE_CUSTOM_TITLE, customPlanTitle);
 			localStorage.setItem(STORAGE_CUSTOM_PREREQS, JSON.stringify(customPrereqs));
 			localStorage.setItem(STORAGE_ATLAS_STATS, JSON.stringify(atlasOverrides));
+			localStorage.setItem(STORAGE_ASSUME_IP, JSON.stringify(assumeInProgressPass));
+			localStorage.setItem(STORAGE_CANVAS_VIEW, canvasView);
 		} catch {
 			// ignore
 		}
@@ -539,18 +725,23 @@
 	function focusOnCourse(code: string) {
 		selectedCourse = code;
 		mode = 'course';
+		canvasView = 'diagram';
 		onlyEligibleNext = false;
 		courseSearch = '';
 		mobileSidebarOpen = false;
 	}
 
-	async function inspectCourse(code: string) {
+	async function inspectCourse(code: string, trackOverride?: string) {
 		loadingDetail = true;
+		const effectiveTrack = trackOverride ?? (drawerUnlockTrack || selectedTrack);
+		if (trackOverride !== undefined) {
+			drawerUnlockTrack = trackOverride;
+		}
 		try {
+			const params = new URLSearchParams({ program: selectedProgram });
+			if (effectiveTrack) params.set('track', effectiveTrack);
 			const res = await fetch(
-				apiPath(
-					`/api/courses/${encodeURIComponent(code)}?program=${encodeURIComponent(selectedProgram)}`
-				)
+				apiPath(`/api/courses/${encodeURIComponent(code)}?${params.toString()}`)
 			);
 			if (res.ok) {
 				inspectedCourse = (await res.json()) as CourseData;
@@ -612,6 +803,7 @@
 					direction,
 					include_legend: includeLegend,
 					highlight_progress: highlightProgress,
+					assume_in_progress_pass: assumeInProgressPass,
 					only_eligible_next: onlyEligibleNext,
 					next_term: nextTermFilter || null,
 					theme
@@ -812,6 +1004,7 @@
 		void includeUnlocks;
 		void includeLegend;
 		void highlightProgress;
+		void assumeInProgressPass;
 		void onlyEligibleNext;
 		void nextTermFilter;
 		void completedCourses;
@@ -829,6 +1022,10 @@
 		return () => {
 			el.removeEventListener('wheel', handleWheel);
 		};
+	});
+
+	$effect(() => {
+		drawerUnlockTrack = selectedTrack;
 	});
 
 	$effect(() => {
@@ -857,6 +1054,12 @@
 			if (savedPrereqs) customPrereqs = JSON.parse(savedPrereqs);
 			const savedAtlas = localStorage.getItem(STORAGE_ATLAS_STATS);
 			if (savedAtlas) atlasOverrides = JSON.parse(savedAtlas);
+			const savedAssumeIp = localStorage.getItem(STORAGE_ASSUME_IP);
+			if (savedAssumeIp) assumeInProgressPass = Boolean(JSON.parse(savedAssumeIp));
+			const savedView = localStorage.getItem(STORAGE_CANVAS_VIEW);
+			if (savedView === 'diagram' || savedView === 'board' || savedView === 'code') {
+				canvasView = savedView;
+			}
 		} catch {
 			// ignore malformed localStorage
 		}
@@ -929,12 +1132,47 @@
 		</div>
 
 		<div class="top-actions">
+			<div class="view-switch" role="group" aria-label="Canvas display mode">
+				<button
+					class="action-btn"
+					class:active={canvasView === 'diagram'}
+					onclick={() => {
+						canvasView = 'diagram';
+						persistState();
+					}}
+					title="Dependency flowchart with prerequisite arrows"
+				>
+					Flowchart
+				</button>
+				<button
+					class="action-btn"
+					class:active={canvasView === 'board'}
+					onclick={() => {
+						canvasView = 'board';
+						persistState();
+					}}
+					title="Clean visual layout of requirement sections without arrows"
+				>
+					Board (No Arrows)
+				</button>
+				<button
+					class="action-btn"
+					class:active={canvasView === 'code'}
+					onclick={() => {
+						canvasView = 'code';
+						persistState();
+					}}
+					title="Raw Mermaid diagram source code"
+				>
+					Code
+				</button>
+			</div>
 			<button
 				class="action-btn eligible-toggle"
 				class:active={onlyEligibleNext}
 				onclick={toggleEligibleNextFilter}
 				disabled={!bootstrap}
-				title="Filter to classes you can take next semester assuming you pass your in-progress courses"
+				title="Open the detailed Next Semester eligible courses breakdown"
 			>
 				▶ Next Semester{#if flowchart} ({flowchart.eligible_next.length}){/if}
 			</button>
@@ -944,13 +1182,6 @@
 			<button class="action-btn" onclick={downloadMmd} disabled={!flowchart}>.mmd</button>
 			<button class="action-btn" onclick={downloadMd} disabled={!flowchart}>.md</button>
 			<button class="action-btn" onclick={downloadSvg} disabled={!svgHtml}>.svg</button>
-			<button
-				class="action-btn"
-				class:active={showRawCode}
-				onclick={() => (showRawCode = !showRawCode)}
-			>
-				{showRawCode ? 'Diagram' : 'Code'}
-			</button>
 			<button class="icon-btn" onclick={toggleTheme} title="Toggle light/dark theme">
 				{theme === 'dark' ? '☀' : '☾'}
 			</button>
@@ -1118,30 +1349,65 @@
 				<div class="dir-row">
 					<button
 						class="mini-btn"
-						class:active={direction === 'TD'}
-						onclick={() => (direction = 'TD')}
+						class:active={canvasView === 'diagram'}
+						onclick={() => {
+							canvasView = 'diagram';
+							persistState();
+						}}
 					>
-						Top ↓ Down
+						Arrows
 					</button>
 					<button
 						class="mini-btn"
-						class:active={direction === 'LR'}
-						onclick={() => (direction = 'LR')}
+						class:active={canvasView === 'board'}
+						onclick={() => {
+							canvasView = 'board';
+							persistState();
+						}}
 					>
-						Left → Right
+						Sections (No Arrows)
 					</button>
 				</div>
-				<label class="toggle-row">
-					<input type="checkbox" bind:checked={includeAdvisory} />
-					<span>Show advisory prereqs (dashed)</span>
-				</label>
-				<label class="toggle-row">
-					<input type="checkbox" bind:checked={includeLegend} />
-					<span>Show legend</span>
-				</label>
+				{#if canvasView === 'diagram'}
+					<div class="dir-row">
+						<button
+							class="mini-btn"
+							class:active={direction === 'TD'}
+							onclick={() => (direction = 'TD')}
+						>
+							Top ↓ Down
+						</button>
+						<button
+							class="mini-btn"
+							class:active={direction === 'LR'}
+							onclick={() => (direction = 'LR')}
+						>
+							Left → Right
+						</button>
+					</div>
+					<label class="toggle-row">
+						<input type="checkbox" bind:checked={includeAdvisory} />
+						<span>Show advisory prereqs (dashed)</span>
+					</label>
+					<label class="toggle-row">
+						<input type="checkbox" bind:checked={includeLegend} />
+						<span>Show legend</span>
+					</label>
+				{/if}
 				<label class="toggle-row">
 					<input type="checkbox" bind:checked={highlightProgress} />
 					<span>Highlight completed / eligible</span>
+				</label>
+				<label
+					class="toggle-row"
+					title="Treat your current in-progress (◔) classes as passed so next-semester unlocked classes light up as ▶ Eligible without opening the split-screen panel"
+				>
+					<input
+						type="checkbox"
+						bind:checked={assumeInProgressPass}
+						onchange={persistState}
+					/>
+					<span>Count in-progress classes as done</span>
 				</label>
 				<button
 					class="eligible-side-btn"
@@ -1149,8 +1415,8 @@
 					onclick={toggleEligibleNextFilter}
 				>
 					{onlyEligibleNext
-						? '✓ Showing Eligible Next Semester'
-						: '▶ Filter: Eligible Next Semester'}
+						? '✓ Showing Next Semester Panel'
+						: '▶ Next Semester List Panel'}
 				</button>
 			</section>
 
@@ -1326,15 +1592,26 @@
 						<span>Select a major, track, or course to generate a flowchart</span>
 					{/if}
 				</div>
-				{#if !showRawCode}
-					<div class="zoom-controls">
-						<span class="hint muted">Click any node for details · Drag to pan · Scroll to zoom</span>
+				<div class="zoom-controls">
+					<button
+						class="mini-btn ip-done-pill"
+						class:active={assumeInProgressPass}
+						onclick={() => {
+							assumeInProgressPass = !assumeInProgressPass;
+							persistState();
+						}}
+						title="Treat your current in-progress classes as passed so unlocked classes show as ▶ Eligible right on the main canvas"
+					>
+						{assumeInProgressPass ? '✓ In-Progress Counted as Done' : '◔ Count In-Progress as Done'}
+					</button>
+					{#if canvasView === 'diagram'}
+						<span class="hint muted">Click node · Drag pan · Scroll zoom</span>
 						<button class="mini-btn" onclick={() => zoomByStep(-0.15)}>−</button>
 						<span class="mono zoom-readout">{Math.round(zoom * 100)}%</span>
 						<button class="mini-btn" onclick={() => zoomByStep(0.15)}>+</button>
 						<button class="mini-btn" onclick={resetView}>Reset</button>
-					</div>
-				{/if}
+					{/if}
+				</div>
 			</div>
 
 			{#if errorMessage || renderError}
@@ -1476,6 +1753,34 @@
 															</div>
 														{/each}
 													</div>
+													{#if item.unlocks_in_track && (item.unlocks_in_track.direct.length > 0 || item.unlocks_in_track.transitive.length > 0)}
+														<div class="card-track-unlocks">
+															<span class="reason-badge reason-track">
+																Unlocks in {item.unlocks_in_track.track_label?.replace(/\s+Track$/i, '') ?? 'Track'}
+															</span>
+															<span class="reason-text mono tiny">
+																{#if item.unlocks_in_track.direct.length > 0}
+																	{item.unlocks_in_track.direct
+																		.map(
+																			(u) =>
+																				`${u.code}${u.kind === 'advisory' ? ' (adv)' : u.coreq ? ' (co-req)' : ''}`
+																		)
+																		.join(', ')}
+																{/if}
+																{#if item.unlocks_in_track.transitive.length > 0}
+																	{#if item.unlocks_in_track.direct.length > 0}
+																		{' · '}
+																	{/if}
+																	<span class="muted">
+																		indirect:
+																		{item.unlocks_in_track.transitive
+																			.map((u) => `${u.code} (via ${u.via?.join('→')})`)
+																			.join(', ')}
+																	</span>
+																{/if}
+															</span>
+														</div>
+													{/if}
 												</button>
 												<div class="eligible-card-foot mono">
 													<div class="card-stats-row">
@@ -1523,9 +1828,179 @@
 				</div>
 			{/if}
 
-			{#if showRawCode}
+			{#if canvasView === 'code'}
 				<div class="code-pane">
 					<pre class="mono">{flowchart?.mermaid ?? ''}</pre>
+				</div>
+			{:else if canvasView === 'board' && !(onlyEligibleNext && expandedEligibleList)}
+				<div class="board-viewport">
+					<div class="board-bar">
+						<div class="board-bar-group">
+							<button
+								class="mini-btn"
+								class:active={boardFilter === 'all'}
+								onclick={() => (boardFilter = 'all')}
+							>
+								All Classes
+							</button>
+							<button
+								class="mini-btn"
+								class:active={boardFilter === 'eligible'}
+								onclick={() => (boardFilter = 'eligible')}
+							>
+								▶ Eligible
+							</button>
+							<button
+								class="mini-btn"
+								class:active={boardFilter === 'remaining'}
+								onclick={() => (boardFilter = 'remaining')}
+							>
+								Remaining
+							</button>
+							<button
+								class="mini-btn"
+								class:active={boardFilter === 'done'}
+								onclick={() => (boardFilter = 'done')}
+							>
+								✓ Done / ◔ IP
+							</button>
+						</div>
+						<div class="board-bar-group">
+							{#if mode === 'track' && activeTrackObj}
+								<label class="tiny-check eligible-filter-check">
+									<input type="checkbox" bind:checked={boardTrackOnly} />
+									<span>Only {activeTrackObj.label} courses</span>
+								</label>
+							{/if}
+							<span class="muted tiny">
+								Click any course for prerequisites, track unlocks &amp; focused arrow graph
+							</span>
+						</div>
+					</div>
+
+					{#if boardSections.length > 0}
+						<div class="board-sections">
+							{#each boardSections as sec}
+								<section class="board-section" class:section-satisfied={sec.satisfied}>
+									<div class="board-section-head">
+										<div class="board-section-title-row">
+											<h3>{sec.label}</h3>
+											<span class="board-rule-pill mono">{sec.ruleBadge}</span>
+											{#if sec.minGrade}
+												<span class="meta-pill mono">Min {sec.minGrade}</span>
+											{/if}
+											{#if sec.statusText}
+												<span
+													class="board-status-pill mono"
+													class:rule-done={sec.satisfied}
+												>
+													{sec.statusText}
+												</span>
+											{/if}
+										</div>
+										{#if sec.note}
+											<p class="board-section-note">{sec.note}</p>
+										{/if}
+										{#if sec.rolloverNote}
+											<p class="board-section-rollover">↳ {sec.rolloverNote}</p>
+										{/if}
+										{#if sec.concurrentWith.length > 0}
+											<p class="board-section-concurrent mono tiny">
+												Concurrent with: {sec.concurrentWith.join(', ')}
+											</p>
+										{/if}
+									</div>
+
+									<div class="board-grid">
+										{#each sec.cards as card}
+											{@const isDone = card.status === 'completed'}
+											{@const isIp = card.status === 'in_progress'}
+											{@const isElig =
+												card.status === 'eligible' || card.status === 'eligible_with_coreq'}
+											<div
+												class="board-card bstatus-{card.status}"
+												class:selected={inspectedCourse?.code === card.code}
+											>
+												<button
+													class="board-card-hit"
+													onclick={() => inspectCourse(card.code)}
+												>
+													<div class="board-card-top">
+														<span class="mono bold board-card-code">
+															{#if isDone}✓{:else if isIp}◔{:else if isElig}▶{/if}
+															{card.code}
+														</span>
+														<div class="board-card-badges">
+															{#if card.in_track && mode === 'track'}
+																<span class="track-star-pill mono">Track</span>
+															{/if}
+															{#if card.is_mde}
+																<span class="mde-pill">{activeProgram?.capstone_badge ?? '★'}</span>
+															{/if}
+															{#if card.importance && !isDone && !isIp}
+																<span
+																	class="imp-pill imp-{card.importance.tier}"
+																	title={formatImportanceTooltip(card.importance)}
+																>
+																	{card.importance.score}
+																</span>
+															{/if}
+														</div>
+													</div>
+													{#if card.title}
+														<div class="board-card-title">{card.title}</div>
+													{/if}
+													{#if card.track_note && mode === 'track'}
+														<div class="board-card-note">{card.track_note}</div>
+													{/if}
+													<div class="board-card-meta mono">
+														{#if card.credits}
+															<span>{card.credits} cr</span>
+														{/if}
+														{#if card.offered_terms.length > 0}
+															<span>{card.offered_terms.join(' · ')}</span>
+														{/if}
+														{#if card.status === 'eligible_with_coreq' && card.needed_coreqs.length > 0}
+															<span class="coreq-pill">co-req: {card.needed_coreqs.join(', ')}</span>
+														{/if}
+													</div>
+												</button>
+												<div class="board-card-actions">
+													<button
+														class="status-btn done"
+														class:active={isDone}
+														onclick={() => toggleCompleted(card.code)}
+														title="Mark completed"
+													>
+														✓
+													</button>
+													<button
+														class="status-btn ip"
+														class:active={isIp}
+														onclick={() => toggleInProgress(card.code)}
+														title="Mark in progress"
+													>
+														◔
+													</button>
+													<button
+														class="board-tree-btn mono"
+														onclick={() => focusOnCourse(card.code)}
+														title="Open arrow dependency flowchart for {card.code}"
+													>
+														Tree
+													</button>
+												</div>
+											</div>
+										{/each}
+									</div>
+								</section>
+							{/each}
+						</div>
+					{:else}
+						<div class="empty-state">
+							No courses match the current section filter.
+						</div>
+					{/if}
 				</div>
 			{:else if !(onlyEligibleNext && expandedEligibleList)}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -1856,9 +2331,119 @@
 					</div>
 				{/if}
 
-				<div class="drawer-block">
-					<h4>Unlocks ({inspectedCourse.unlocks.length})</h4>
-					{#if inspectedCourse.unlocks.length > 0}
+				<div class="drawer-block unlocks-panel">
+					<div class="provenance-head">
+						<h4>Unlocks in Track</h4>
+						{#if activeProgram && activeProgram.tracks.length > 0}
+							<select
+								class="mini-select unlock-track-select"
+								aria-label="Inspect unlocks for track"
+								value={drawerUnlockTrack || selectedTrack}
+								onchange={(e) => {
+									const nextTk = (e.target as HTMLSelectElement).value;
+									if (inspectedCourse) inspectCourse(inspectedCourse.code, nextTk);
+								}}
+							>
+								{#each activeProgram.tracks as trk}
+									<option value={trk.key}>{trk.label}</option>
+								{/each}
+							</select>
+						{/if}
+					</div>
+
+					{#if inspectedUnlocks}
+						{@const trackTotal =
+							inspectedUnlocks.in_track_direct.length + inspectedUnlocks.in_track_transitive.length}
+						{#if trackTotal > 0}
+							{#if inspectedUnlocks.in_track_direct.length > 0}
+								<div class="unlock-sublabel tiny muted">
+									Direct in {inspectedUnlocks.track_label ?? 'Track'} ({inspectedUnlocks.in_track_direct.length})
+								</div>
+								<div class="unlock-entry-list">
+									{#each inspectedUnlocks.in_track_direct as u}
+										<button
+											class="unlock-entry-btn"
+											onclick={() => inspectCourse(u.code)}
+											title={u.title || u.code}
+										>
+											<span class="mono bold unlock-entry-code">{u.code}</span>
+											{#if u.title}
+												<span class="unlock-entry-title">{u.title}</span>
+											{/if}
+											<span class="unlock-entry-tags mono">
+												{#if u.kind === 'advisory'}
+													<span class="unlock-tag adv">adv</span>
+												{:else if u.coreq}
+													<span class="unlock-tag coreq">co-req</span>
+												{:else}
+													<span class="unlock-tag enf">enf</span>
+												{/if}
+											</span>
+										</button>
+									{/each}
+								</div>
+							{/if}
+
+							{#if inspectedUnlocks.in_track_transitive.length > 0}
+								<div class="unlock-sublabel tiny muted">
+									Downstream / Indirect in {inspectedUnlocks.track_label ?? 'Track'} ({inspectedUnlocks.in_track_transitive.length})
+								</div>
+								<div class="unlock-entry-list">
+									{#each inspectedUnlocks.in_track_transitive as u}
+										<button
+											class="unlock-entry-btn indirect"
+											onclick={() => inspectCourse(u.code)}
+											title={u.title || u.code}
+										>
+											<span class="mono bold unlock-entry-code">{u.code}</span>
+											{#if u.title}
+												<span class="unlock-entry-title">{u.title}</span>
+											{/if}
+											{#if u.via && u.via.length > 0}
+												<span class="unlock-tag via mono">via {u.via.join(' → ')}</span>
+											{/if}
+										</button>
+									{/each}
+								</div>
+							{/if}
+						{:else}
+							<p class="muted tiny">
+								Does not unlock any courses in {inspectedUnlocks.track_label ?? 'this track'} (terminal / standalone here).
+							</p>
+						{/if}
+
+						{#if inspectedUnlocks.in_major_direct.length > 0}
+							<div class="unlock-sublabel tiny muted">
+								Other Direct Unlocks in {activeProgram?.name ?? 'Major'} ({inspectedUnlocks.in_major_direct.length})
+							</div>
+							<div class="chip-wrap">
+								{#each inspectedUnlocks.in_major_direct as u}
+									<button
+										class="unlock-chip mono"
+										onclick={() => inspectCourse(u.code)}
+										title="{u.title || u.code} ({u.kind})"
+									>
+										{u.code}{#if u.kind === 'advisory'} <span class="muted">adv</span>{/if}
+									</button>
+								{/each}
+							</div>
+						{/if}
+
+						{#if inspectedUnlocks.other_direct.length > 0}
+							<details class="other-unlocks-details">
+								<summary class="tiny muted mono">
+									Other UMich catalog unlocks ({inspectedUnlocks.other_direct.length})
+								</summary>
+								<div class="chip-wrap" style="margin-top: 0.35rem;">
+									{#each inspectedUnlocks.other_direct as ucode}
+										<button class="unlock-chip mono" onclick={() => inspectCourse(ucode)}>
+											{ucode}
+										</button>
+									{/each}
+								</div>
+							</details>
+						{/if}
+					{:else if inspectedCourse.unlocks.length > 0}
 						<div class="chip-wrap">
 							{#each inspectedCourse.unlocks as ucode}
 								<button class="unlock-chip mono" onclick={() => inspectCourse(ucode)}>
@@ -3286,6 +3871,401 @@
 	}
 
 	.unlock-chip:hover {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+
+	.card-track-unlocks {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.4rem;
+		padding-top: 0.25rem;
+		font-size: 0.72rem;
+	}
+
+	.unlocks-panel {
+		padding: 0.62rem 0.7rem;
+		border-radius: 6px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 0.42rem;
+	}
+
+	.unlock-track-select {
+		max-width: 175px;
+		font-size: 0.7rem;
+	}
+
+	.unlock-sublabel {
+		font-family: var(--mono-font);
+		margin-top: 0.15rem;
+	}
+
+	.unlock-entry-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+	}
+
+	.unlock-entry-btn {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		width: 100%;
+		text-align: left;
+		padding: 0.3rem 0.45rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text);
+		font-size: 0.75rem;
+		cursor: pointer;
+	}
+
+	.unlock-entry-btn:hover {
+		border-color: var(--mp-cyan);
+		background: var(--mp-bg-hover);
+	}
+
+	.unlock-entry-btn.indirect {
+		border-style: dashed;
+	}
+
+	.unlock-entry-code {
+		color: var(--mp-cyan);
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
+	.unlock-entry-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.73rem;
+		color: var(--mp-text-body);
+	}
+
+	.unlock-entry-tags {
+		display: inline-flex;
+		gap: 0.2rem;
+		flex-shrink: 0;
+	}
+
+	.unlock-tag {
+		font-size: 0.63rem;
+		padding: 0.05rem 0.3rem;
+		border-radius: 4px;
+		white-space: nowrap;
+	}
+
+	.unlock-tag.enf {
+		background: color-mix(in srgb, var(--mp-orange) 16%, transparent);
+		color: var(--mp-orange);
+	}
+
+	.unlock-tag.adv {
+		background: var(--mp-bg);
+		color: var(--mp-text-muted);
+		border: 1px solid var(--mp-border);
+	}
+
+	.unlock-tag.coreq {
+		background: color-mix(in srgb, var(--mp-cyan) 16%, transparent);
+		color: var(--mp-cyan);
+	}
+
+	.unlock-tag.via {
+		background: color-mix(in srgb, var(--mp-purple) 16%, transparent);
+		color: var(--mp-purple);
+		flex-shrink: 0;
+	}
+
+	.other-unlocks-details summary {
+		cursor: pointer;
+		user-select: none;
+	}
+
+	.view-switch {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		padding: 0.14rem;
+		border-radius: 7px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+	}
+
+	.view-switch .action-btn {
+		border: none;
+		padding: 0.24rem 0.55rem;
+	}
+
+	.ip-done-pill.active {
+		border-color: var(--mp-cyan);
+		background: color-mix(in srgb, var(--mp-cyan) 18%, var(--mp-bg-elevated));
+		color: var(--mp-cyan);
+		font-weight: 600;
+	}
+
+	.board-viewport {
+		flex: 1;
+		overflow-y: auto;
+		padding: 0.85rem 1rem 1.5rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.85rem;
+	}
+
+	.board-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+		padding: 0.5rem 0.7rem;
+		border-radius: 7px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+	}
+
+	.board-bar-group {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		flex-wrap: wrap;
+	}
+
+	.board-sections {
+		display: flex;
+		flex-direction: column;
+		gap: 0.9rem;
+	}
+
+	.board-section {
+		padding: 0.8rem 0.9rem;
+		border-radius: 9px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		display: flex;
+		flex-direction: column;
+		gap: 0.65rem;
+	}
+
+	.board-section.section-satisfied {
+		border-color: color-mix(in srgb, var(--mp-green) 45%, var(--mp-border));
+	}
+
+	.board-section-head {
+		display: flex;
+		flex-direction: column;
+		gap: 0.24rem;
+	}
+
+	.board-section-title-row {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+	}
+
+	.board-section-title-row h3 {
+		margin: 0;
+		font-size: 0.95rem;
+		color: var(--mp-text);
+	}
+
+	.board-rule-pill {
+		font-size: 0.68rem;
+		font-weight: 600;
+		padding: 0.1rem 0.42rem;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--mp-purple) 15%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-purple) 38%, transparent);
+		color: var(--mp-purple);
+	}
+
+	.board-status-pill {
+		margin-left: auto;
+		font-size: 0.72rem;
+		padding: 0.1rem 0.45rem;
+		border-radius: 5px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		color: var(--mp-text-muted);
+	}
+
+	.board-status-pill.rule-done {
+		border-color: color-mix(in srgb, var(--mp-green) 45%, transparent);
+		background: color-mix(in srgb, var(--mp-green) 14%, transparent);
+		color: var(--mp-green);
+	}
+
+	.board-section-note {
+		margin: 0;
+		font-size: 0.78rem;
+		color: var(--mp-text-body);
+		line-height: 1.4;
+	}
+
+	.board-section-rollover {
+		margin: 0;
+		font-size: 0.73rem;
+		color: var(--mp-text-muted);
+		line-height: 1.35;
+	}
+
+	.board-section-concurrent {
+		margin: 0;
+		color: var(--mp-yellow);
+	}
+
+	.board-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+		gap: 0.5rem;
+	}
+
+	.board-card {
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		gap: 0.35rem;
+		padding: 0.55rem 0.62rem;
+		border-radius: 7px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		border-left-width: 3px;
+		transition: border-color 0.12s ease, background 0.12s ease;
+	}
+
+	.board-card:hover {
+		background: var(--mp-bg-hover);
+		border-color: var(--mp-border-strong);
+	}
+
+	.board-card.selected {
+		box-shadow: 0 0 0 1px var(--mp-cyan);
+	}
+
+	.bstatus-completed {
+		border-left-color: var(--mp-green);
+		background: color-mix(in srgb, var(--mp-green) 7%, var(--mp-bg));
+	}
+
+	.bstatus-in_progress {
+		border-left-color: var(--mp-cyan);
+		background: color-mix(in srgb, var(--mp-cyan) 7%, var(--mp-bg));
+	}
+
+	.bstatus-eligible,
+	.bstatus-eligible_with_coreq {
+		border-left-color: var(--mp-yellow);
+		background: color-mix(in srgb, var(--mp-yellow) 7%, var(--mp-bg));
+	}
+
+	.bstatus-locked {
+		border-left-color: var(--mp-border-strong);
+		opacity: 0.86;
+	}
+
+	.board-card-hit {
+		all: unset;
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		cursor: pointer;
+		width: 100%;
+	}
+
+	.board-card-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.35rem;
+	}
+
+	.board-card-code {
+		font-size: 0.82rem;
+		color: var(--mp-text);
+		white-space: nowrap;
+	}
+
+	.bstatus-completed .board-card-code {
+		color: var(--mp-green);
+	}
+	.bstatus-in_progress .board-card-code {
+		color: var(--mp-cyan);
+	}
+	.bstatus-eligible .board-card-code,
+	.bstatus-eligible_with_coreq .board-card-code {
+		color: var(--mp-yellow);
+	}
+
+	.board-card-badges {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+
+	.track-star-pill {
+		font-size: 0.62rem;
+		font-weight: 600;
+		padding: 0.06rem 0.3rem;
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--mp-cyan) 15%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 38%, transparent);
+		color: var(--mp-cyan);
+	}
+
+	.board-card-title {
+		font-size: 0.77rem;
+		font-weight: 500;
+		line-height: 1.3;
+		color: var(--mp-text-body);
+	}
+
+	.board-card-note {
+		font-size: 0.7rem;
+		line-height: 1.32;
+		color: var(--mp-text-muted);
+	}
+
+	.board-card-meta {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		flex-wrap: wrap;
+		font-size: 0.68rem;
+		color: var(--mp-text-muted);
+		margin-top: 0.1rem;
+	}
+
+	.board-card-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.24rem;
+		padding-top: 0.28rem;
+		border-top: 1px dashed var(--mp-border-subtle);
+	}
+
+	.board-tree-btn {
+		margin-left: auto;
+		font-size: 0.68rem;
+		padding: 0.14rem 0.38rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text-muted);
+		cursor: pointer;
+	}
+
+	.board-tree-btn:hover {
 		border-color: var(--mp-cyan);
 		color: var(--mp-cyan);
 	}
