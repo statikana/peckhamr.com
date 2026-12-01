@@ -84,6 +84,8 @@
 	// SVG Pan/Zoom state
 	let svgHtml = $state('');
 	let renderError = $state('');
+	let viewportEl = $state<HTMLDivElement | null>(null);
+	let stageEl = $state<HTMLDivElement | null>(null);
 	let zoom = $state(1);
 	let panX = $state(0);
 	let panY = $state(0);
@@ -708,11 +710,40 @@
 		isPanning = false;
 	}
 
+	function zoomAtClientPoint(nextZoomRaw: number, clientX: number, clientY: number) {
+		const nextZoom = Math.min(Math.max(nextZoomRaw, 0.2), 4.0);
+		if (nextZoom === zoom) return;
+		if (stageEl) {
+			const rect = stageEl.getBoundingClientRect();
+			const originX = rect.left + rect.width / 2;
+			const originY = rect.top;
+			const dx = clientX - originX;
+			const dy = clientY - originY;
+			const ratio = nextZoom / zoom;
+			panX -= dx * (ratio - 1);
+			panY -= dy * (ratio - 1);
+		}
+		zoom = nextZoom;
+	}
+
+	function zoomByStep(delta: number) {
+		if (viewportEl) {
+			const vrect = viewportEl.getBoundingClientRect();
+			zoomAtClientPoint(zoom + delta, vrect.left + vrect.width / 2, vrect.top + vrect.height / 2);
+		} else {
+			zoom = Math.min(Math.max(zoom + delta, 0.2), 4.0);
+		}
+	}
+
 	function handleWheel(event: WheelEvent) {
-		if (!event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
-		const factor = event.deltaY < 0 ? 1.12 : 0.89;
-		zoom = Math.min(Math.max(zoom * factor, 0.25), 3.0);
+		// Normalize deltaY across pixel, line, and page scroll modes
+		let dy = event.deltaY;
+		if (event.deltaMode === 1) dy *= 16;
+		else if (event.deltaMode === 2) dy *= 240;
+		const sensitivity = event.ctrlKey || event.metaKey ? 0.008 : 0.0018;
+		const factor = Math.exp(-dy * sensitivity);
+		zoomAtClientPoint(zoom * factor, event.clientX, event.clientY);
 	}
 
 	function resetView() {
@@ -789,6 +820,15 @@
 		if (bootstrap) {
 			fetchFlowchart();
 		}
+	});
+
+	$effect(() => {
+		const el = viewportEl;
+		if (!el) return;
+		el.addEventListener('wheel', handleWheel, { passive: false });
+		return () => {
+			el.removeEventListener('wheel', handleWheel);
+		};
 	});
 
 	$effect(() => {
@@ -1288,10 +1328,10 @@
 				</div>
 				{#if !showRawCode}
 					<div class="zoom-controls">
-						<span class="hint muted">Click any node for details · Drag to pan · Ctrl+Scroll to zoom</span>
-						<button class="mini-btn" onclick={() => (zoom = Math.max(zoom - 0.15, 0.25))}>−</button>
+						<span class="hint muted">Click any node for details · Drag to pan · Scroll to zoom</span>
+						<button class="mini-btn" onclick={() => zoomByStep(-0.15)}>−</button>
 						<span class="mono zoom-readout">{Math.round(zoom * 100)}%</span>
-						<button class="mini-btn" onclick={() => (zoom = Math.min(zoom + 0.15, 3.0))}>+</button>
+						<button class="mini-btn" onclick={() => zoomByStep(0.15)}>+</button>
 						<button class="mini-btn" onclick={resetView}>Reset</button>
 					</div>
 				{/if}
@@ -1491,6 +1531,7 @@
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<div
+					bind:this={viewportEl}
 					class="svg-viewport"
 					class:panning={isPanning}
 					role="region"
@@ -1499,13 +1540,13 @@
 					onpointermove={handlePointerMove}
 					onpointerup={handlePointerUp}
 					onpointerleave={handlePointerUp}
-					onwheel={handleWheel}
 					onclick={handleCanvasClick}
 				>
 					{#if loadingFlowchart && !svgHtml}
 						<div class="empty-state">Rendering flowchart…</div>
 					{:else if svgHtml}
 						<div
+							bind:this={stageEl}
 							class="svg-stage"
 							style="transform: translate({panX}px, {panY}px) scale({zoom});"
 						>
@@ -3055,7 +3096,7 @@
 
 	.svg-stage {
 		transform-origin: top center;
-		transition: transform 0.04s linear;
+		will-change: transform;
 	}
 
 	.svg-stage :global(g.node) {
