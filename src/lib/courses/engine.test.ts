@@ -440,4 +440,29 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 		assert.equal(res.progress.courses['EECS 281']?.status, 'eligible');
 		assert.ok(res.mermaid.includes('EECS_370["<b>▶ EECS 370</b>'));
 	});
+
+	it('places OR/AND choice junction boxes inside their closest category regions instead of floating outside', async () => {
+		const full = await buildFlowchartAsync({ program: 'ce', mode: 'full' });
+		const junctionIds = full.graph.nodes
+			.filter((n) => n.kind === 'or' || n.kind === 'and')
+			.map((n) => n.id);
+		assert.ok(junctionIds.length > 0, 'Expected OR/AND junctions in CE Full Major');
+
+		const subgraphNodeIds = new Set(full.graph.subgraphs.flatMap((sg) => sg.node_ids));
+		for (const jid of junctionIds) {
+			assert.ok(subgraphNodeIds.has(jid), `Expected junction ${jid} to be placed inside a category subgraph`);
+		}
+		assert.ok(
+			!full.mermaid.includes('%% OR / AND choice junctions'),
+			'Categorized flowcharts should not emit floating top-level OR/AND junctions'
+		);
+
+		// Senior design MDE OR feeding EECS 400 should live directly inside senior_design
+		const seniorSg = full.graph.subgraphs.find((sg) => sg.id === 'senior_design');
+		assert.ok(seniorSg);
+		assert.ok(
+			seniorSg.node_ids.some((id) => id.startsWith('OR_')),
+			'Expected senior_design subgraph to contain its OR junction box'
+		);
+	});
 });

@@ -2273,73 +2273,8 @@ export function buildFlowchart(
 		return parts.join('<br/>');
 	};
 
-	if (groupByCategory) {
-		const placed = new Set<string>();
-		for (const cat of prog.categories) {
-			const catCodes = sortedCodes.filter(
-				(code) =>
-					getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides).category_key ===
-					cat.key
-			);
-			if (catCodes.length === 0) continue;
-			lines.push(`    subgraph ${cat.key}["${escapeLabel(cat.label)}"]`);
-			for (const code of catCodes) {
-				const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
-				const nid = sanitizeNodeId(code);
-				const p = overlay?.[code];
-				lines.push(`        ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
-				placed.add(code);
-			}
-			lines.push('    end');
-			subgraphs.push({ id: cat.key, label: cat.label, node_ids: catCodes.map(sanitizeNodeId) });
-		}
-		const remaining = sortedCodes.filter((code) => !placed.has(code));
-		if (remaining.length > 0) {
-			lines.push('    subgraph external["Additional / External Courses"]');
-			for (const code of remaining) {
-				const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
-				const nid = sanitizeNodeId(code);
-				const p = overlay?.[code];
-				lines.push(`        ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
-			}
-			lines.push('    end');
-			subgraphs.push({
-				id: 'external',
-				label: 'Additional / External Courses',
-				node_ids: remaining.map(sanitizeNodeId)
-			});
-		}
-	} else {
-		for (const code of sortedCodes) {
-			const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
-			const nid = sanitizeNodeId(code);
-			const p = overlay?.[code];
-			lines.push(`    ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
-		}
-	}
-
-	for (const code of sortedCodes) {
-		const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
-		const p = fullProgress.courses[code];
-		nodes.push({
-			id: sanitizeNodeId(code),
-			kind: 'course',
-			code: c.code,
-			title: c.title,
-			credits: c.credits,
-			category_key: c.category_key,
-			category_label: c.category_label,
-			style_class: styleClassFor(c, overlay?.[code]),
-			is_mde: c.is_mde,
-			is_target: targetCourses.has(c.code),
-			offered_terms: c.offered_terms,
-			standing_note: c.standing_note,
-			status: p ? p.status : null,
-			missing_enforced: p ? p.missing_enforced : '',
-			needed_coreqs: p ? p.needed_coreqs : []
-		});
-	}
-
+	// Materialize edges & OR/AND junctions first so junctions can be placed
+	// inside the closest category subgraph region instead of floating outside.
 	const junctionDefs = new Map<string, string>();
 	const junctionNodes = new Map<string, GraphJunctionNode>();
 	const edgeLines: string[] = [];
@@ -2380,7 +2315,7 @@ export function buildFlowchart(
 			} else {
 				const andId = `AND_${shortHash(`AND:${advisory ? 1 : 0}:${exprSignature(expr)}`)}`;
 				if (!junctionDefs.has(andId)) {
-					junctionDefs.set(andId, `    ${andId}(["AND"]):::andNode`);
+					junctionDefs.set(andId, `${andId}(["AND"]):::andNode`);
 					junctionNodes.set(andId, { id: andId, kind: 'and', label: 'AND', style_class: 'andNode' });
 					for (const ch of expr.children) materialize(ch, andId, advisory, true);
 				}
@@ -2390,7 +2325,7 @@ export function buildFlowchart(
 		}
 		const orId = `OR_${shortHash(`OR:${advisory ? 1 : 0}:${exprSignature(expr)}`)}`;
 		if (!junctionDefs.has(orId)) {
-			junctionDefs.set(orId, `    ${orId}{{"OR"}}:::orNode`);
+			junctionDefs.set(orId, `${orId}{{"OR"}}:::orNode`);
 			junctionNodes.set(orId, { id: orId, kind: 'or', label: 'OR', style_class: 'orNode' });
 			for (const ch of expr.children) materialize(ch, orId, advisory, false);
 		}
@@ -2405,11 +2340,169 @@ export function buildFlowchart(
 		if (adv) materialize(adv, dstId, true, true);
 	}
 
-	if (junctionDefs.size > 0) {
+	const placedJunctions = new Set<string>();
+
+	if (groupByCategory) {
+		const courseSubgraph = new Map<string, string>();
+		const regionBuckets: Array<{ id: string; label: string; codes: string[] }> = [];
+		const placed = new Set<string>();
+		for (const cat of prog.categories) {
+			const catCodes = sortedCodes.filter(
+				(code) =>
+					getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides).category_key ===
+					cat.key
+			);
+			if (catCodes.length === 0) continue;
+			regionBuckets.push({ id: cat.key, label: cat.label, codes: catCodes });
+			for (const code of catCodes) {
+				placed.add(code);
+				courseSubgraph.set(sanitizeNodeId(code), cat.key);
+			}
+		}
+		const remaining = sortedCodes.filter((code) => !placed.has(code));
+		if (remaining.length > 0) {
+			regionBuckets.push({
+				id: 'external',
+				label: 'Additional / External Courses',
+				codes: remaining
+			});
+			for (const code of remaining) {
+				courseSubgraph.set(sanitizeNodeId(code), 'external');
+			}
+		}
+
+		// Assign OR / AND junctions to the region closest to their connected classes
+		const nodeRegion = new Map<string, string>(courseSubgraph);
+		const incomingByNode = new Map<string, string[]>();
+		const outgoingByNode = new Map<string, string[]>();
+		for (const e of edges) {
+			const inc = incomingByNode.get(e.target) ?? [];
+			inc.push(e.source);
+			incomingByNode.set(e.target, inc);
+			const out = outgoingByNode.get(e.source) ?? [];
+			out.push(e.target);
+			outgoingByNode.set(e.source, out);
+		}
+
+		const sortedJunctionIds = [...junctionDefs.keys()].sort();
+		for (let pass = 0; pass < 4; pass++) {
+			let changed = false;
+			const allowMajority = pass === 3;
+			for (const jid of sortedJunctionIds) {
+				if (nodeRegion.has(jid)) continue;
+				const srcRegs = new Set<string>();
+				for (const s of incomingByNode.get(jid) ?? []) {
+					const r = nodeRegion.get(s);
+					if (r) srcRegs.add(r);
+				}
+				const dstRegs = new Set<string>();
+				for (const d of outgoingByNode.get(jid) ?? []) {
+					const r = nodeRegion.get(d);
+					if (r) dstRegs.add(r);
+				}
+
+				let chosen: string | null = null;
+				if (srcRegs.size === 1 && dstRegs.size === 1 && [...srcRegs][0] === [...dstRegs][0]) {
+					chosen = [...srcRegs][0];
+				} else if (srcRegs.size === 1) {
+					chosen = [...srcRegs][0];
+				} else if (dstRegs.size === 1) {
+					chosen = [...dstRegs][0];
+				} else if (allowMajority) {
+					const scores = new Map<string, number>();
+					for (const s of incomingByNode.get(jid) ?? []) {
+						const r = nodeRegion.get(s);
+						if (r) scores.set(r, (scores.get(r) ?? 0) + 1);
+					}
+					for (const d of outgoingByNode.get(jid) ?? []) {
+						const r = nodeRegion.get(d);
+						if (r) scores.set(r, (scores.get(r) ?? 0) + 1.1);
+					}
+					let bestScore = -1;
+					for (const [r, sc] of [...scores.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+						if (sc > bestScore) {
+							bestScore = sc;
+							chosen = r;
+						}
+					}
+				}
+				if (chosen) {
+					nodeRegion.set(jid, chosen);
+					changed = true;
+				}
+			}
+			if (!changed && pass < 2) pass = 2;
+		}
+
+		const junctionsByRegion = new Map<string, string[]>();
+		for (const jid of sortedJunctionIds) {
+			const reg = nodeRegion.get(jid);
+			if (reg) {
+				const list = junctionsByRegion.get(reg) ?? [];
+				list.push(jid);
+				junctionsByRegion.set(reg, list);
+				placedJunctions.add(jid);
+			}
+		}
+
+		for (const bucket of regionBuckets) {
+			lines.push(`    subgraph ${bucket.id}["${escapeLabel(bucket.label)}"]`);
+			for (const code of bucket.codes) {
+				const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
+				const nid = sanitizeNodeId(code);
+				const p = overlay?.[code];
+				lines.push(`        ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
+			}
+			const regJunctions = junctionsByRegion.get(bucket.id) ?? [];
+			for (const jid of regJunctions) {
+				lines.push(`        ${junctionDefs.get(jid)!}`);
+			}
+			lines.push('    end');
+			subgraphs.push({
+				id: bucket.id,
+				label: bucket.label,
+				node_ids: [...bucket.codes.map(sanitizeNodeId), ...regJunctions]
+			});
+		}
+	} else {
+		for (const code of sortedCodes) {
+			const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
+			const nid = sanitizeNodeId(code);
+			const p = overlay?.[code];
+			lines.push(`    ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
+		}
+	}
+
+	for (const code of sortedCodes) {
+		const c = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
+		const p = fullProgress.courses[code];
+		nodes.push({
+			id: sanitizeNodeId(code),
+			kind: 'course',
+			code: c.code,
+			title: c.title,
+			credits: c.credits,
+			category_key: c.category_key,
+			category_label: c.category_label,
+			style_class: styleClassFor(c, overlay?.[code]),
+			is_mde: c.is_mde,
+			is_target: targetCourses.has(c.code),
+			offered_terms: c.offered_terms,
+			standing_note: c.standing_note,
+			status: p ? p.status : null,
+			missing_enforced: p ? p.missing_enforced : '',
+			needed_coreqs: p ? p.needed_coreqs : []
+		});
+	}
+
+	const unplacedJunctions = [...junctionDefs.keys()].sort().filter((jid) => !placedJunctions.has(jid));
+	for (const jid of [...junctionDefs.keys()].sort()) {
+		nodes.push(junctionNodes.get(jid)!);
+	}
+	if (unplacedJunctions.length > 0) {
 		lines.push('', '    %% OR / AND choice junctions');
-		for (const jid of [...junctionDefs.keys()].sort()) {
-			lines.push(junctionDefs.get(jid)!);
-			nodes.push(junctionNodes.get(jid)!);
+		for (const jid of unplacedJunctions) {
+			lines.push(`    ${junctionDefs.get(jid)!}`);
 		}
 	}
 
