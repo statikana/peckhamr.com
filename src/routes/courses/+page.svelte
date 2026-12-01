@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { appUrl } from '../../lib/apps.ts';
+	import { parseTranscriptFile } from '../../lib/courses/pdfTranscript.ts';
+	import type { ParsedTranscript } from '../../lib/courses/transcript.ts';
 	import type {
 		BootstrapResponse,
 		CourseData,
@@ -56,6 +58,11 @@
 	let newPrereqKind = $state<'enforced' | 'advisory'>('enforced');
 	let newPrereqCoreq = $state(false);
 	let importFileInput = $state<HTMLInputElement | null>(null);
+	let transcriptFileInput = $state<HTMLInputElement | null>(null);
+	let parsingTranscript = $state(false);
+	let transcriptResult = $state<ParsedTranscript | null>(null);
+	let transcriptError = $state('');
+	let transcriptDragOver = $state(false);
 
 	// Detail drawer
 	let inspectedCourse = $state<CourseData | null>(null);
@@ -227,7 +234,50 @@
 	function resetProgress() {
 		completedCourses = [];
 		inProgressCourses = [];
+		transcriptResult = null;
+		transcriptError = '';
 		persistState();
+	}
+
+	async function processTranscriptFile(file: File) {
+		parsingTranscript = true;
+		transcriptError = '';
+		try {
+			const knownCodes = new Set((bootstrap?.courses ?? []).map((c) => c.code));
+			const parsed = await parseTranscriptFile(file, knownCodes, selectedProgram);
+			if (parsed.completed.length === 0 && parsed.inProgress.length === 0) {
+				transcriptError =
+					'No UMich course rows found in that file. Export your Unofficial Transcript PDF from Wolverine Access (SSR_TSRPT_SC.pdf).';
+				return;
+			}
+			completedCourses = parsed.completed;
+			inProgressCourses = parsed.inProgress;
+			highlightProgress = true;
+			transcriptResult = parsed;
+			persistState();
+		} catch (err) {
+			transcriptError =
+				err instanceof Error ? err.message : 'Failed to parse transcript PDF.';
+		} finally {
+			parsingTranscript = false;
+		}
+	}
+
+	async function handleTranscriptInput(event: Event) {
+		const input = event.target as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		await processTranscriptFile(file);
+		input.value = '';
+	}
+
+	async function handleTranscriptDrop(event: DragEvent) {
+		event.preventDefault();
+		transcriptDragOver = false;
+		const file = event.dataTransfer?.files?.[0];
+		if (file) {
+			await processTranscriptFile(file);
+		}
 	}
 
 	function addCustomCourse(code: string) {
@@ -925,6 +975,69 @@
 				{/if}
 
 				{#if showProgressSection}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div
+						class="transcript-drop"
+						class:drag-over={transcriptDragOver}
+						ondragover={(e) => {
+							e.preventDefault();
+							transcriptDragOver = true;
+						}}
+						ondragleave={() => (transcriptDragOver = false)}
+						ondrop={handleTranscriptDrop}
+					>
+						<button
+							class="transcript-btn"
+							disabled={parsingTranscript}
+							onclick={() => transcriptFileInput?.click()}
+						>
+							{parsingTranscript ? 'Reading transcript…' : 'Upload UMich Transcript (PDF)'}
+						</button>
+						<span class="muted tiny">Parsed locally in browser · never uploaded</span>
+						<input
+							bind:this={transcriptFileInput}
+							type="file"
+							accept="application/pdf,.pdf,.txt,text/plain"
+							style="display:none"
+							onchange={handleTranscriptInput}
+						/>
+					</div>
+
+					{#if transcriptError}
+						<div class="transcript-err tiny">{transcriptError}</div>
+					{/if}
+
+					{#if transcriptResult}
+						<div class="transcript-summary">
+							<div class="transcript-summary-head">
+								<strong>
+									Imported {transcriptResult.completed.length} done · {transcriptResult.inProgress.length} in progress
+								</strong>
+								<button
+									class="link-btn"
+									onclick={() => (transcriptResult = null)}
+									aria-label="Dismiss summary"
+								>
+									×
+								</button>
+							</div>
+							{#if transcriptResult.mappedEquivalents.length > 0}
+								<div class="muted tiny mono">
+									AP/Exam mapped:
+									{transcriptResult.mappedEquivalents.map((m) => `${m.from}→${m.to}`).join(', ')}
+								</div>
+							{/if}
+							{#if transcriptResult.detectedProgram && transcriptResult.detectedProgram !== selectedProgram}
+								<button
+									class="mini-btn"
+									onclick={() => handleProgramChange(transcriptResult!.detectedProgram!)}
+								>
+									Switch major to {transcriptResult.detectedProgramLabel}
+								</button>
+							{/if}
+						</div>
+					{/if}
+
 					<input
 						class="search-input"
 						type="search"
@@ -1622,6 +1735,74 @@
 	.cat-prog-name {
 		text-transform: capitalize;
 		color: var(--mp-text-body);
+	}
+
+	.transcript-drop {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.25rem;
+		padding: 0.5rem;
+		border-radius: 6px;
+		border: 1px dashed var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+		text-align: center;
+		transition: border-color 0.15s ease, background-color 0.15s ease;
+	}
+
+	.transcript-drop.drag-over {
+		border-color: var(--mp-cyan);
+		background: color-mix(in srgb, var(--mp-cyan) 10%, var(--mp-bg-elevated));
+	}
+
+	.transcript-btn {
+		width: 100%;
+		font-family: var(--mono-font);
+		font-size: 0.76rem;
+		font-weight: 600;
+		padding: 0.42rem 0.6rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
+		cursor: pointer;
+	}
+
+	.transcript-btn:hover:not(:disabled) {
+		background: var(--mp-btn-hover);
+		color: var(--mp-btn-hover-fg);
+	}
+
+	.transcript-btn:disabled {
+		opacity: 0.6;
+		cursor: wait;
+	}
+
+	.transcript-err {
+		padding: 0.4rem 0.5rem;
+		border-radius: 5px;
+		background: color-mix(in srgb, var(--mp-red) 14%, transparent);
+		border: 1px solid var(--mp-red);
+		color: var(--mp-red);
+	}
+
+	.transcript-summary {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		padding: 0.45rem 0.55rem;
+		border-radius: 6px;
+		background: color-mix(in srgb, var(--mp-green) 11%, var(--mp-bg-elevated));
+		border: 1px solid color-mix(in srgb, var(--mp-green) 45%, transparent);
+		font-size: 0.78rem;
+	}
+
+	.transcript-summary-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		color: var(--mp-green);
 	}
 
 	.prog-row {
