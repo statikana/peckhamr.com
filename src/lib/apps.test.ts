@@ -21,6 +21,12 @@ describe('host -> route mapping (0.2)', () => {
 		assert.equal(getAppFromHost('magic.localhost:5173'), 'magic');
 		assert.equal(getAppFromHost('COSMO.LOCALHOST:4173'), 'cosmo');
 		assert.equal(getAppFromHost('terminal.localhost'), 'terminal');
+		assert.equal(getAppFromHost('courses.localhost:5173'), 'courses');
+
+		assert.equal(
+			reroute({ url: new URL('http://courses.localhost:5173/api/bootstrap'), fetch: dummyFetch }),
+			'/courses/api/bootstrap'
+		);
 
 		assert.equal(
 			reroute({ url: new URL('http://magic.localhost:5173/api/lobby'), fetch: dummyFetch }),

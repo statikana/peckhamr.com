@@ -18,7 +18,8 @@ routes = [
     { pattern = "notes.peckhamr.com", custom_domain = true },
     { pattern = "media.peckhamr.com", custom_domain = true },
     { pattern = "convert.peckhamr.com", custom_domain = true },
-    { pattern = "terminal.peckhamr.com", custom_domain = true }
+    { pattern = "terminal.peckhamr.com", custom_domain = true },
+    { pattern = "courses.peckhamr.com", custom_domain = true }
 ]
 
 main = ".svelte-kit/cloudflare/_worker.js"

@@ -1,6 +1,6 @@
 # MTG Engine: Master Architecture Plan: Cards as Data
 
-**Status:** Phases 0–10, Steps A–F, Tracks A/B/D/E/F, Engine Waves 1–8 (`P1–P22`), UI Tracks `U1–U9`, and **Wave 2 Stages 1–3** (`teamwork-mtg-wave2`, `COMPILER_VERSION = 46`) are **complete** (all 10 architecture ratchet categories at `0`, `41` `PRECON_DECKS` / `2,188` precon cards at `100.0%` support, `25,417/35,062 = 72.5%` Scryfall full-card coverage, `38` hash-gated JSON overrides = `1.74% < 5%`). For current coverage numbers, see [`COVERAGE.md`](./COVERAGE.md); Comprehensive Rules gap remediation is tracked in [`rules-audit/00-SUMMARY-AND-PRIORITIZED-GAPS.md`](./rules-audit/00-SUMMARY-AND-PRIORITIZED-GAPS.md).
+**Status:** Phases 0–10, Steps A–F, Tracks A/B/D/E/F, Engine Waves 1–8 (`P1–P22`), UI Tracks `U1–U9`, and **Wave 2 Stages 1–3** (`teamwork-mtg-wave2`, `COMPILER_VERSION = 46`) are **complete** (all 10 architecture ratchet categories at `0`, `41` `PRECON_DECKS` / `2,188` precon cards at `100.0%` support, `25,417/35,062 = 72.5%` Scryfall full-card coverage, `38` hash-gated JSON overrides = `1.74% < 5%`). For current coverage numbers, see [`COVERAGE.md`](./COVERAGE.md).
 
 **Goal:** the engine knows **what kinds of things abilities can do**, and nothing about specific
 cards. Each card is compiled **once** from its Oracle text into a typed data structure (the
@@ -14,9 +14,7 @@ half-works silently.
 
 ## 0. Baseline snapshot
 
-The 2026-11-08 pre-rewrite baseline is historical; it moved to
-[`deprecated/ENGINE_PHASES_0-10_LOG.md`](./deprecated/ENGINE_PHASES_0-10_LOG.md). For current numbers see
-[`COVERAGE.md`](./COVERAGE.md) and [`FULL_COVERAGE_STRUCTURE.md`](./FULL_COVERAGE_STRUCTURE.md) §0.
+The 2026-11-08 pre-rewrite baseline and Phases 0–10 completion log are preserved in git history. For current numbers see [`COVERAGE.md`](./COVERAGE.md).
 
 ## Project decisions (2026-11-08, updated 2026-11-18)
 
@@ -383,9 +381,7 @@ Design notes:
   own fields, rather than one shape with `min`/`max`/`candidates`.
 
 ### 2.9 Runtime mechanisms added after Phase 10
-These were designed during the post-Phase-10 reviews (2026-11-09 to 11-11). The full history is in
-[`deprecated/ENGINE_PHASES_0-10_LOG.md`](./deprecated/ENGINE_PHASES_0-10_LOG.md); this is the
-current design.
+These were designed during the post-Phase-10 reviews (2026-11-09 to 11-11); this is the current design.
 
 - **Loop detection (`CR 104.4b`, `731.2b`; `engine.ts`).**
   - Trigger loops are tracked per `(source, ability)` across resolution waves, comparing an exact
@@ -1106,9 +1102,7 @@ while it runs), **entry**, **work**, **exit**, and **ratchet target**.
 ### Phases 0–10 and Steps A–F ✅ done 2026-11-09
 
 The work lists and completion notes for Phases 0–10 (including Steps A–F, the review-fix rounds and the
-Tier 1–3 rules tracks) moved to
-[`deprecated/ENGINE_PHASES_0-10_LOG.md`](./deprecated/ENGINE_PHASES_0-10_LOG.md). Code comments that cite
-a phase or step ("Phase 6d", "Step E2") refer to that file.
+Tier 1–3 rules tracks) are preserved in git history.
 
 ### Phase 11+: The coverage loop (ongoing)
 Repeat:
@@ -1122,8 +1116,7 @@ Repeat:
 Track "% of saved-deck cards fully supported" as the headline metric.
 
 **Beyond the coverage loop:** the loop adds grammar and verbs one template at a time. The structural
-changes proposed in [`FULL_COVERAGE_STRUCTURE.md`](./FULL_COVERAGE_STRUCTURE.md) (cast options in
-place of `castMode`, pausable resolution, `KEYWORD_REGISTRY`, multi-face and face-down objects)
+changes (cast options in place of `castMode`, pausable resolution, `KEYWORD_REGISTRY`, multi-face and face-down objects)
 are implemented across Tracks B1–B4 and Waves 1–8; Wave 2 Stage 1 decomposed `engine.ts` (`3,957` lines) and all non-test runtime modules to `<= 6,000` lines, and locked the architectural ratchet at `0` across all 10 invariant categories in `architecture.test.ts`.
 
 **Long-tail escape hatch (✅ built in Track P21 / Wave 8):** some cards have true one-off prose that

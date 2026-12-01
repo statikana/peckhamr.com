@@ -1,4 +1,4 @@
-export const APPS = ['magic', 'cosmo', 'notes', 'media', 'convert', 'terminal'] as const;
+export const APPS = ['magic', 'cosmo', 'notes', 'media', 'convert', 'terminal', 'courses'] as const;
 
 export type AppName = (typeof APPS)[number];
 export type AppTarget = AppName | 'home';

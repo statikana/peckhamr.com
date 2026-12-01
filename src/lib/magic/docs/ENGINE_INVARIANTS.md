@@ -2,7 +2,7 @@
 
 This document defines the architectural, rules, and engineering invariants of the Magic: The Gathering engine in `src/lib/magic/`. New compiler passes, runtime modules, UI components, AI heuristics, and tests must uphold them.
 
-Each invariant is a rule, not a description of the current code. Where the code doesn't yet meet one, a **Not yet enforced** note names the known gap. Don't widen a gap; close it when you touch that code. Gaps were last checked against the code on 2026-11-19 (see [`audits/`](./audits/README.md)).
+Each invariant is a rule, not a description of the current code. Where the code doesn't yet meet one, a **Not yet enforced** note names the known gap. Don't widen a gap; close it when you touch that code. Gaps were last checked against the code on 2026-11-19.
 
 Identifiers are from `ir.ts`, `types.ts` and `runtime/`; CR numbers are from [`src/lib/rules.txt`](../../rules.txt).
 

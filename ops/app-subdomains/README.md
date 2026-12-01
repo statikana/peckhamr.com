@@ -13,6 +13,7 @@ This runbook covers the Cloudflare dashboard checks, OAuth callback updates, and
 - `media.peckhamr.com`
 - `convert.peckhamr.com`
 - `terminal.peckhamr.com`
+- `courses.peckhamr.com`
 
 Before running `npx wrangler deploy`:
 
