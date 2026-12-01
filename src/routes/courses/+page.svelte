@@ -541,42 +541,44 @@
   const norm = (s) => s.trim().toUpperCase().replace(/^([A-Z]+)\\s*(\\d{3}[A-Z]?)$/, '$1 $2');
   const parseDoc = (html) => new DOMParser().parseFromString(html, 'text/html');
 
-  // 1. Fetch major profile page for "% of major students who take each course"
+  // 1. Fetch Atlas's 10-year major graduate completion ratios across levels 100-500
   if (MAJOR_SLUG) {
-    try {
-      const r = await fetch('/majors/' + MAJOR_SLUG + '/', { credentials: 'include' });
-      if (r.ok) {
-        const doc = parseDoc(await r.text());
-        const scan = (node) => {
-          if (Array.isArray(node)) return node.forEach(scan);
-          if (!node || typeof node !== 'object') return;
-          if (typeof node.url === 'string' && node.url.includes('/courses/') && typeof node.value === 'number' && node.value > 0 && node.value <= 1 && typeof node.name === 'string') {
-            const m = node.name.toUpperCase().match(/\\b([A-Z]{2,8})\\s*(\\d{3}[A-Z]?)\\b/);
-            if (m) {
-              const code = norm(m[1] + ' ' + m[2]);
-              out[code] = out[code] || { source: 'UMich Atlas' };
-              out[code].major_take_pct = { ...(out[code].major_take_pct || {}), [PROGRAM_KEY]: Math.round(node.value * 100) };
-            }
-            return;
-          }
-          for (const v of Object.values(node)) if (v && typeof v === 'object') scan(v);
-        };
-        for (const el of doc.querySelectorAll('script[type="application/json"]')) {
-          try { scan(JSON.parse(el.textContent || '')); } catch {}
+    let majorHits = 0;
+    for (const lvl of ['1', '2', '3', '4', '5']) {
+      try {
+        const r = await fetch('/majors/' + MAJOR_SLUG + '/courses/' + lvl + '/?limit=100&offset=0', { credentials: 'include' });
+        if (!r.ok) continue;
+        const data = await r.json();
+        for (const item of data.results || []) {
+          if (!item.course_code_spaced || typeof item.student_ratio !== 'number') continue;
+          const code = norm(item.course_code_spaced);
+          const entry = out[code] || { source: 'UMich Atlas' };
+          entry.major_take_pct = { ...(entry.major_take_pct || {}), [PROGRAM_KEY]: Math.round(item.student_ratio * 100) };
+          out[code] = entry;
+          majorHits++;
         }
-        console.log('[Atlas Export] Major profile parsed:', Object.keys(out).length, 'courses');
-      }
-    } catch (e) { console.warn('[Atlas Export] Major fetch skipped:', e); }
+      } catch (e) { console.warn('[Atlas Export] Major level', lvl, 'skipped:', e); }
+      await sleep(250);
+    }
+    console.log('[Atlas Export] Major graduate completion stats loaded:', majorHits, 'courses');
   }
 
   // 2. Fetch each course page and extract #cached-course-data (grades, evals, enrollment)
+  const fetchCourseDoc = async (code) => {
+    const candidates = [code.replace(/\\s+/g, '')];
+    if (code.startsWith('ECE ')) candidates.push('EECS' + code.slice(4).trim());
+    for (const slugCode of candidates) {
+      const r = await fetch('/courses/' + encodeURIComponent(slugCode) + '/', { credentials: 'include' });
+      if (r.ok) return parseDoc(await r.text());
+    }
+    return null;
+  };
+
   for (let i = 0; i < CODES.length; i++) {
     const code = CODES[i];
-    const slugCode = code.replace(/\\s+/g, '');
     try {
-      const r = await fetch('/courses/' + encodeURIComponent(slugCode) + '/', { credentials: 'include' });
-      if (r.ok) {
-        const doc = parseDoc(await r.text());
+      const doc = await fetchCourseDoc(code);
+      if (doc) {
         const script = doc.querySelector('#cached-course-data');
         if (script && script.textContent) {
           const d = JSON.parse(script.textContent);
