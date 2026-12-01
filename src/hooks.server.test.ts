@@ -43,66 +43,66 @@ function makeEvent(urlStr: string, methodOrOpts: string | MakeEventOpts = 'GET')
 	} as any;
 }
 
-describe('apex -> subdomain redirects (0.4)', () => {
-	it('redirects GET and HEAD on apex and www with 301, preserving rest of path and query', async () => {
+describe('legacy subdomain -> path redirects', () => {
+	it('redirects legacy <app>.peckhamr.com GET/HEAD to https://peckhamr.com/<app> with 301', async () => {
 		for (const app of APPS) {
 			const res = await handle({
-				event: makeEvent(`https://peckhamr.com/${app}/?foo=bar&baz=1`, 'GET'),
+				event: makeEvent(`https://${app}.peckhamr.com/?foo=bar&baz=1`, 'GET'),
 				resolve: async () => new Response('should not resolve')
 			});
 			assert.equal(res.status, 301);
-			assert.equal(res.headers.get('location'), `https://${app}.peckhamr.com/?foo=bar&baz=1`);
+			assert.equal(res.headers.get('location'), `https://peckhamr.com/${app}/?foo=bar&baz=1`);
 		}
 
 		const bareRes = await handle({
-			event: makeEvent('https://www.peckhamr.com/terminal', 'HEAD'),
+			event: makeEvent('https://terminal.peckhamr.com/', 'HEAD'),
 			resolve: async () => new Response('should not resolve')
 		});
 		assert.equal(bareRes.status, 301);
-		assert.equal(bareRes.headers.get('location'), 'https://terminal.peckhamr.com/');
+		assert.equal(bareRes.headers.get('location'), 'https://peckhamr.com/terminal');
 
 		const subPathRes = await handle({
-			event: makeEvent('https://peckhamr.com/notes/api?action=note&path=Quantum.md', 'GET'),
+			event: makeEvent('https://notes.peckhamr.com/api?action=note&path=Quantum.md', 'GET'),
 			resolve: async () => new Response('should not resolve')
 		});
 		assert.equal(subPathRes.status, 301);
 		assert.equal(
 			subPathRes.headers.get('location'),
-			'https://notes.peckhamr.com/api?action=note&path=Quantum.md'
+			'https://peckhamr.com/notes/api?action=note&path=Quantum.md'
 		);
 	});
 
-	it('redirects POST/PUT/DELETE on apex and www with 308 to preserve request method and body', async () => {
+	it('redirects legacy subdomain POST/PUT/DELETE with 308 to preserve method and body', async () => {
 		for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS']) {
 			const res = await handle({
-				event: makeEvent('https://peckhamr.com/magic/api/lobby?code=ABC123', method),
+				event: makeEvent('https://magic.peckhamr.com/api/lobby?code=ABC123', method),
 				resolve: async () => new Response('should not resolve')
 			});
 			assert.equal(res.status, 308);
 			assert.equal(
 				res.headers.get('location'),
-				'https://magic.peckhamr.com/api/lobby?code=ABC123'
+				'https://peckhamr.com/magic/api/lobby?code=ABC123'
 			);
 		}
 	});
 
-	it('redirects localhost:<port>/<app> to <app>.localhost:<port> in dev', async () => {
+	it('redirects legacy <app>.localhost:<port> to localhost:<port>/<app> in dev', async () => {
 		const getRes = await handle({
-			event: makeEvent('http://localhost:5173/cosmo/?tab=drops', 'GET'),
+			event: makeEvent('http://cosmo.localhost:5173/?tab=drops', 'GET'),
 			resolve: async () => new Response('should not resolve')
 		});
 		assert.equal(getRes.status, 301);
-		assert.equal(getRes.headers.get('location'), 'http://cosmo.localhost:5173/?tab=drops');
+		assert.equal(getRes.headers.get('location'), 'http://localhost:5173/cosmo/?tab=drops');
 
 		const postRes = await handle({
-			event: makeEvent('http://localhost:4173/cosmo/api', 'POST'),
+			event: makeEvent('http://cosmo.localhost:4173/api', 'POST'),
 			resolve: async () => new Response('should not resolve')
 		});
 		assert.equal(postRes.status, 308);
-		assert.equal(postRes.headers.get('location'), 'http://cosmo.localhost:4173/api');
+		assert.equal(postRes.headers.get('location'), 'http://localhost:4173/cosmo/api');
 	});
 
-	it('does not redirect apex home page, static files, non-matching prefixes, or app subdomains', async () => {
+	it('serves apex and localhost path-based routes directly without redirecting', async () => {
 		let resolvedCount = 0;
 		const resolve = async () => {
 			resolvedCount++;
@@ -113,10 +113,10 @@ describe('apex -> subdomain redirects (0.4)', () => {
 			'https://peckhamr.com/',
 			'https://www.peckhamr.com/',
 			'https://peckhamr.com/ryan_peckham_resume.pdf',
-			'https://peckhamr.com/magical',
-			'https://magic.peckhamr.com/',
-			'https://magic.peckhamr.com/magic/api/lobby',
-			'http://magic.localhost:5173/'
+			'https://peckhamr.com/courses',
+			'https://peckhamr.com/magic/api/lobby',
+			'https://peckhamr.com/notes',
+			'http://localhost:5173/courses'
 		]) {
 			const res = await handle({ event: makeEvent(url, 'GET'), resolve });
 			assert.equal(res.status, 200);
@@ -138,7 +138,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 			});
 
 			const res = await customHandle({
-				event: makeEvent('https://magic.peckhamr.com/api/lobby?code=POD123', {
+				event: makeEvent('https://peckhamr.com/magic/api/lobby?code=POD123', {
 					method: 'GET',
 					routeId: '/magic/api/lobby',
 					env: mode === undefined ? {} : { MAGIC_MODE: mode }
@@ -166,7 +166,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		});
 
 		const noUrlRes = await customHandle({
-			event: makeEvent('https://magic.peckhamr.com/api/lobby', {
+			event: makeEvent('https://peckhamr.com/magic/api/lobby', {
 				method: 'GET',
 				routeId: '/magic/api/lobby',
 				env: { MAGIC_MODE: 'homelab', MAGIC_PROXY_SECRET: 'sec' }
@@ -179,7 +179,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		assert.match(noUrlBody.error, /MAGIC_BACKEND_URL/);
 
 		const noSecretRes = await customHandle({
-			event: makeEvent('https://magic.peckhamr.com/api/lobby', {
+			event: makeEvent('https://peckhamr.com/magic/api/lobby', {
 				method: 'GET',
 				routeId: '/magic/api/lobby',
 				env: { MAGIC_MODE: 'homelab', MAGIC_BACKEND_URL: 'https://magic-backend.peckhamr.com' }
@@ -230,7 +230,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 			}
 		});
 
-		const event = makeEvent('https://magic.peckhamr.com/api/lobby?code=POD999', {
+		const event = makeEvent('https://peckhamr.com/magic/api/lobby?code=POD999', {
 			method: 'POST',
 			routeId: '/magic/api/lobby',
 			body: stream,
@@ -261,7 +261,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 
 		const sentHeaders = new Headers(capturedInit?.headers);
 		assert.equal(sentHeaders.get('x-magic-proxy-secret'), 'super-secret-xyz');
-		assert.equal(sentHeaders.get('x-forwarded-host'), 'magic.peckhamr.com');
+		assert.equal(sentHeaders.get('x-forwarded-host'), 'peckhamr.com');
 		assert.equal(sentHeaders.get('x-forwarded-proto'), 'https');
 		assert.equal(sentHeaders.get('x-forwarded-for'), '203.0.113.42');
 		assert.equal(sentHeaders.get('cookie'), 'magic_session=existing_tok');
@@ -292,7 +292,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		});
 
 		const res = await customHandle({
-			event: makeEvent('https://magic.peckhamr.com/api/auth?action=login&provider=google', {
+			event: makeEvent('https://peckhamr.com/magic/api/auth?action=login&provider=google', {
 				method: 'GET',
 				routeId: '/magic/api/auth',
 				env: {
@@ -326,7 +326,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		});
 
 		const res = await customHandle({
-			event: makeEvent('https://magic.peckhamr.com/api/lobby?code=ABC123', {
+			event: makeEvent('https://peckhamr.com/magic/api/lobby?code=ABC123', {
 				method: 'GET',
 				routeId: '/magic/api/lobby',
 				env: {
@@ -382,7 +382,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		});
 
 		const hlRes = await customHandle({
-			event: makeEvent('https://magic.peckhamr.com/api/healthz', {
+			event: makeEvent('https://peckhamr.com/magic/api/healthz', {
 				method: 'GET',
 				routeId: '/magic/api/healthz',
 				env: {

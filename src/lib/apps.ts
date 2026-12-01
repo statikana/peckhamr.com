@@ -29,10 +29,8 @@ export function isLocalDevHost(host: string): boolean {
 }
 
 /**
- * Extracts the app subdomain from a Host header / URL.host value.
+ * Extracts a legacy app subdomain from a Host header / URL.host value.
  * Recognizes `<app>.peckhamr.com` and `<app>.localhost` (with optional port).
- * Returns null for the apex (`peckhamr.com`, `www.peckhamr.com`, `localhost`),
- * multi-level subdomains, workers.dev preview hosts, and unknown hosts.
  */
 export function getAppFromHost(host: string): AppName | null {
 	const hostname = stripPort(host);
@@ -50,22 +48,10 @@ export function getAppFromHost(host: string): AppName | null {
 }
 
 /**
- * Universal SvelteKit `reroute` mapping: prefixes `/<app>` when requested on
- * `<app>.peckhamr.com` or `<app>.localhost`, idempotently leaving already-prefixed
- * `/<app>` paths and `/_app` assets untouched.
+ * Path-based routing leaves request pathnames untouched (`peckhamr.com/<app>`).
  */
 export function rerouteUrl(url: URL): string {
-	const app = getAppFromHost(url.host);
-	if (!app) return url.pathname;
-
-	const pathname = url.pathname || '/';
-	if (pathname === '/_app' || pathname.startsWith('/_app/')) {
-		return pathname;
-	}
-	if (pathname === `/${app}` || pathname.startsWith(`/${app}/`)) {
-		return pathname;
-	}
-	return `/${app}${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
+	return url.pathname;
 }
 
 function normalizeAppPath(path = '/'): string {
@@ -79,59 +65,32 @@ export interface UrlLike {
 	readonly protocol: string;
 }
 
-function resolveCurrentUrl(currentUrl?: UrlLike | string | null): UrlLike | null {
-	if (currentUrl && typeof currentUrl === 'object' && typeof currentUrl.host === 'string') {
-		return currentUrl;
-	}
-	if (typeof currentUrl === 'string' && currentUrl) {
-		try {
-			return new URL(currentUrl);
-		} catch {
-			return null;
-		}
-	}
-	if (typeof window !== 'undefined' && window.location?.href) {
-		try {
-			return new URL(window.location.href);
-		} catch {
-			return null;
-		}
-	}
-	return null;
-}
-
 /**
- * Returns a same-app relative path (`/api/lobby`) when already on `app`'s host,
- * and an absolute URL for another app (`https://<app>.peckhamr.com/...` in prod,
- * or `http://<app>.localhost:<port>/...` in local dev).
+ * Returns a path-based URL on the current origin:
+ * - `appUrl('home', '/')` -> `'/'`
+ * - `appUrl('home', '/resume')` -> `'/resume'`
+ * - `appUrl('courses', '/')` -> `'/courses'`
+ * - `appUrl('magic', '/api/lobby')` -> `'/magic/api/lobby'`
+ * - `appUrl('notes', '/?note=foo')` -> `'/notes/?note=foo'`
  */
 export function appUrl(
 	app: AppTarget,
 	path = '/',
-	currentUrl?: UrlLike | string | null
+	_currentUrl?: UrlLike | string | null
 ): string {
 	const normalized = normalizeAppPath(path);
-	const loc = resolveCurrentUrl(currentUrl);
-
-	if (loc) {
-		const hostApp = getAppFromHost(loc.host);
-		const onTargetHost =
-			app === 'home'
-				? hostApp === null && (isApexHost(loc.host) || isLocalRootHost(loc.host))
-				: hostApp === app;
-
-		if (onTargetHost) {
-			return normalized;
-		}
-
-		if (isLocalDevHost(loc.host)) {
-			const port = loc.port ? `:${loc.port}` : '';
-			const proto = loc.protocol || 'http:';
-			const targetHost = app === 'home' ? `localhost${port}` : `${app}.localhost${port}`;
-			return `${proto}//${targetHost}${normalized}`;
-		}
+	if (app === 'home') {
+		return normalized;
 	}
-
-	const prodHost = app === 'home' ? 'peckhamr.com' : `${app}.peckhamr.com`;
-	return `https://${prodHost}${normalized}`;
+	if (normalized === '/') {
+		return `/${app}`;
+	}
+	if (
+		normalized === `/${app}` ||
+		normalized.startsWith(`/${app}/`) ||
+		normalized.startsWith(`/${app}?`)
+	) {
+		return normalized;
+	}
+	return `/${app}${normalized}`;
 }

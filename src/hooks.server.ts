@@ -1,5 +1,5 @@
 import type { Handle } from '@sveltejs/kit/hooks';
-import { APPS, isApexHost, stripPort } from './lib/apps.ts';
+import { getAppFromHost, stripPort } from './lib/apps.ts';
 import { getEnvVar, jsonResponse } from './lib/magic/db.ts';
 
 const HOP_BY_HOP_HEADERS = new Set([
@@ -14,34 +14,40 @@ const HOP_BY_HOP_HEADERS = new Set([
 	'host'
 ]);
 
+/**
+ * Redirects any legacy `<app>.peckhamr.com/...` or `<app>.localhost/...` request
+ * to path-based `peckhamr.com/<app>...` / `localhost/<app>...`, while allowing
+ * path-based routes on the apex/localhost to resolve natively.
+ */
 export function buildAppSubdomainRedirect(url: URL, method: string): Response | null {
-	const hostname = stripPort(url.host);
-	const isProdApex = isApexHost(url.host);
-	const isLocalRoot = hostname === 'localhost';
-
-	if (!isProdApex && !isLocalRoot) {
+	const app = getAppFromHost(url.host);
+	if (!app) {
 		return null;
 	}
 
+	const hostname = stripPort(url.host);
+	const isLocal = hostname.endsWith('.localhost');
+	const targetOrigin = isLocal
+		? `${url.protocol || 'http:'}//localhost${url.port ? `:${url.port}` : ''}`
+		: 'https://peckhamr.com';
+
 	const pathname = url.pathname || '/';
-	for (const app of APPS) {
-		const prefix = `/${app}`;
-		if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
-			const rest = pathname.slice(prefix.length) || '/';
-			const targetOrigin = isProdApex
-				? `https://${app}.peckhamr.com`
-				: `${url.protocol || 'http:'}//${app}.localhost${url.port ? `:${url.port}` : ''}`;
-			const location = `${targetOrigin}${rest}${url.search}`;
-			const upper = method.toUpperCase();
-			const status = upper === 'GET' || upper === 'HEAD' ? 301 : 308;
-			return new Response(null, {
-				status,
-				headers: { Location: location }
-			});
-		}
+	let targetPath: string;
+	if (pathname === `/${app}` || pathname.startsWith(`/${app}/`)) {
+		targetPath = pathname;
+	} else if (pathname === '/') {
+		targetPath = url.search ? `/${app}/` : `/${app}`;
+	} else {
+		targetPath = `/${app}${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
 	}
 
-	return null;
+	const location = `${targetOrigin}${targetPath}${url.search}`;
+	const upper = method.toUpperCase();
+	const status = upper === 'GET' || upper === 'HEAD' ? 301 : 308;
+	return new Response(null, {
+		status,
+		headers: { Location: location }
+	});
 }
 
 function buildProxyRequestHeaders(

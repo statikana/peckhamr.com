@@ -3,15 +3,16 @@ import type { RequestHandler } from './$types';
 import { getCourseDetail } from '../../../../../lib/courses/engine.ts';
 import { tryProxyToUmflow } from '../../../../../lib/courses/proxy.ts';
 
-export const GET: RequestHandler = async ({ params, platform }) => {
+export const GET: RequestHandler = async ({ params, url, platform }) => {
 	const code = decodeURIComponent(params.code);
 	const proxied = await tryProxyToUmflow(
 		platform,
-		`/api/courses/${encodeURIComponent(code)}`
+		`/api/courses/${encodeURIComponent(code)}${url.search}`
 	);
 	if (proxied) return proxied;
 
-	const detail = getCourseDetail(code);
+	const program = url.searchParams.get('program');
+	const detail = getCourseDetail(code, program);
 	if (!detail) {
 		return json({ detail: `Course "${code}" not found` }, { status: 404 });
 	}

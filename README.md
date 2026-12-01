@@ -4,25 +4,25 @@ Personal portfolio site and multi-app platform built with [SvelteKit](https://ki
 
 ## Tech Stack
 
-- **SvelteKit 3 + Svelte 5:** File-based routing, `$state` / `$derived` runes, and subdomain-to-route rewriting via [`src/lib/apps.ts`](src/lib/apps.ts) and [`src/hooks.ts`](src/hooks.ts).
-- **Cloudflare Workers & D1:** Deployed via [`wrangler.toml`](wrangler.toml) with Custom Domains for the apex and six app subdomains, plus SQLite D1 (`cosmo_users`).
+- **SvelteKit 3 + Svelte 5:** File-based routing, `$state` / `$derived` runes, and path-based app helpers via [`src/lib/apps.ts`](src/lib/apps.ts).
+- **Cloudflare Workers & D1:** Deployed via [`wrangler.toml`](wrangler.toml) on `peckhamr.com` with path-based app routes, plus SQLite D1 (`cosmo_users`).
 - **Vite 8 & TypeScript 6:** Dev server, production bundler, and `svelte-check` type verification.
 - **Node 24 (`server/magic-backend`):** Optional self-hosted homelab backend (`MAGIC_MODE = "homelab"`) backed by built-in `node:sqlite` behind Cloudflare Tunnel (see [`ops/magic-backend/README.md`](ops/magic-backend/README.md)).
 
-## Apps & Subdomains
+## Apps & Routes
 
-Configured in [`wrangler.toml`](wrangler.toml) and [`ops/app-subdomains/README.md`](ops/app-subdomains/README.md):
+Configured on `peckhamr.com` in [`wrangler.toml`](wrangler.toml) and [`src/lib/apps.ts`](src/lib/apps.ts):
 
-| Domain | Route | Description |
+| URL | Route | Description |
 |---|---|---|
 | `peckhamr.com` | `/` (`+page.svelte`, `/resume`) | Portfolio home, embedded interactive terminal, and resume |
-| `magic.peckhamr.com` | `/magic` | Multiplayer Magic: The Gathering Commander app & TypeScript rules engine ([`src/lib/magic/docs/README.md`](src/lib/magic/docs/README.md)) |
-| `cosmo.peckhamr.com` | `/cosmo` | Cosmo app backed by D1 |
-| `notes.peckhamr.com` | `/notes` | Notes app & sync API |
-| `media.peckhamr.com` | `/media` | Media utilities |
-| `convert.peckhamr.com` | `/convert` | Conversion utilities |
-| `terminal.peckhamr.com` | `/terminal` | Full-screen interactive terminal (`src/Terminal.svelte`, sanitized with DOMPurify) |
-| `courses.peckhamr.com` | `/courses` | Interactive UMich Computer Engineering course & prerequisite Mermaid flowchart planner (`umflow`) |
+| `peckhamr.com/magic` | `/magic` | Multiplayer Magic: The Gathering Commander app & TypeScript rules engine ([`src/lib/magic/docs/README.md`](src/lib/magic/docs/README.md)) |
+| `peckhamr.com/cosmo` | `/cosmo` | Cosmo app backed by D1 |
+| `peckhamr.com/notes` | `/notes` | Notes app & sync API |
+| `peckhamr.com/media` | `/media` | Media utilities |
+| `peckhamr.com/convert` | `/convert` | Conversion utilities |
+| `peckhamr.com/terminal` | `/terminal` | Full-screen interactive terminal (`src/Terminal.svelte`, sanitized with DOMPurify) |
+| `peckhamr.com/courses` | `/courses` | Interactive UMich multi-major & custom course plan Mermaid flowchart builder (`umflow`) |
 
 ## Development
 

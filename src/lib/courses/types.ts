@@ -25,12 +25,32 @@ export interface CategorySummary {
 	label: string;
 	style_class: string;
 	courses: string[];
+	required_courses?: number | null;
+	required_credits?: number | null;
 }
 
 export interface TrackSummary {
 	key: string;
 	label: string;
 	courses: string[];
+}
+
+export interface ProgramDefinition {
+	key: string;
+	name: string;
+	school: string;
+	institution: string;
+	total_credits: number;
+	capstone_badge: string;
+	categories: CategorySummary[];
+	mde_courses: string[];
+	tracks: TrackSummary[];
+}
+
+export interface CustomPrereqLink {
+	code: string;
+	kind: 'enforced' | 'advisory';
+	coreq?: boolean;
 }
 
 export interface CourseData {
@@ -55,10 +75,15 @@ export interface CourseData {
 
 export interface CatalogBundle {
 	schema_version: number;
+	default_program?: string;
+	programs?: ProgramDefinition[];
 	program: {
+		key?: string;
 		name: string;
+		school?: string;
 		institution: string;
 		total_credits: number;
+		capstone_badge?: string;
 	};
 	sync_meta: Record<string, unknown>;
 	terms: TermSummary[];
@@ -150,10 +175,13 @@ export interface GraphJson {
 }
 
 export interface FlowchartRequest {
+	program?: string | null;
 	mode: FlowchartMode;
 	track?: string | null;
 	course?: string | null;
 	courses?: string[];
+	custom_title?: string | null;
+	custom_prereqs?: Record<string, CustomPrereqLink[]>;
 	completed?: string[];
 	in_progress?: string[];
 	include_advisory?: boolean;
@@ -174,8 +202,11 @@ export interface FlowchartResponse {
 }
 
 export interface BootstrapResponse {
-	program: CatalogBundle['program'];
+	default_program: string;
+	programs: ProgramDefinition[];
+	program: ProgramDefinition;
 	terms: TermSummary[];
+	subjects: string[];
 	categories: CategorySummary[];
 	mde_courses: string[];
 	tracks: TrackSummary[];

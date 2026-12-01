@@ -4,14 +4,19 @@
 	import type {
 		BootstrapResponse,
 		CourseData,
+		CustomPrereqLink,
 		FlowchartDirection,
 		FlowchartMode,
-		FlowchartResponse
+		FlowchartResponse,
+		ProgramDefinition
 	} from '../../lib/courses/types.ts';
 
+	const STORAGE_PROGRAM = 'umflow-program-v2';
 	const STORAGE_COMPLETED = 'umflow-completed-v1';
 	const STORAGE_IN_PROGRESS = 'umflow-in-progress-v1';
 	const STORAGE_CUSTOM = 'umflow-custom-courses-v1';
+	const STORAGE_CUSTOM_TITLE = 'umflow-custom-title-v1';
+	const STORAGE_CUSTOM_PREREQS = 'umflow-custom-prereqs-v1';
 
 	let theme = $state<'light' | 'dark'>('light');
 	let mermaidReady = $state(false);
@@ -23,10 +28,13 @@
 	let flowchart = $state<FlowchartResponse | null>(null);
 
 	// Guided UI state
+	let selectedProgram = $state('ce');
 	let mode = $state<FlowchartMode>('track');
 	let selectedTrack = $state('quantum');
 	let selectedCourse = $state('EECS 473');
+	let customPlanTitle = $state('My Course Plan');
 	let customCourses = $state<string[]>(['EECS 473', 'EECS 479', 'EECS 400']);
+	let customPrereqs = $state<Record<string, CustomPrereqLink[]>>({});
 	let direction = $state<FlowchartDirection>('TD');
 	let includeAdvisory = $state(true);
 	let includeUnlocks = $state(false);
@@ -40,9 +48,14 @@
 	let inProgressCourses = $state<string[]>([]);
 	let showProgressSection = $state(true);
 
-	// Search inputs
+	// Search & filter inputs
 	let courseSearch = $state('');
+	let subjectFilter = $state('');
 	let progressSearch = $state('');
+	let newPrereqCode = $state('');
+	let newPrereqKind = $state<'enforced' | 'advisory'>('enforced');
+	let newPrereqCoreq = $state(false);
+	let importFileInput = $state<HTMLInputElement | null>(null);
 
 	// Detail drawer
 	let inspectedCourse = $state<CourseData | null>(null);
@@ -60,10 +73,35 @@
 	let panMoved = false;
 	let renderSeq = 0;
 
-	// Copy feedback
 	let copyLabel = $state('Copy .mmd');
 
-	// Map sanitized Mermaid node IDs back to course codes for SVG click handling
+	let activeProgram = $derived.by<ProgramDefinition | null>(() => {
+		if (!bootstrap) return null;
+		return (
+			bootstrap.programs.find((p) => p.key === selectedProgram) ??
+			bootstrap.program ??
+			null
+		);
+	});
+
+	let programsBySchool = $derived.by(() => {
+		const groups = new Map<string, ProgramDefinition[]>();
+		for (const p of bootstrap?.programs ?? []) {
+			const list = groups.get(p.school) ?? [];
+			list.push(p);
+			groups.set(p.school, list);
+		}
+		return [...groups.entries()];
+	});
+
+	let activeProgramCourseSet = $derived.by(() => {
+		const s = new Set<string>();
+		for (const cat of activeProgram?.categories ?? []) {
+			for (const c of cat.courses) s.add(c);
+		}
+		return s;
+	});
+
 	let nodeIdToCode = $derived.by(() => {
 		const map = new Map<string, string>();
 		if (!flowchart) return map;
@@ -79,10 +117,17 @@
 		const all = bootstrap?.courses ?? [];
 		const q = courseSearch.trim().toLowerCase();
 		const qCompact = q.replace(/\s+/g, '');
-		if (!q) {
-			return all.filter((c) => c.category_key !== null).slice(0, 30);
+		const subj = subjectFilter.trim().toUpperCase();
+
+		let list = all;
+		if (subj) {
+			list = list.filter((c) => c.code.startsWith(`${subj} `));
 		}
-		return all
+		if (!q) {
+			const inProg = list.filter((c) => activeProgramCourseSet.has(c.code));
+			return (inProg.length > 0 ? inProg : list).slice(0, 35);
+		}
+		return list
 			.filter((c) => {
 				const codeL = c.code.toLowerCase();
 				return (
@@ -91,7 +136,7 @@
 					c.title.toLowerCase().includes(q)
 				);
 			})
-			.slice(0, 25);
+			.slice(0, 30);
 	});
 
 	let filteredProgressPicker = $derived.by(() => {
@@ -99,9 +144,8 @@
 		const q = progressSearch.trim().toLowerCase();
 		const qCompact = q.replace(/\s+/g, '');
 		if (!q) {
-			return all
-				.filter((c) => c.category_key === 'coe_core' || c.category_key === 'ce_core' || c.category_key === 'core_electives')
-				.slice(0, 24);
+			const inProg = all.filter((c) => activeProgramCourseSet.has(c.code));
+			return (inProg.length > 0 ? inProg : all).slice(0, 28);
 		}
 		return all
 			.filter((c) => {
@@ -112,7 +156,7 @@
 					c.title.toLowerCase().includes(q)
 				);
 			})
-			.slice(0, 20);
+			.slice(0, 24);
 	});
 
 	function apiPath(path: string): string {
@@ -127,7 +171,7 @@
 		try {
 			localStorage.setItem('peckhamr-theme', theme);
 		} catch {
-			// ignore storage quota errors
+			// ignore
 		}
 	}
 
@@ -135,14 +179,29 @@
 		applyTheme(theme === 'dark' ? 'light' : 'dark');
 	}
 
-	function persistProgress() {
+	function persistState() {
 		try {
+			localStorage.setItem(STORAGE_PROGRAM, selectedProgram);
 			localStorage.setItem(STORAGE_COMPLETED, JSON.stringify(completedCourses));
 			localStorage.setItem(STORAGE_IN_PROGRESS, JSON.stringify(inProgressCourses));
 			localStorage.setItem(STORAGE_CUSTOM, JSON.stringify(customCourses));
+			localStorage.setItem(STORAGE_CUSTOM_TITLE, customPlanTitle);
+			localStorage.setItem(STORAGE_CUSTOM_PREREQS, JSON.stringify(customPrereqs));
 		} catch {
 			// ignore
 		}
+	}
+
+	function handleProgramChange(nextKey: string) {
+		selectedProgram = nextKey;
+		const prog = bootstrap?.programs.find((p) => p.key === nextKey);
+		if (prog) {
+			if (!prog.tracks.some((t) => t.key === selectedTrack) && prog.tracks.length > 0) {
+				selectedTrack = prog.tracks[0].key;
+			}
+		}
+		inspectedCourse = null;
+		persistState();
 	}
 
 	function toggleCompleted(code: string) {
@@ -152,7 +211,7 @@
 			completedCourses = [...completedCourses, code].sort();
 			inProgressCourses = inProgressCourses.filter((c) => c !== code);
 		}
-		persistProgress();
+		persistState();
 	}
 
 	function toggleInProgress(code: string) {
@@ -162,26 +221,115 @@
 			inProgressCourses = [...inProgressCourses, code].sort();
 			completedCourses = completedCourses.filter((c) => c !== code);
 		}
-		persistProgress();
+		persistState();
 	}
 
 	function resetProgress() {
 		completedCourses = [];
 		inProgressCourses = [];
-		persistProgress();
+		persistState();
 	}
 
 	function addCustomCourse(code: string) {
-		if (!customCourses.includes(code)) {
-			customCourses = [...customCourses, code];
-			persistProgress();
+		const norm = code.trim().toUpperCase().replace(/\s+/g, ' ');
+		if (!norm) return;
+		if (!customCourses.includes(norm)) {
+			customCourses = [...customCourses, norm];
+			persistState();
 		}
 		courseSearch = '';
 	}
 
 	function removeCustomCourse(code: string) {
 		customCourses = customCourses.filter((c) => c !== code);
-		persistProgress();
+		persistState();
+	}
+
+	function seedCustomFromCurrentTrack() {
+		const trk = activeProgram?.tracks.find((t) => t.key === selectedTrack);
+		if (!trk) return;
+		customCourses = [...trk.courses];
+		customPlanTitle = `${activeProgram?.name ?? 'Custom'} — ${trk.label}`;
+		persistState();
+	}
+
+	function addCustomPrereqLink(targetCode: string) {
+		const raw = newPrereqCode.trim().toUpperCase().replace(/\s+/g, ' ');
+		const match = /^([A-Z]+)\s*-?\s*(\d{3}[A-Z]?)$/.exec(raw);
+		const norm = match ? `${match[1]} ${match[2]}` : raw;
+		if (!norm || norm === targetCode) return;
+
+		const existing = customPrereqs[targetCode] ?? [];
+		if (existing.some((l) => l.code === norm && l.kind === newPrereqKind)) return;
+		customPrereqs = {
+			...customPrereqs,
+			[targetCode]: [
+				...existing,
+				{ code: norm, kind: newPrereqKind, coreq: newPrereqCoreq }
+			]
+		};
+		newPrereqCode = '';
+		newPrereqCoreq = false;
+		persistState();
+	}
+
+	function removeCustomPrereqLink(targetCode: string, idx: number) {
+		const existing = customPrereqs[targetCode] ?? [];
+		const next = existing.filter((_, i) => i !== idx);
+		const copy = { ...customPrereqs };
+		if (next.length === 0) delete copy[targetCode];
+		else copy[targetCode] = next;
+		customPrereqs = copy;
+		persistState();
+	}
+
+	function exportPlanJson() {
+		const payload = {
+			schema: 'umflow-plan-v1',
+			program: selectedProgram,
+			custom_title: customPlanTitle,
+			courses: customCourses,
+			custom_prereqs: customPrereqs,
+			completed: completedCourses,
+			in_progress: inProgressCourses
+		};
+		downloadFile(
+			`${fileSlug()}_plan.json`,
+			JSON.stringify(payload, null, 2),
+			'application/json;charset=utf-8'
+		);
+	}
+
+	async function handleImportJson(event: Event) {
+		const input = event.target as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		try {
+			const parsed = JSON.parse(await file.text()) as {
+				program?: string;
+				custom_title?: string;
+				courses?: string[];
+				custom_prereqs?: Record<string, CustomPrereqLink[]>;
+				completed?: string[];
+				in_progress?: string[];
+			};
+			if (parsed.program && bootstrap?.programs.some((p) => p.key === parsed.program)) {
+				selectedProgram = parsed.program;
+			}
+			if (typeof parsed.custom_title === 'string') customPlanTitle = parsed.custom_title;
+			if (Array.isArray(parsed.courses)) customCourses = parsed.courses;
+			if (parsed.custom_prereqs && typeof parsed.custom_prereqs === 'object') {
+				customPrereqs = parsed.custom_prereqs;
+			}
+			if (Array.isArray(parsed.completed)) completedCourses = parsed.completed;
+			if (Array.isArray(parsed.in_progress)) inProgressCourses = parsed.in_progress;
+			mode = 'custom';
+			persistState();
+		} catch {
+			errorMessage = 'Could not parse imported plan JSON file.';
+		} finally {
+			input.value = '';
+		}
 	}
 
 	function focusOnCourse(code: string) {
@@ -194,9 +342,34 @@
 	async function inspectCourse(code: string) {
 		loadingDetail = true;
 		try {
-			const res = await fetch(apiPath(`/api/courses/${encodeURIComponent(code)}`));
+			const res = await fetch(
+				apiPath(
+					`/api/courses/${encodeURIComponent(code)}?program=${encodeURIComponent(selectedProgram)}`
+				)
+			);
 			if (res.ok) {
 				inspectedCourse = (await res.json()) as CourseData;
+			} else {
+				// Fallback stub for user-typed external courses
+				inspectedCourse = {
+					code,
+					title: 'Custom / External Course',
+					credits: '',
+					description: 'Not in synced catalog — you can attach custom prerequisites below.',
+					category_key: null,
+					category_label: null,
+					style_class: 'otherCourse',
+					is_mde: false,
+					offered_terms: [],
+					standing_note: '',
+					enforced_raw: '',
+					advisory_raw: '',
+					enforced: null,
+					advisory: null,
+					enforced_text: '',
+					advisory_text: '',
+					unlocks: []
+				};
 			}
 		} catch {
 			// ignore transient error
@@ -219,10 +392,13 @@
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
+					program: selectedProgram,
 					mode,
 					track: selectedTrack,
 					course: selectedCourse,
 					courses: customCourses,
+					custom_title: customPlanTitle,
+					custom_prereqs: customPrereqs,
 					completed: completedCourses,
 					in_progress: inProgressCourses,
 					include_advisory: includeAdvisory,
@@ -248,7 +424,14 @@
 
 	async function renderMermaidDiagram(code: string, activeTheme: 'light' | 'dark') {
 		if (!mermaidReady || !code || typeof window === 'undefined') return;
-		const m = (window as unknown as { mermaid?: { initialize: (cfg: Record<string, unknown>) => void; render: (id: string, def: string) => Promise<{ svg: string }> } }).mermaid;
+		const m = (
+			window as unknown as {
+				mermaid?: {
+					initialize: (cfg: Record<string, unknown>) => void;
+					render: (id: string, def: string) => Promise<{ svg: string }>;
+				};
+			}
+		).mermaid;
 		if (!m) return;
 
 		const seq = ++renderSeq;
@@ -283,7 +466,6 @@
 		const nodeGroup = target?.closest?.('g.node') as SVGGElement | null;
 		if (!nodeGroup) return;
 
-		// Mermaid generates IDs like "flowchart-EECS_370-12"
 		const rawId = nodeGroup.id || '';
 		for (const [nid, code] of nodeIdToCode.entries()) {
 			if (
@@ -357,10 +539,10 @@
 	}
 
 	function fileSlug(): string {
-		if (mode === 'full') return 'umich_ce_full';
-		if (mode === 'track') return `umich_ce_${selectedTrack}`;
+		if (mode === 'full') return `umich_${selectedProgram}_full`;
+		if (mode === 'track') return `umich_${selectedProgram}_${selectedTrack}`;
 		if (mode === 'course') return `umich_${selectedCourse.toLowerCase().replace(/\s+/g, '_')}`;
-		return 'umich_ce_custom_plan';
+		return customPlanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'custom_plan';
 	}
 
 	function downloadMmd() {
@@ -380,11 +562,13 @@
 	}
 
 	$effect(() => {
-		// Re-fetch flowchart whenever guided controls or progress change
+		void selectedProgram;
 		void mode;
 		void selectedTrack;
 		void selectedCourse;
+		void customPlanTitle;
 		void customCourses;
+		void customPrereqs;
 		void direction;
 		void includeAdvisory;
 		void includeUnlocks;
@@ -410,12 +594,18 @@
 			if (savedTheme === 'dark' || savedTheme === 'light') {
 				applyTheme(savedTheme);
 			}
+			const savedProg = localStorage.getItem(STORAGE_PROGRAM);
+			if (savedProg) selectedProgram = savedProg;
 			const savedDone = localStorage.getItem(STORAGE_COMPLETED);
 			if (savedDone) completedCourses = JSON.parse(savedDone);
 			const savedIp = localStorage.getItem(STORAGE_IN_PROGRESS);
 			if (savedIp) inProgressCourses = JSON.parse(savedIp);
 			const savedCustom = localStorage.getItem(STORAGE_CUSTOM);
 			if (savedCustom) customCourses = JSON.parse(savedCustom);
+			const savedTitle = localStorage.getItem(STORAGE_CUSTOM_TITLE);
+			if (savedTitle) customPlanTitle = savedTitle;
+			const savedPrereqs = localStorage.getItem(STORAGE_CUSTOM_PREREQS);
+			if (savedPrereqs) customPrereqs = JSON.parse(savedPrereqs);
 		} catch {
 			// ignore malformed localStorage
 		}
@@ -427,7 +617,14 @@
 		try {
 			const res = await fetch(apiPath('/api/bootstrap'));
 			if (!res.ok) throw new Error(`Bootstrap failed (${res.status})`);
-			bootstrap = (await res.json()) as BootstrapResponse;
+			const data = (await res.json()) as BootstrapResponse;
+			bootstrap = data;
+			const prog = data.programs.find((p) => p.key === selectedProgram);
+			if (!prog) {
+				selectedProgram = data.default_program;
+			} else if (!prog.tracks.some((t) => t.key === selectedTrack) && prog.tracks.length > 0) {
+				selectedTrack = prog.tracks[0].key;
+			}
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to load catalog';
 		} finally {
@@ -437,7 +634,7 @@
 </script>
 
 <svelte:head>
-	<title>UMich CE Course Flowcharts — courses.peckhamr.com</title>
+	<title>UMich Course & Degree Flowcharts — peckhamr.com/courses</title>
 	<script
 		src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"
 		onload={() => {
@@ -460,7 +657,20 @@
 			<span class="sep">/</span>
 			<span class="app-title">courses</span>
 			{#if bootstrap}
-				<span class="badge">{bootstrap.program.name}</span>
+				<select
+					class="program-select"
+					aria-label="Select degree program"
+					value={selectedProgram}
+					onchange={(e) => handleProgramChange((e.target as HTMLSelectElement).value)}
+				>
+					{#each programsBySchool as [school, progs]}
+						<optgroup label={school}>
+							{#each progs as p}
+								<option value={p.key}>{p.name}</option>
+							{/each}
+						</optgroup>
+					{/each}
+				</select>
 				<span class="term-pill">
 					{bootstrap.terms.map((t) => t.badge).join(' · ')}
 				</span>
@@ -510,16 +720,16 @@
 						Custom Plan
 					</button>
 					<button class="mode-btn" class:active={mode === 'full'} onclick={() => (mode = 'full')}>
-						Full CE
+						Full Major
 					</button>
 				</div>
 			</section>
 
-			{#if mode === 'track' && bootstrap}
+			{#if mode === 'track' && activeProgram}
 				<section class="panel">
-					<h2 class="panel-title">CE Specialization Track</h2>
+					<h2 class="panel-title">{activeProgram.school} · Tracks</h2>
 					<div class="track-list">
-						{#each bootstrap.tracks as trk}
+						{#each activeProgram.tracks as trk}
 							<button
 								class="track-item"
 								class:active={selectedTrack === trk.key}
@@ -537,10 +747,18 @@
 			{:else if mode === 'course'}
 				<section class="panel">
 					<h2 class="panel-title">Target Course ({selectedCourse})</h2>
+					{#if bootstrap}
+						<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
+							<option value="">All UMich Subjects ({bootstrap.subjects.length})</option>
+							{#each bootstrap.subjects as subj}
+								<option value={subj}>{subj}</option>
+							{/each}
+						</select>
+					{/if}
 					<input
 						class="search-input"
 						type="search"
-						placeholder="Search any UMich course (e.g. EECS 479, 445)..."
+						placeholder="Search any course (e.g. ECON 401, SI 330, EECS 479)..."
 						bind:value={courseSearch}
 					/>
 					<label class="toggle-row">
@@ -562,7 +780,27 @@
 				</section>
 			{:else if mode === 'custom'}
 				<section class="panel">
-					<h2 class="panel-title">Selected Courses ({customCourses.length})</h2>
+					<div class="panel-head">
+						<h2 class="panel-title">Custom Plan ({customCourses.length})</h2>
+						<div class="panel-head-actions">
+							<button class="link-btn" onclick={exportPlanJson}>Export</button>
+							<button class="link-btn" onclick={() => importFileInput?.click()}>Import</button>
+							<input
+								bind:this={importFileInput}
+								type="file"
+								accept="application/json"
+								style="display:none"
+								onchange={handleImportJson}
+							/>
+						</div>
+					</div>
+					<input
+						class="search-input"
+						type="text"
+						placeholder="Plan title (e.g. Econ + CS Double Major)"
+						bind:value={customPlanTitle}
+						onchange={persistState}
+					/>
 					<div class="chip-wrap">
 						{#each customCourses as code}
 							<span class="chip">
@@ -577,10 +815,23 @@
 							</span>
 						{/each}
 					</div>
+					{#if activeProgram?.tracks.length}
+						<button class="mini-btn" onclick={seedCustomFromCurrentTrack}>
+							Load courses from current track
+						</button>
+					{/if}
+					{#if bootstrap}
+						<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
+							<option value="">All UMich Subjects ({bootstrap.subjects.length})</option>
+							{#each bootstrap.subjects as subj}
+								<option value={subj}>{subj}</option>
+							{/each}
+						</select>
+					{/if}
 					<input
 						class="search-input"
 						type="search"
-						placeholder="Add a course to your custom plan..."
+						placeholder="Add any UMich course..."
 						bind:value={courseSearch}
 					/>
 					<label class="toggle-row">
@@ -654,15 +905,22 @@
 							<span class="stat-lbl">Credits Done</span>
 						</div>
 						<div class="stat-box">
-							<span class="stat-val">
-								{Math.min(flowchart.progress.core_electives_completed, 2)}/{flowchart.progress.core_electives_required}
-							</span>
-							<span class="stat-lbl">Core Electives</span>
+							<span class="stat-val">{completedCourses.length}</span>
+							<span class="stat-lbl">Completed</span>
 						</div>
 						<div class="stat-box">
-							<span class="stat-val">{flowchart.progress.mde_completed.length}/1</span>
-							<span class="stat-lbl">MDE Capstone</span>
+							<span class="stat-val">{inProgressCourses.length}</span>
+							<span class="stat-lbl">In Progress</span>
 						</div>
+					</div>
+
+					<div class="cat-progress-list">
+						{#each flowchart.progress.categories as cat}
+							<div class="cat-prog-row">
+								<span class="cat-prog-name">{cat.key.replace(/_/g, ' ')}</span>
+								<span class="mono muted tiny">{cat.target_note}</span>
+							</div>
+						{/each}
 					</div>
 				{/if}
 
@@ -716,9 +974,9 @@
 							{flowchart.graph.edges.length} edges
 						</span>
 					{:else if loadingBootstrap}
-						<span>Loading UMich CE catalog…</span>
+						<span>Loading UMich course catalog…</span>
 					{:else}
-						<span>Select a course or track to generate a flowchart</span>
+						<span>Select a major, track, or course to generate a flowchart</span>
 					{/if}
 				</div>
 				{#if !showRawCode}
@@ -779,13 +1037,14 @@
 			{@const isDone = completedCourses.includes(inspectedCourse.code)}
 			{@const isIp = inProgressCourses.includes(inspectedCourse.code)}
 			{@const progInfo = flowchart?.progress.courses[inspectedCourse.code]}
+			{@const userLinks = customPrereqs[inspectedCourse.code] ?? []}
 			<aside class="drawer">
 				<div class="drawer-head">
 					<div>
 						<div class="drawer-code mono">
 							{inspectedCourse.code}
 							{#if inspectedCourse.is_mde}
-								<span class="mde-pill">★ MDE</span>
+								<span class="mde-pill">{activeProgram?.capstone_badge ?? '★ Capstone'}</span>
 							{/if}
 						</div>
 						<h3 class="drawer-title">{inspectedCourse.title || 'Course Details'}</h3>
@@ -855,13 +1114,61 @@
 					<h4>Enforced Prerequisites</h4>
 					<p class="mono small">{inspectedCourse.enforced_text || 'None'}</p>
 					{#if inspectedCourse.enforced_raw && inspectedCourse.enforced_raw !== 'None'}
-						<p class="muted tiny">Bulletin: {inspectedCourse.enforced_raw}</p>
+						<p class="muted tiny">Catalog: {inspectedCourse.enforced_raw}</p>
 					{/if}
 				</div>
 
 				<div class="drawer-block">
 					<h4>Advisory Prerequisites</h4>
 					<p class="mono small">{inspectedCourse.advisory_text || 'None'}</p>
+				</div>
+
+				<div class="drawer-block custom-prereq-box">
+					<h4>Custom Prerequisite Links</h4>
+					{#if userLinks.length > 0}
+						<div class="chip-wrap">
+							{#each userLinks as link, idx}
+								<span class="chip">
+									<span class="chip-label">
+										{link.code} ({link.kind === 'advisory' ? 'adv' : 'enf'}{link.coreq ? ', co-req' : ''})
+									</span>
+									<button
+										class="chip-x"
+										onclick={() => removeCustomPrereqLink(inspectedCourse!.code, idx)}
+									>
+										×
+									</button>
+								</span>
+							{/each}
+						</div>
+					{/if}
+					<div class="custom-prereq-form">
+						<input
+							class="search-input"
+							type="text"
+							placeholder="Add prereq (e.g. PSYCH 111)"
+							bind:value={newPrereqCode}
+							onkeydown={(e) => {
+								if (e.key === 'Enter') addCustomPrereqLink(inspectedCourse!.code);
+							}}
+						/>
+						<div class="custom-prereq-controls">
+							<select class="mini-select" bind:value={newPrereqKind}>
+								<option value="enforced">Enforced</option>
+								<option value="advisory">Advisory</option>
+							</select>
+							<label class="tiny-check">
+								<input type="checkbox" bind:checked={newPrereqCoreq} />
+								co-req
+							</label>
+							<button
+								class="mini-btn"
+								onclick={() => addCustomPrereqLink(inspectedCourse!.code)}
+							>
+								+ Link
+							</button>
+						</div>
+					</div>
 				</div>
 
 				{#if inspectedCourse.standing_note}
@@ -961,13 +1268,16 @@
 		color: var(--mp-text);
 	}
 
-	.badge {
-		padding: 0.15rem 0.5rem;
-		border-radius: 999px;
-		background: var(--mp-bg-subtle);
-		border: 1px solid var(--mp-border);
-		font-size: 0.75rem;
-		color: var(--mp-text-body);
+	.program-select {
+		font-family: var(--mono-font);
+		font-size: 0.78rem;
+		padding: 0.25rem 0.55rem;
+		border-radius: 6px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		cursor: pointer;
+		max-width: 280px;
 	}
 
 	.term-pill {
@@ -1031,7 +1341,7 @@
 	}
 
 	.sidebar {
-		width: 300px;
+		width: 310px;
 		flex-shrink: 0;
 		background: var(--mp-bg-elevated);
 		border-right: 1px solid var(--mp-border);
@@ -1066,7 +1376,7 @@
 	.panel-title {
 		margin: 0;
 		font-family: var(--mono-font);
-		font-size: 0.78rem;
+		font-size: 0.76rem;
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
 		color: var(--mp-text-muted);
@@ -1147,12 +1457,12 @@
 	.search-input {
 		width: 100%;
 		box-sizing: border-box;
-		padding: 0.45rem 0.6rem;
+		padding: 0.42rem 0.6rem;
 		border-radius: 6px;
 		border: 1px solid var(--mp-border);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
-		font-size: 0.82rem;
+		font-size: 0.8rem;
 		font-family: var(--mono-font);
 	}
 
@@ -1170,7 +1480,7 @@
 	}
 
 	.course-list.compact {
-		max-height: 200px;
+		max-height: 190px;
 	}
 
 	.course-row {
@@ -1230,7 +1540,7 @@
 		border: none;
 		padding: 0.2rem 0.45rem;
 		font-family: var(--mono-font);
-		font-size: 0.74rem;
+		font-size: 0.73rem;
 		color: var(--mp-text);
 		cursor: pointer;
 	}
@@ -1289,6 +1599,29 @@
 	.stat-lbl {
 		font-size: 0.67rem;
 		color: var(--mp-text-muted);
+	}
+
+	.cat-progress-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		padding: 0.35rem 0.5rem;
+		border-radius: 6px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-subtle);
+	}
+
+	.cat-prog-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		font-size: 0.76rem;
+	}
+
+	.cat-prog-name {
+		text-transform: capitalize;
+		color: var(--mp-text-body);
 	}
 
 	.prog-row {
@@ -1448,7 +1781,7 @@
 	}
 
 	.drawer {
-		width: 330px;
+		width: 340px;
 		flex-shrink: 0;
 		background: var(--mp-bg-elevated);
 		border-left: 1px solid var(--mp-border);
@@ -1547,6 +1880,48 @@
 		margin: 0;
 		line-height: 1.45;
 		font-size: 0.86rem;
+		color: var(--mp-text-body);
+	}
+
+	.custom-prereq-box {
+		padding: 0.6rem;
+		border-radius: 6px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.custom-prereq-form {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	.custom-prereq-controls {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		justify-content: space-between;
+	}
+
+	.mini-select {
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		padding: 0.25rem 0.4rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text);
+	}
+
+	.tiny-check {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		font-family: var(--mono-font);
+		font-size: 0.73rem;
 		color: var(--mp-text-body);
 	}
 

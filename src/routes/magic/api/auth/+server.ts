@@ -23,7 +23,7 @@ function oauthFailed(error: string, reason?: string, description?: string): Resp
 	console.error(`[magic-auth] ${error}: ${reason || 'no reason given'}${description ? ` (${description})` : ''}`);
 	const params = new URLSearchParams({ error });
 	if (reason) params.set('reason', reason.slice(0, 80));
-	return new Response(null, { status: 302, headers: { Location: `/?${params}` } });
+	return new Response(null, { status: 302, headers: { Location: `/magic?${params}` } });
 }
 
 export const GET: RequestHandler = async ({ url, request, platform }) => {
@@ -46,14 +46,14 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	if (action === 'login') {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
 		const state = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-		const redirectUri = `${url.origin}/api/auth?action=callback&provider=${provider}`;
+		const redirectUri = `${url.origin}/magic/api/auth?action=callback&provider=${provider}`;
 
 		if (provider === 'google') {
 			if (!googleClientId) {
 				return new Response(null, {
 					status: 302,
 					headers: {
-						Location: `/?oauth_setup=google`
+						Location: `/magic?oauth_setup=google`
 					}
 				});
 			}
@@ -76,7 +76,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				return new Response(null, {
 					status: 302,
 					headers: {
-						Location: `/?oauth_setup=github`
+						Location: `/magic?oauth_setup=github`
 					}
 				});
 			}
@@ -100,10 +100,10 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
 		const code = url.searchParams.get('code') || '';
 		if (!code) {
-			return new Response(null, { status: 302, headers: { Location: '/?error=missing_code' } });
+			return new Response(null, { status: 302, headers: { Location: '/magic?error=missing_code' } });
 		}
 
-		const redirectUri = `${url.origin}/api/auth?action=callback&provider=${provider}`;
+		const redirectUri = `${url.origin}/magic/api/auth?action=callback&provider=${provider}`;
 
 		try {
 			if (provider === 'google') {
@@ -149,7 +149,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				return new Response(null, {
 					status: 302,
 					headers: {
-						Location: `/?session_token=${encodeURIComponent(token)}`,
+						Location: `/magic?session_token=${encodeURIComponent(token)}`,
 						'Set-Cookie': `magic_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
 					}
 				});
@@ -203,7 +203,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				return new Response(null, {
 					status: 302,
 					headers: {
-						Location: `/?session_token=${encodeURIComponent(token)}`,
+						Location: `/magic?session_token=${encodeURIComponent(token)}`,
 						'Set-Cookie': `magic_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
 					}
 				});

@@ -5,6 +5,7 @@ import type {
 	CategoryProgress,
 	CourseData,
 	CourseProgress,
+	CustomPrereqLink,
 	DegreeProgressReport,
 	FlowchartDirection,
 	FlowchartRequest,
@@ -14,7 +15,8 @@ import type {
 	GraphJunctionNode,
 	GraphNode,
 	GraphSubgraph,
-	PrereqExpr
+	PrereqExpr,
+	ProgramDefinition
 } from './types.ts';
 
 export const BUNDLE = catalogData as unknown as CatalogBundle;
@@ -29,6 +31,117 @@ export function normalizeCourseCode(code: string): string {
 
 export function sanitizeNodeId(code: string): string {
 	return code.trim().replace(/[^A-Za-z0-9_]/g, '_');
+}
+
+export function getPrograms(bundle: CatalogBundle = BUNDLE): ProgramDefinition[] {
+	if (bundle.programs && bundle.programs.length > 0) {
+		return bundle.programs;
+	}
+	return [
+		{
+			key: bundle.program.key ?? 'ce',
+			name: bundle.program.name,
+			school: bundle.program.school ?? 'College of Engineering',
+			institution: bundle.program.institution,
+			total_credits: bundle.program.total_credits,
+			capstone_badge: bundle.program.capstone_badge ?? '★ MDE',
+			categories: bundle.categories,
+			mde_courses: bundle.mde_courses,
+			tracks: bundle.tracks
+		}
+	];
+}
+
+export function resolveProgram(
+	programKey?: string | null,
+	bundle: CatalogBundle = BUNDLE
+): ProgramDefinition {
+	const list = getPrograms(bundle);
+	if (!programKey) {
+		const defKey = bundle.default_program ?? 'ce';
+		return list.find((p) => p.key === defKey) ?? list[0];
+	}
+	const key = programKey.trim().toLowerCase();
+	const found = list.find((p) => p.key === key);
+	if (!found) {
+		throw new Error(`Unknown program "${programKey}"`);
+	}
+	return found;
+}
+
+function projectCourseForProgram(
+	raw: CourseData,
+	prog: ProgramDefinition,
+	customLinks?: CustomPrereqLink[]
+): CourseData {
+	const cat = prog.categories.find((c) => c.courses.includes(raw.code)) ?? null;
+	const isMde = prog.mde_courses.includes(raw.code);
+	let styleClass = 'otherCourse';
+	if (isMde) styleClass = 'mde';
+	else if (cat) styleClass = cat.style_class;
+
+	let enforced = raw.enforced;
+	let advisory = raw.advisory;
+	let enforcedText = raw.enforced_text;
+	let advisoryText = raw.advisory_text;
+
+	if (customLinks && customLinks.length > 0) {
+		const extraEnf: PrereqExpr[] = customLinks
+			.filter((l) => l.kind === 'enforced')
+			.map((l) => ({ type: 'course', code: normalizeCourseCode(l.code), coreq: Boolean(l.coreq) }));
+		const extraAdv: PrereqExpr[] = customLinks
+			.filter((l) => l.kind === 'advisory')
+			.map((l) => ({ type: 'course', code: normalizeCourseCode(l.code), coreq: Boolean(l.coreq) }));
+
+		if (extraEnf.length > 0) {
+			enforced = combineAnd(enforced, extraEnf);
+			enforcedText = formatExprHuman(enforced);
+		}
+		if (extraAdv.length > 0) {
+			advisory = combineAnd(advisory, extraAdv);
+			advisoryText = formatExprHuman(advisory);
+		}
+	}
+
+	return {
+		...raw,
+		category_key: cat ? cat.key : null,
+		category_label: cat ? cat.label : null,
+		style_class: styleClass,
+		is_mde: isMde,
+		enforced,
+		advisory,
+		enforced_text: enforcedText,
+		advisory_text: advisoryText
+	};
+}
+
+function combineAnd(base: PrereqExpr | null, extras: PrereqExpr[]): PrereqExpr | null {
+	const items: PrereqExpr[] = [];
+	if (base) {
+		if (base.type === 'and') items.push(...base.children);
+		else items.push(base);
+	}
+	for (const ex of extras) {
+		items.push(ex);
+	}
+	if (items.length === 0) return null;
+	return items.length === 1 ? items[0] : { type: 'and', children: items };
+}
+
+function formatExprHuman(expr: PrereqExpr | null): string {
+	if (!expr) return '';
+	if (expr.type === 'course') {
+		return expr.coreq ? `${expr.code} (co-req)` : expr.code;
+	}
+	if (expr.type === 'and') {
+		return expr.children
+			.map((c) => (c.type === 'or' ? `(${formatExprHuman(c)})` : formatExprHuman(c)))
+			.join(' AND ');
+	}
+	return expr.children
+		.map((c) => (c.type === 'and' ? `(${formatExprHuman(c)})` : formatExprHuman(c)))
+		.join(' OR ');
 }
 
 function referencedCourses(expr: PrereqExpr | null, out = new Set<string>()): Set<string> {
@@ -76,11 +189,14 @@ function narrowPreferredOr(
 	return children.length === 1 ? children[0] : { type: 'or', children };
 }
 
-function getCourse(bundle: CatalogBundle, code: string): CourseData {
+function getCourse(
+	bundle: CatalogBundle,
+	prog: ProgramDefinition,
+	code: string,
+	customPrereqs?: Record<string, CustomPrereqLink[]>
+): CourseData {
 	const norm = normalizeCourseCode(code);
-	const found = bundle.courses[norm];
-	if (found) return found;
-	return {
+	const base = bundle.courses[norm] ?? {
 		code: norm,
 		title: '',
 		credits: '',
@@ -99,6 +215,7 @@ function getCourse(bundle: CatalogBundle, code: string): CourseData {
 		advisory_text: '',
 		unlocks: []
 	};
+	return projectCourseForProgram(base, prog, customPrereqs?.[norm]);
 }
 
 function parseCreditNum(credits: string): number {
@@ -187,17 +304,18 @@ export function evaluateProgress(
 	completedList: string[],
 	inProgressList: string[] = [],
 	targetCodes?: Set<string>,
+	programKey?: string | null,
+	customPrereqs?: Record<string, CustomPrereqLink[]>,
 	bundle: CatalogBundle = BUNDLE
 ): DegreeProgressReport {
+	const prog = resolveProgram(programKey, bundle);
 	const completed = new Set(completedList.map(normalizeCourseCode).filter(Boolean));
 	const inProgress = new Set(
-		inProgressList
-			.map(normalizeCourseCode)
-			.filter((c) => Boolean(c) && !completed.has(c))
+		inProgressList.map(normalizeCourseCode).filter((c) => Boolean(c) && !completed.has(c))
 	);
 
 	const evalSet = new Set<string>([...completed, ...inProgress]);
-	for (const cat of bundle.categories) {
+	for (const cat of prog.categories) {
 		for (const c of cat.courses) evalSet.add(c);
 	}
 	if (targetCodes) {
@@ -214,7 +332,7 @@ export function evaluateProgress(
 			courses[code] = { code, status: 'in_progress', missing_enforced: '', needed_coreqs: [] };
 			continue;
 		}
-		const rec = getCourse(bundle, code);
+		const rec = getCourse(bundle, prog, code, customPrereqs);
 		const res = evalExpr(rec.enforced, completed, inProgress);
 		if (res.strictOk) {
 			courses[code] = { code, status: 'eligible', missing_enforced: '', needed_coreqs: [] };
@@ -236,57 +354,62 @@ export function evaluateProgress(
 	}
 
 	const creditsCompleted = [...completed].reduce(
-		(acc, c) => acc + parseCreditNum(getCourse(bundle, c).credits),
+		(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits),
 		0
 	);
 	const creditsInProgress = [...inProgress].reduce(
-		(acc, c) => acc + parseCreditNum(getCourse(bundle, c).credits),
+		(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits),
 		0
 	);
 
-	const mdeSet = new Set(bundle.mde_courses);
+	const mdeSet = new Set(prog.mde_courses);
 	const mdeCompleted = [...mdeSet].filter((c) => completed.has(c)).sort();
 
-	const categories: CategoryProgress[] = bundle.categories.map((cat) => {
+	const categories: CategoryProgress[] = prog.categories.map((cat) => {
 		const done = cat.courses.filter((c) => completed.has(c)).sort();
-		const prog = cat.courses.filter((c) => inProgress.has(c)).sort();
-		const doneCr = done.reduce((acc, c) => acc + parseCreditNum(getCourse(bundle, c).credits), 0);
+		const inProg = cat.courses.filter((c) => inProgress.has(c)).sort();
+		const doneCr = done.reduce((acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits), 0);
 		let targetNote = '';
-		if (cat.key === 'core_electives') {
-			targetNote = `${Math.min(done.length, 2)}/2 required (8 cr)`;
-		} else if (cat.key === 'senior_design') {
+		if (cat.courses.includes('EECS 400') && cat.courses.includes('TCHNCLCM 496')) {
 			const has400 = completed.has('EECS 400') || completed.has('EECS 496');
 			const hasTc = completed.has('TCHNCLCM 496');
 			targetNote = `MDE ${mdeCompleted.length}/1 · EECS 400 ${has400 ? '✓' : '○'} · TC 496 ${hasTc ? '✓' : '○'}`;
+		} else if (typeof cat.required_courses === 'number') {
+			targetNote = `${Math.min(done.length, cat.required_courses)}/${cat.required_courses} required`;
+		} else if (typeof cat.required_credits === 'number') {
+			targetNote = `${doneCr}/${cat.required_credits} cr`;
+		} else {
+			targetNote = `${done.length}/${cat.courses.length}`;
 		}
 		return {
 			key: cat.key,
 			label: cat.label,
 			completed_courses: done,
-			in_progress_courses: prog,
+			in_progress_courses: inProg,
 			total_courses: cat.courses.length,
 			completed_credits: doneCr,
 			target_note: targetNote
 		};
 	});
 
-	const coreElCat = bundle.categories.find((c) => c.key === 'core_electives');
-	const coreElDone = coreElCat
-		? coreElCat.courses.filter((c) => completed.has(c)).length
-		: 0;
-	const seniorDesignReady =
-		mdeCompleted.length >= 1 &&
-		(completed.has('EECS 400') || completed.has('EECS 496')) &&
-		completed.has('TCHNCLCM 496');
+	const coreElCat = prog.categories.find((c) => c.key === 'core_electives');
+	const coreElDone = coreElCat ? coreElCat.courses.filter((c) => completed.has(c)).length : 0;
+	const coreElReq = coreElCat?.required_courses ?? 2;
+	const hasEecs400 = prog.categories.some((c) => c.courses.includes('EECS 400'));
+	const seniorDesignReady = hasEecs400
+		? mdeCompleted.length >= 1 &&
+			(completed.has('EECS 400') || completed.has('EECS 496')) &&
+			completed.has('TCHNCLCM 496')
+		: prog.mde_courses.length > 0 && mdeCompleted.length >= 1;
 
 	return {
 		completed: [...completed].sort(),
 		in_progress: [...inProgress].sort(),
 		credits_completed: creditsCompleted,
 		credits_in_progress: creditsInProgress,
-		total_degree_credits: bundle.program.total_credits,
+		total_degree_credits: prog.total_credits,
 		core_electives_completed: coreElDone,
-		core_electives_required: 2,
+		core_electives_required: coreElReq,
 		mde_completed: mdeCompleted,
 		senior_design_ready: seniorDesignReady,
 		categories,
@@ -294,35 +417,58 @@ export function evaluateProgress(
 	};
 }
 
-export function getBootstrap(bundle: CatalogBundle = BUNDLE): BootstrapResponse {
+export function getBootstrap(
+	programKey?: string | null,
+	bundle: CatalogBundle = BUNDLE
+): BootstrapResponse {
+	const programs = getPrograms(bundle);
+	const prog = resolveProgram(programKey, bundle);
+	const subjectSet = new Set<string>();
+
 	const courses = Object.values(bundle.courses)
+		.map((c) => projectCourseForProgram(c, prog))
 		.filter((c) => Boolean(c.title || c.category_key))
 		.sort((a, b) => a.code.localeCompare(b.code))
-		.map((c) => ({
-			code: c.code,
-			title: c.title,
-			credits: c.credits,
-			category_key: c.category_key,
-			style_class: c.style_class,
-			is_mde: c.is_mde,
-			offered_terms: c.offered_terms
-		}));
+		.map((c) => {
+			const subj = c.code.split(' ')[0];
+			if (subj) subjectSet.add(subj);
+			return {
+				code: c.code,
+				title: c.title,
+				credits: c.credits,
+				category_key: c.category_key,
+				style_class: c.style_class,
+				is_mde: c.is_mde,
+				offered_terms: c.offered_terms
+			};
+		});
 
 	return {
-		program: bundle.program,
+		default_program: bundle.default_program ?? programs[0].key,
+		programs,
+		program: prog,
 		terms: bundle.terms,
-		categories: bundle.categories,
-		mde_courses: bundle.mde_courses,
-		tracks: bundle.tracks,
+		subjects: [...subjectSet].sort(),
+		categories: prog.categories,
+		mde_courses: prog.mde_courses,
+		tracks: prog.tracks,
 		sync_meta: bundle.sync_meta,
 		courses
 	};
 }
 
 export function searchCourses(
-	params: { q?: string; subject?: string; offered?: string; category?: string; limit?: number },
+	params: {
+		program?: string | null;
+		q?: string;
+		subject?: string;
+		offered?: string;
+		category?: string;
+		limit?: number;
+	},
 	bundle: CatalogBundle = BUNDLE
 ): CourseData[] {
+	const prog = resolveProgram(params.program, bundle);
 	const qNorm = (params.q ?? '').trim().toLowerCase();
 	const qCompact = qNorm.replace(/\s+/g, '');
 	const subjNorm = (params.subject ?? '').trim().toUpperCase();
@@ -331,11 +477,12 @@ export function searchCourses(
 	const limit = params.limit ?? 60;
 
 	const scored: Array<[number, string, CourseData]> = [];
-	for (const rec of Object.values(bundle.courses)) {
+	for (const raw of Object.values(bundle.courses)) {
+		const rec = projectCourseForProgram(raw, prog);
 		if (subjNorm && !rec.code.startsWith(`${subjNorm} `)) continue;
 		if (offNorm && !rec.offered_terms.some((t) => t.toUpperCase() === offNorm)) continue;
 		if (catNorm) {
-			if (catNorm === 'mde') {
+			if (catNorm === 'mde' || catNorm === 'capstone') {
 				if (!rec.is_mde) continue;
 			} else if ((rec.category_key ?? '').toLowerCase() !== catNorm) {
 				continue;
@@ -348,7 +495,14 @@ export function searchCourses(
 			const codeCompact = codeL.replace(/\s+/g, '');
 			const titleL = rec.title.toLowerCase();
 			if (codeL === qNorm || codeCompact === qCompact) rank = 0;
-			else if (codeL.startsWith(qNorm) || codeCompact.startsWith(qCompact)) rank = 1;
+			else if (
+				codeL.startsWith(qNorm) ||
+				codeCompact.startsWith(qCompact) ||
+				codeL.includes(qNorm) ||
+				codeCompact.includes(qCompact)
+			) {
+				rank = 1;
+			}
 			else if (titleL.includes(qNorm)) rank = 2;
 			else if (rec.description.toLowerCase().includes(qNorm)) rank = 3;
 			else continue;
@@ -362,12 +516,17 @@ export function searchCourses(
 	return scored.slice(0, limit).map((x) => x[2]);
 }
 
-export function getCourseDetail(code: string, bundle: CatalogBundle = BUNDLE): CourseData | null {
+export function getCourseDetail(
+	code: string,
+	programKey?: string | null,
+	bundle: CatalogBundle = BUNDLE
+): CourseData | null {
+	const prog = resolveProgram(programKey, bundle);
 	const norm = normalizeCourseCode(code);
-	return bundle.courses[norm] ?? null;
+	const raw = bundle.courses[norm];
+	return raw ? projectCourseForProgram(raw, prog) : null;
 }
 
-// Fast deterministic hash matching junction IDs cleanly (FNV-1a 32-bit hex)
 function shortHash(input: string): string {
 	let h = 0x811c9dc5;
 	for (let i = 0; i < input.length; i++) {
@@ -437,6 +596,8 @@ export function buildFlowchart(
 	req: FlowchartRequest,
 	bundle: CatalogBundle = BUNDLE
 ): FlowchartResponse {
+	const prog = resolveProgram(req.program, bundle);
+	const customPrereqs = req.custom_prereqs;
 	const includeAdvisory = req.include_advisory ?? true;
 	const includeUnlocks = req.include_unlocks ?? false;
 	const direction: FlowchartDirection = req.direction ?? 'TD';
@@ -445,7 +606,7 @@ export function buildFlowchart(
 	const theme = req.theme ?? 'light';
 	const maxDepth = req.max_depth ?? null;
 
-	let title = `${bundle.program.name} — Full Course & Prerequisite Flowchart`;
+	let title = `${prog.name} — Full Course & Prerequisite Flowchart`;
 	let seeds: string[] = [];
 	let targetCourses = new Set<string>();
 	let groupByCategory = req.group_by_category ?? true;
@@ -453,25 +614,27 @@ export function buildFlowchart(
 
 	if (req.mode === 'full') {
 		const all = new Set<string>();
-		for (const cat of bundle.categories) {
+		for (const cat of prog.categories) {
 			for (const c of cat.courses) all.add(c);
 		}
 		seeds = [...all];
 		groupByCategory = true;
 	} else if (req.mode === 'track') {
 		const key = (req.track ?? '').trim().toLowerCase();
-		const trk = bundle.tracks.find((t) => t.key === key);
+		const trk = prog.tracks.find((t) => t.key === key) ?? prog.tracks[0];
 		if (!trk) {
-			throw new Error(`Unknown track "${req.track ?? ''}"`);
+			throw new Error(`No tracks defined for program "${prog.key}"`);
 		}
-		title = `${bundle.program.name} — ${trk.label}`;
+		title = `${prog.name} — ${trk.label}`;
 		seeds = [...trk.courses];
 		preferredScope = new Set(seeds);
 		groupByCategory = true;
 	} else if (req.mode === 'course') {
 		if (!req.course) throw new Error('Missing course code');
 		const norm = normalizeCourseCode(req.course);
-		if (!bundle.courses[norm]) throw new Error(`Course "${norm}" not found`);
+		if (!bundle.courses[norm] && !customPrereqs?.[norm]) {
+			throw new Error(`Course "${norm}" not found`);
+		}
 		title = `${norm}${includeUnlocks ? ' (Prerequisites & Unlocks)' : ' — Prerequisite Path'}`;
 		seeds = [norm];
 		targetCourses = new Set([norm]);
@@ -479,16 +642,15 @@ export function buildFlowchart(
 	} else if (req.mode === 'custom') {
 		const rawList = (req.courses ?? []).map(normalizeCourseCode).filter(Boolean);
 		if (rawList.length === 0) throw new Error('Select at least one course');
-		const missing = rawList.filter((c) => !bundle.courses[c]);
-		if (missing.length > 0) throw new Error(`Course(s) not found: ${missing.join(', ')}`);
 		seeds = [...new Set(rawList)];
 		targetCourses = new Set(seeds);
 		preferredScope = targetCourses;
 		const preview = seeds.slice(0, 4).join(', ') + (seeds.length > 4 ? '…' : '');
-		title = `Custom Course Plan — ${preview}`;
+		title = req.custom_title?.trim()
+			? `${req.custom_title.trim()} (${seeds.length} courses)`
+			: `Custom Course Plan — ${preview}`;
 	}
 
-	// BFS backward expansion across prerequisites
 	const visited = new Set<string>();
 	const enforcedMap = new Map<string, PrereqExpr | null>();
 	const advisoryMap = new Map<string, PrereqExpr | null>();
@@ -505,7 +667,7 @@ export function buildFlowchart(
 			continue;
 		}
 
-		const rec = getCourse(bundle, cur);
+		const rec = getCourse(bundle, prog, cur, customPrereqs);
 		const enf = narrowPreferredOr(rec.enforced, preferredScope);
 		const adv = includeAdvisory ? narrowPreferredOr(rec.advisory, preferredScope) : null;
 		enforcedMap.set(cur, enf);
@@ -521,14 +683,13 @@ export function buildFlowchart(
 		}
 	}
 
-	// Optional forward unlock expansion for course / custom modes
 	if (includeUnlocks && (req.mode === 'course' || req.mode === 'custom')) {
 		for (const seed of [...seeds].sort()) {
-			const rec = getCourse(bundle, seed);
+			const rec = getCourse(bundle, prog, seed, customPrereqs);
 			for (const ucode of rec.unlocks) {
 				if (!visited.has(ucode)) {
 					visited.add(ucode);
-					const urec = getCourse(bundle, ucode);
+					const urec = getCourse(bundle, prog, ucode, customPrereqs);
 					const enf = urec.enforced;
 					const adv = includeAdvisory ? urec.advisory : null;
 					enforcedMap.set(ucode, enf);
@@ -551,21 +712,27 @@ export function buildFlowchart(
 	const completed = req.completed ?? [];
 	const inProgress = req.in_progress ?? [];
 	const hasProgress = completed.length > 0 || inProgress.length > 0;
-	const fullProgress = evaluateProgress(completed, inProgress, visited, bundle);
+	const fullProgress = evaluateProgress(
+		completed,
+		inProgress,
+		visited,
+		prog.key,
+		customPrereqs,
+		bundle
+	);
 	const overlay = hasProgress && highlightProgress ? fullProgress.courses : null;
 
-	// Build Mermaid + JSON graph simultaneously so IDs match 100%
 	const sortedCodes = [...visited].sort();
 	const lines: string[] = [`%% ${title}`, `flowchart ${direction}`];
 	const subgraphs: GraphSubgraph[] = [];
 	const nodes: GraphNode[] = [];
 
-	const styleClassFor = (c: CourseData, prog: CourseProgress | undefined): string => {
-		if (overlay && prog) {
-			if (prog.status === 'completed') return 'completedCourse';
-			if (prog.status === 'in_progress') return 'inProgressCourse';
+	const styleClassFor = (c: CourseData, p: CourseProgress | undefined): string => {
+		if (overlay && p) {
+			if (p.status === 'completed') return 'completedCourse';
+			if (p.status === 'in_progress') return 'inProgressCourse';
 			if (targetCourses.has(c.code)) return 'targetCourse';
-			if (prog.status === 'eligible' || prog.status === 'eligible_with_coreq') {
+			if (p.status === 'eligible' || p.status === 'eligible_with_coreq') {
 				return 'eligibleCourse';
 			}
 			return 'lockedCourse';
@@ -574,16 +741,17 @@ export function buildFlowchart(
 		return c.style_class;
 	};
 
-	const formatLabel = (c: CourseData, prog: CourseProgress | undefined): string => {
+	const formatLabel = (c: CourseData, p: CourseProgress | undefined): string => {
 		let prefix = '';
-		if (overlay && prog) {
-			if (prog.status === 'completed') prefix = '✓ ';
-			else if (prog.status === 'in_progress') prefix = '◔ ';
-			else if (prog.status === 'eligible' || prog.status === 'eligible_with_coreq') {
+		if (overlay && p) {
+			if (p.status === 'completed') prefix = '✓ ';
+			else if (p.status === 'in_progress') prefix = '◔ ';
+			else if (p.status === 'eligible' || p.status === 'eligible_with_coreq') {
 				prefix = '▶ ';
 			}
 		}
-		const header = `<b>${prefix}${escapeLabel(c.code)}</b>${c.is_mde ? ' ★ MDE' : ''}`;
+		const badge = c.is_mde ? ` ${escapeLabel(prog.capstone_badge)}` : '';
+		const header = `<b>${prefix}${escapeLabel(c.code)}</b>${badge}`;
 		const parts = [header];
 		if (c.title) parts.push(escapeLabel(truncateTitle(c.title)));
 		const meta: string[] = [];
@@ -595,15 +763,17 @@ export function buildFlowchart(
 
 	if (groupByCategory) {
 		const placed = new Set<string>();
-		for (const cat of bundle.categories) {
-			const catCodes = sortedCodes.filter((code) => getCourse(bundle, code).category_key === cat.key);
+		for (const cat of prog.categories) {
+			const catCodes = sortedCodes.filter(
+				(code) => getCourse(bundle, prog, code, customPrereqs).category_key === cat.key
+			);
 			if (catCodes.length === 0) continue;
 			lines.push(`    subgraph ${cat.key}["${escapeLabel(cat.label)}"]`);
 			for (const code of catCodes) {
-				const c = getCourse(bundle, code);
+				const c = getCourse(bundle, prog, code, customPrereqs);
 				const nid = sanitizeNodeId(code);
-				const prog = overlay?.[code];
-				lines.push(`        ${nid}["${formatLabel(c, prog)}"]:::${styleClassFor(c, prog)}`);
+				const p = overlay?.[code];
+				lines.push(`        ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
 				placed.add(code);
 			}
 			lines.push('    end');
@@ -611,32 +781,32 @@ export function buildFlowchart(
 		}
 		const remaining = sortedCodes.filter((code) => !placed.has(code));
 		if (remaining.length > 0) {
-			lines.push('    subgraph external["Additional / External Prerequisites"]');
+			lines.push('    subgraph external["Additional / External Courses"]');
 			for (const code of remaining) {
-				const c = getCourse(bundle, code);
+				const c = getCourse(bundle, prog, code, customPrereqs);
 				const nid = sanitizeNodeId(code);
-				const prog = overlay?.[code];
-				lines.push(`        ${nid}["${formatLabel(c, prog)}"]:::${styleClassFor(c, prog)}`);
+				const p = overlay?.[code];
+				lines.push(`        ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
 			}
 			lines.push('    end');
 			subgraphs.push({
 				id: 'external',
-				label: 'Additional / External Prerequisites',
+				label: 'Additional / External Courses',
 				node_ids: remaining.map(sanitizeNodeId)
 			});
 		}
 	} else {
 		for (const code of sortedCodes) {
-			const c = getCourse(bundle, code);
+			const c = getCourse(bundle, prog, code, customPrereqs);
 			const nid = sanitizeNodeId(code);
-			const prog = overlay?.[code];
-			lines.push(`    ${nid}["${formatLabel(c, prog)}"]:::${styleClassFor(c, prog)}`);
+			const p = overlay?.[code];
+			lines.push(`    ${nid}["${formatLabel(c, p)}"]:::${styleClassFor(c, p)}`);
 		}
 	}
 
 	for (const code of sortedCodes) {
-		const c = getCourse(bundle, code);
-		const prog = fullProgress.courses[code];
+		const c = getCourse(bundle, prog, code, customPrereqs);
+		const p = fullProgress.courses[code];
 		nodes.push({
 			id: sanitizeNodeId(code),
 			kind: 'course',
@@ -650,13 +820,12 @@ export function buildFlowchart(
 			is_target: targetCourses.has(c.code),
 			offered_terms: c.offered_terms,
 			standing_note: c.standing_note,
-			status: prog ? prog.status : null,
-			missing_enforced: prog ? prog.missing_enforced : '',
-			needed_coreqs: prog ? prog.needed_coreqs : []
+			status: p ? p.status : null,
+			missing_enforced: p ? p.missing_enforced : '',
+			needed_coreqs: p ? p.needed_coreqs : []
 		});
 	}
 
-	// Junctions & edges
 	const junctionDefs = new Map<string, string>();
 	const junctionNodes = new Map<string, GraphJunctionNode>();
 	const edgeLines: string[] = [];
@@ -750,11 +919,11 @@ export function buildFlowchart(
 			);
 		} else {
 			lines.push(
-				'        LEG_A["CoE Core"]:::coeCore',
-				'        LEG_B["CE Program Core"]:::ceCore',
+				'        LEG_A["Foundations"]:::coeCore',
+				'        LEG_B["Program Core"]:::ceCore',
 				'        LEG_C["Core Elective"]:::coreElective',
-				'        LEG_D["Upper-Level CE"]:::upperCe',
-				'        LEG_E["★ MDE Capstone"]:::mde',
+				'        LEG_D["Upper-Level"]:::upperCe',
+				`        LEG_E["${escapeLabel(prog.capstone_badge)} Capstone"]:::mde`,
 				'        LEG_OR{{"OR"}}:::orNode',
 				'        LEG_A -->|Enforced| LEG_B',
 				'        LEG_B -.->|Advisory| LEG_C',

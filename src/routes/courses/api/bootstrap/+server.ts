@@ -3,11 +3,19 @@ import type { RequestHandler } from './$types';
 import { getBootstrap } from '../../../../lib/courses/engine.ts';
 import { tryProxyToUmflow } from '../../../../lib/courses/proxy.ts';
 
-export const GET: RequestHandler = async ({ platform }) => {
-	const proxied = await tryProxyToUmflow(platform, '/api/bootstrap');
+export const GET: RequestHandler = async ({ url, platform }) => {
+	const proxied = await tryProxyToUmflow(platform, `/api/bootstrap${url.search}`);
 	if (proxied) return proxied;
 
-	return json(getBootstrap(), {
-		headers: { 'Cache-Control': 'public, max-age=300' }
-	});
+	const program = url.searchParams.get('program');
+	try {
+		return json(getBootstrap(program), {
+			headers: { 'Cache-Control': 'public, max-age=300' }
+		});
+	} catch (err) {
+		return json(
+			{ detail: err instanceof Error ? err.message : 'Unknown program' },
+			{ status: 404 }
+		);
+	}
 };
