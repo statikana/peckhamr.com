@@ -12,6 +12,21 @@ export interface AssetsBindingLike {
 	fetch(input: any, init?: any): Promise<Response>;
 }
 
+let cfAssetsBinding: AssetsBindingLike | null | undefined = undefined;
+
+async function getCloudflareAssetsBinding(): Promise<AssetsBindingLike | null> {
+	if (cfAssetsBinding !== undefined) return cfAssetsBinding;
+	try {
+		const mod = (await import('cloudflare:workers')) as unknown as {
+			env?: { ASSETS?: AssetsBindingLike };
+		};
+		cfAssetsBinding = mod?.env?.ASSETS ?? null;
+	} catch {
+		cfAssetsBinding = null;
+	}
+	return cfAssetsBinding;
+}
+
 const DATA_PREFIX = '/courses-data';
 
 let programsCache: ShardedProgramsPayload | null = null;
@@ -37,10 +52,13 @@ async function readStaticJson<T>(
 	relPath: string,
 	assets?: AssetsBindingLike | null
 ): Promise<T | null> {
-	// 1. Cloudflare Workers Static Assets binding (production & wrangler dev)
-	if (assets && typeof assets.fetch === 'function') {
+	// 1. Cloudflare Workers Static Assets binding (via explicit param OR cloudflare:workers env.ASSETS)
+	const resolvedAssets = assets ?? (await getCloudflareAssetsBinding());
+	if (resolvedAssets && typeof resolvedAssets.fetch === 'function') {
 		try {
-			const res = await assets.fetch(new Request(`https://assets.local${DATA_PREFIX}/${relPath}`));
+			const res = await resolvedAssets.fetch(
+				new Request(`https://assets.local${DATA_PREFIX}/${relPath}`)
+			);
 			if (res.ok) {
 				return (await res.json()) as T;
 			}
