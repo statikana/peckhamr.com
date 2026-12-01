@@ -125,7 +125,20 @@
 			list.push(p);
 			groups.set(p.school, list);
 		}
-		return [...groups.entries()];
+		const entries = [...groups.entries()];
+		const schoolOrder = (s: string) => {
+			if (s === 'College of Engineering') return 0;
+			if (s === 'College of LSA') return 1;
+			if (s === 'School of Information') return 2;
+			if (s === 'Ross School of Business') return 3;
+			if (s.startsWith('All UMich Schools')) return 99;
+			return 50;
+		};
+		entries.sort((a, b) => schoolOrder(a[0]) - schoolOrder(b[0]) || a[0].localeCompare(b[0]));
+		for (const [, list] of entries) {
+			list.sort((a, b) => a.name.localeCompare(b.name));
+		}
+		return entries;
 	});
 
 	let activeProgramCourseSet = $derived.by(() => {
@@ -611,7 +624,20 @@
 		cs_lsa: 'computer-science-bs',
 		cs_eng: 'computer-science-bse',
 		ds_lsa: 'data-science-bs',
+		ds_eng: 'data-science-bse',
 		ee: 'electrical-engineering-bse',
+		aero: 'aerospace-engineering-bse',
+		bme: 'biomedical-engineering-bse',
+		che: 'chemical-engineering-bse',
+		cee: 'civil-engineering-bse',
+		enve: 'environmental-engineering-bse',
+		clasp: 'climate-and-meteorology-bse',
+		ioe: 'industrial-and-operations-engineering-bse',
+		me: 'mechanical-engineering-bse',
+		mse: 'materials-science-and-engineering-bse',
+		name: 'naval-architecture-and-marine-engineering-bse',
+		ners: 'nuclear-engineering-and-radiological-sciences-bse',
+		rob: 'robotics-bse',
 		math: 'mathematics-bs',
 		econ: 'economics-bs',
 		si: 'information-bsi',
@@ -780,7 +806,11 @@
 		selectedProgram = nextKey;
 		const prog = bootstrap?.programs.find((p) => p.key === nextKey);
 		if (prog) {
-			if (!prog.tracks.some((t) => t.key === selectedTrack) && prog.tracks.length > 0) {
+			if (prog.tracks.length === 0) {
+				if (mode === 'track' || mode === 'full') {
+					mode = customCourses.length > 0 ? 'custom' : 'course';
+				}
+			} else if (!prog.tracks.some((t) => t.key === selectedTrack)) {
 				selectedTrack = prog.tracks[0].key;
 			}
 		}
@@ -1323,7 +1353,11 @@
 			const prog = data.programs.find((p) => p.key === selectedProgram);
 			if (!prog) {
 				selectedProgram = data.default_program;
-			} else if (!prog.tracks.some((t) => t.key === selectedTrack) && prog.tracks.length > 0) {
+			} else if (prog.tracks.length === 0) {
+				if (mode === 'track' || mode === 'full') {
+					mode = customCourses.length > 0 ? 'custom' : 'course';
+				}
+			} else if (!prog.tracks.some((t) => t.key === selectedTrack)) {
 				selectedTrack = prog.tracks[0].key;
 			}
 		} catch (err) {
@@ -1445,7 +1479,15 @@
 			<section class="panel">
 				<h2 class="panel-title">View Mode</h2>
 				<div class="mode-grid">
-					<button class="mode-btn" class:active={mode === 'track'} onclick={() => (mode = 'track')}>
+					<button
+						class="mode-btn"
+						class:active={mode === 'track'}
+						disabled={!activeProgram || activeProgram.tracks.length === 0}
+						title={activeProgram && activeProgram.tracks.length === 0
+							? 'Select a degree major to explore built-in tracks'
+							: 'Explore specialization tracks'}
+						onclick={() => (mode = 'track')}
+					>
 						Tracks
 					</button>
 					<button
@@ -1462,7 +1504,15 @@
 					>
 						Custom Plan
 					</button>
-					<button class="mode-btn" class:active={mode === 'full'} onclick={() => (mode = 'full')}>
+					<button
+						class="mode-btn"
+						class:active={mode === 'full'}
+						disabled={!activeProgram || activeProgram.categories.length === 0}
+						title={activeProgram && activeProgram.categories.length === 0
+							? 'Select a degree major to view its full requirement flowchart'
+							: 'Full degree requirement flowchart'}
+						onclick={() => (mode = 'full')}
+					>
 						Full Major
 					</button>
 				</div>

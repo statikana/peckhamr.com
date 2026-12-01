@@ -10,10 +10,14 @@ import {
 } from './engine.ts';
 
 describe('courses engine (sharded full-UMich catalog)', () => {
-	it('loads all 9 UMich programs plus all 23 Ann Arbor schools & full catalog index', async () => {
+	it('loads all 23 UMich programs (16 CoE B.S.E. + LSA/SI/Ross + Custom Explorer) and all 23 schools', async () => {
 		const boot = await getBootstrapAsync();
 		const keys = new Set(boot.programs.map((p) => p.key));
-		for (const expected of ['ce', 'cs_lsa', 'cs_eng', 'ds_lsa', 'ee', 'math', 'econ', 'si', 'ross_bba']) {
+		for (const expected of [
+			'ce', 'cs_eng', 'ds_eng', 'ee',
+			'aero', 'bme', 'che', 'cee', 'enve', 'clasp', 'ioe', 'me', 'mse', 'name', 'ners', 'rob',
+			'cs_lsa', 'ds_lsa', 'math', 'econ', 'si', 'ross_bba', 'custom'
+		]) {
 			assert.ok(keys.has(expected), `missing program ${expected}`);
 		}
 		assert.ok(boot.schools.length >= 20, `Expected >=20 UMich schools, got ${boot.schools.length}`);
@@ -24,6 +28,22 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 		assert.ok(boot.subjects.includes('FIN'));
 		assert.ok(boot.subjects.includes('AEROSP'));
 		assert.ok(boot.subjects.includes('PSYCH'));
+
+		// Smoke-test every new CoE B.S.E. major builds a real track flowchart + custom explorer builds cleanly
+		for (const progKey of ['aero', 'bme', 'che', 'cee', 'enve', 'clasp', 'ds_eng', 'ioe', 'me', 'mse', 'name', 'ners', 'rob']) {
+			const res = await buildFlowchartAsync({ program: progKey, mode: 'track' });
+			assert.ok(res.graph.nodes.length >= 8, `Expected >=8 nodes for ${progKey} default track, got ${res.graph.nodes.length}`);
+			assert.ok(res.graph.edges.length >= 5, `Expected >=5 prereq edges for ${progKey} default track, got ${res.graph.edges.length}`);
+		}
+
+		const customExplore = await buildFlowchartAsync({
+			program: 'custom',
+			mode: 'custom',
+			courses: ['MECHENG 240', 'PSYCH 111']
+		});
+		assert.ok(customExplore.mermaid.includes('MECHENG_240'));
+		assert.ok(customExplore.mermaid.includes('PSYCH_111'));
+		assert.equal(customExplore.progress.rule_progress?.length ?? 0, 0);
 	});
 
 	it('searches courses across all 23 schools/subjects and retrieves detail drawer data', async () => {
