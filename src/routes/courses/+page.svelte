@@ -510,6 +510,118 @@
 		return lines.join('\n');
 	}
 
+	const ATLAS_MAJOR_SLUGS: Record<string, string> = {
+		ce: 'computer-engineering-bse',
+		cs_lsa: 'computer-science-bs',
+		cs_eng: 'computer-science-bse',
+		ds_lsa: 'data-science-bs',
+		ee: 'electrical-engineering-bse',
+		math: 'mathematics-bs',
+		econ: 'economics-bs',
+		si: 'information-bsi',
+		ross_bba: 'business-administration-bba'
+	};
+
+	function buildAtlasBrowserExportScript(prog: ProgramDefinition): string {
+		const codeSet = new Set<string>();
+		for (const c of prog.categories) for (const x of c.courses) codeSet.add(x);
+		for (const r of prog.requirement_rules ?? []) for (const x of r.courses) codeSet.add(x);
+		for (const t of prog.tracks) for (const x of t.courses) codeSet.add(x);
+		const codes = [...codeSet].sort();
+		const slug = ATLAS_MAJOR_SLUGS[prog.key] ?? '';
+		const slugJson = JSON.stringify(slug);
+		const keyJson = JSON.stringify(prog.key);
+		const codesJson = JSON.stringify(codes);
+		return `(async () => {
+  const PROGRAM_KEY = ${keyJson};
+  const MAJOR_SLUG = ${slugJson};
+  const CODES = ${codesJson};
+  const out = {};
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const norm = (s) => s.trim().toUpperCase().replace(/^([A-Z]+)\\s*(\\d{3}[A-Z]?)$/, '$1 $2');
+  const parseDoc = (html) => new DOMParser().parseFromString(html, 'text/html');
+
+  // 1. Fetch major profile page for "% of major students who take each course"
+  if (MAJOR_SLUG) {
+    try {
+      const r = await fetch('/majors/' + MAJOR_SLUG + '/', { credentials: 'include' });
+      if (r.ok) {
+        const doc = parseDoc(await r.text());
+        const scan = (node) => {
+          if (Array.isArray(node)) return node.forEach(scan);
+          if (!node || typeof node !== 'object') return;
+          if (typeof node.url === 'string' && node.url.includes('/courses/') && typeof node.value === 'number' && node.value > 0 && node.value <= 1 && typeof node.name === 'string') {
+            const m = node.name.toUpperCase().match(/\\b([A-Z]{2,8})\\s*(\\d{3}[A-Z]?)\\b/);
+            if (m) {
+              const code = norm(m[1] + ' ' + m[2]);
+              out[code] = out[code] || { source: 'UMich Atlas' };
+              out[code].major_take_pct = { ...(out[code].major_take_pct || {}), [PROGRAM_KEY]: Math.round(node.value * 100) };
+            }
+            return;
+          }
+          for (const v of Object.values(node)) if (v && typeof v === 'object') scan(v);
+        };
+        for (const el of doc.querySelectorAll('script[type="application/json"]')) {
+          try { scan(JSON.parse(el.textContent || '')); } catch {}
+        }
+        console.log('[Atlas Export] Major profile parsed:', Object.keys(out).length, 'courses');
+      }
+    } catch (e) { console.warn('[Atlas Export] Major fetch skipped:', e); }
+  }
+
+  // 2. Fetch each course page and extract #cached-course-data (grades, evals, enrollment)
+  for (let i = 0; i < CODES.length; i++) {
+    const code = CODES[i];
+    const slugCode = code.replace(/\\s+/g, '');
+    try {
+      const r = await fetch('/courses/' + encodeURIComponent(slugCode) + '/', { credentials: 'include' });
+      if (r.ok) {
+        const doc = parseDoc(await r.text());
+        const script = doc.querySelector('#cached-course-data');
+        if (script && script.textContent) {
+          const d = JSON.parse(script.textContent);
+          const entry = out[code] || { source: 'UMich Atlas' };
+          const med = d?.grades?.median_grade;
+          if (Array.isArray(med) && med[0]) entry.median_grade = String(med[0]);
+          if (typeof d?.grades?.withdraw_rate === 'number') entry.withdraw_rate = Math.round(d.grades.withdraw_rate * 100) / 100;
+          const resp = d?.eval_summary?.responses || {};
+          if (typeof resp.q4 === 'number') entry.desire_to_take_pct = Math.round(resp.q4);
+          if (typeof resp.q891 === 'number') entry.workload_pct = Math.round(resp.q891);
+          if (typeof resp.q1631 === 'number') entry.understanding_pct = Math.round(resp.q1631);
+          if (typeof resp.q1632 === 'number') entry.increased_interest_pct = Math.round(resp.q1632);
+          if (typeof resp.q1633 === 'number') entry.expectations_pct = Math.round(resp.q1633);
+          if (typeof d?.yearly_enrollment === 'number') entry.yearly_enrollment = Math.round(d.yearly_enrollment);
+          if (typeof d?.totalenrollment === 'number') entry.total_students = Math.round(d.totalenrollment);
+          out[code] = entry;
+        }
+      }
+    } catch (e) { console.warn('[Atlas Export] Failed', code, e); }
+    if ((i + 1) % 10 === 0 || i === CODES.length - 1) {
+      console.log('[Atlas Export]', i + 1, '/', CODES.length, 'done');
+    }
+    await sleep(450);
+  }
+
+  const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'atlas_' + PROGRAM_KEY + '.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  console.log('[Atlas Export] Downloaded atlas_' + PROGRAM_KEY + '.json with', Object.keys(out).length, 'courses!');
+})();`;
+	}
+
+	async function copyAtlasExportScript() {
+		if (!activeProgram) return;
+		try {
+			await navigator.clipboard.writeText(buildAtlasBrowserExportScript(activeProgram));
+			atlasImportMessage = `Copied Atlas export script for ${activeProgram.name}! Paste in DevTools Console while logged into atlas.ai.umich.edu, then import the downloaded JSON.`;
+		} catch {
+			atlasImportMessage = 'Could not copy to clipboard.';
+		}
+	}
+
 	async function handleAtlasImport(event: Event) {
 		const input = event.target as HTMLInputElement;
 		const file = input.files?.[0];
@@ -519,9 +631,22 @@
 			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 				throw new Error('Expected a JSON object mapping course codes to Atlas stats.');
 			}
-			atlasOverrides = { ...atlasOverrides, ...parsed };
+			const merged: Record<string, AtlasStats> = { ...atlasOverrides };
+			for (const [rawCode, stats] of Object.entries(parsed)) {
+				if (!stats || typeof stats !== 'object') continue;
+				const prev = merged[rawCode] ?? {};
+				merged[rawCode] = {
+					...prev,
+					...stats,
+					major_take_pct: {
+						...(prev.major_take_pct ?? {}),
+						...(stats.major_take_pct ?? {})
+					}
+				};
+			}
+			atlasOverrides = merged;
 			persistState();
-			atlasImportMessage = `Imported Atlas stats for ${Object.keys(parsed).length} courses.`;
+			atlasImportMessage = `Imported Atlas stats for ${Object.keys(parsed).length} courses (${Object.keys(merged).length} total saved locally).`;
 		} catch (err) {
 			atlasImportMessage = err instanceof Error ? err.message : 'Invalid Atlas JSON file.';
 		} finally {
@@ -1538,6 +1663,48 @@
 						</div>
 					{/if}
 
+					<div class="atlas-side-box">
+						<div class="panel-head">
+							<span class="mono tiny bold">
+								Atlas Stats ({Object.keys(atlasOverrides).length} loaded)
+							</span>
+							{#if Object.keys(atlasOverrides).length > 0}
+								<button
+									class="link-btn"
+									onclick={() => {
+										atlasOverrides = {};
+										atlasImportMessage = 'Cleared local Atlas stats.';
+										persistState();
+									}}
+								>
+									Clear
+								</button>
+							{/if}
+						</div>
+						<div class="dir-row">
+							<button
+								class="mini-btn"
+								onclick={copyAtlasExportScript}
+								title="Copies a browser console script to run while logged into atlas.ai.umich.edu"
+							>
+								Copy Script
+							</button>
+							<button class="mini-btn" onclick={() => atlasFileInput?.click()}>
+								Import JSON
+							</button>
+						</div>
+						<input
+							bind:this={atlasFileInput}
+							type="file"
+							accept="application/json,.json"
+							style="display:none"
+							onchange={handleAtlasImport}
+						/>
+						{#if atlasImportMessage}
+							<div class="tiny muted">{atlasImportMessage}</div>
+						{/if}
+					</div>
+
 					<input
 						class="search-input"
 						type="search"
@@ -2209,6 +2376,12 @@
 								<strong>{drawerAtlas.median_grade}</strong>
 							</div>
 						{/if}
+						{#if typeof drawerAtlas?.withdraw_rate === 'number'}
+							<div class="stats-kv">
+								<span class="muted tiny">Withdraw Rate</span>
+								<strong>{drawerAtlas.withdraw_rate}%</strong>
+							</div>
+						{/if}
 						{#if typeof drawerAtlas?.workload_pct === 'number'}
 							<div class="stats-kv">
 								<span class="muted tiny">Atlas Workload</span>
@@ -2227,6 +2400,18 @@
 								<strong>{drawerAtlas.understanding_pct}%</strong>
 							</div>
 						{/if}
+						{#if typeof drawerAtlas?.expectations_pct === 'number'}
+							<div class="stats-kv">
+								<span class="muted tiny">Expectations</span>
+								<strong>{drawerAtlas.expectations_pct}%</strong>
+							</div>
+						{/if}
+						{#if typeof drawerAtlas?.yearly_enrollment === 'number'}
+							<div class="stats-kv">
+								<span class="muted tiny">Yearly Enroll</span>
+								<strong>{drawerAtlas.yearly_enrollment.toLocaleString()}/yr</strong>
+							</div>
+						{/if}
 						{#if typeof drawerMajorPct === 'number'}
 							<div class="stats-kv">
 								<span class="muted tiny">{selectedProgram.toUpperCase()} Students</span>
@@ -2236,20 +2421,28 @@
 					</div>
 					{#if !drawerAtlas}
 						<div class="tiny muted atlas-note">
-							Grade distributions, workload %, and major-take % live behind UMich WebLogin SSO on Atlas. Use <strong>Open in Atlas ↗</strong> above, or import an Atlas JSON export:
+							Log into <strong>atlas.ai.umich.edu</strong>, click <strong>Copy Export Script</strong>, paste in DevTools Console to download <code>atlas_{selectedProgram}.json</code>, then import below (stays private in your browser):
 						</div>
 					{/if}
 					<div class="atlas-import-row">
+						<button class="mini-btn" onclick={copyAtlasExportScript}>
+							Copy Export Script
+						</button>
 						<button class="mini-btn" onclick={() => atlasFileInput?.click()}>
 							Import Atlas JSON
 						</button>
-						<input
-							bind:this={atlasFileInput}
-							type="file"
-							accept="application/json,.json"
-							style="display:none"
-							onchange={handleAtlasImport}
-						/>
+						{#if Object.keys(atlasOverrides).length > 0}
+							<button
+								class="link-btn"
+								onclick={() => {
+									atlasOverrides = {};
+									atlasImportMessage = 'Cleared local Atlas stats.';
+									persistState();
+								}}
+							>
+								Clear ({Object.keys(atlasOverrides).length})
+							</button>
+						{/if}
 						{#if atlasImportMessage}
 							<span class="tiny muted">{atlasImportMessage}</span>
 						{/if}
@@ -3413,6 +3606,16 @@
 		align-items: center;
 		gap: 0.45rem;
 		flex-wrap: wrap;
+	}
+
+	.atlas-side-box {
+		display: flex;
+		flex-direction: column;
+		gap: 0.32rem;
+		padding: 0.45rem 0.55rem;
+		border-radius: 6px;
+		border: 1px solid var(--mp-border-subtle);
+		background: var(--mp-bg-elevated);
 	}
 
 	.eligible-card.selected {

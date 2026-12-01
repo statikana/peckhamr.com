@@ -59,12 +59,14 @@ export interface CourseReason {
 
 export interface AtlasStats {
 	median_grade?: string;
+	withdraw_rate?: number;
 	workload_pct?: number;
 	desire_to_take_pct?: number;
 	understanding_pct?: number;
 	expectations_pct?: number;
 	increased_interest_pct?: number;
 	major_take_pct?: Record<string, number>;
+	yearly_enrollment?: number;
 	total_students?: number;
 	source?: string;
 }
