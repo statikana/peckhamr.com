@@ -1481,7 +1481,7 @@
 					}}
 					title="Clean visual layout of requirement sections without arrows"
 				>
-					Board (No Arrows)
+					Sections
 				</button>
 				<button
 					class="action-btn"
@@ -1771,7 +1771,7 @@
 							persistState();
 						}}
 					>
-						Sections (No Arrows)
+						Sections
 					</button>
 				</div>
 				{#if canvasView === 'diagram'}
