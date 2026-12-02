@@ -8,6 +8,7 @@ import {
 	parsePrereqRawToExpr,
 	searchCoursesAsync
 } from './engine.ts';
+import { detectPrereqDiscrepancy } from './prereqDiff.ts';
 
 describe('courses engine (sharded full-UMich catalog)', () => {
 	it('loads all 23 UMich programs (16 CoE B.S.E. + LSA/SI/Ross + Custom Explorer) and all 23 schools', async () => {
@@ -487,5 +488,29 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 		assert.ok(singleCodes.has('EECS 215'));
 		assert.ok(singleCodes.has('BIOMEDE 211'));
 		assert.ok(singleCodes.has('EECS 314'));
+	});
+
+	it('detects Atlas vs. Bulletin prerequisite discrepancies while ignoring formatting-only differences', () => {
+		const same = detectPrereqDiscrepancy(
+			'(EECS 203 or EECS 270) and EECS 280; (C or better)',
+			'EECS 280 and (EECS 270 or EECS 203)',
+			'EECS 370'
+		);
+		assert.equal(same.hasBoth, true);
+		assert.equal(same.differs, false);
+
+		const diff = detectPrereqDiscrepancy(
+			'EECS 280 and EECS 203',
+			'EECS 280 and EECS 203 and MATH 214',
+			'EECS 281'
+		);
+		assert.equal(diff.hasBoth, true);
+		assert.equal(diff.differs, true);
+		assert.deepEqual(diff.onlyInAtlas, ['MATH 214']);
+		assert.deepEqual(diff.onlyInBulletin, []);
+
+		const missing = detectPrereqDiscrepancy('None', 'PSYCH 111', 'PSYCH 240');
+		assert.equal(missing.hasBoth, false);
+		assert.equal(missing.differs, false);
 	});
 });

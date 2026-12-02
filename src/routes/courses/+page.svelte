@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { appUrl } from '../../lib/apps.ts';
 	import { parseTranscriptFile } from '../../lib/courses/pdfTranscript.ts';
+	import { detectPrereqDiscrepancy } from '../../lib/courses/prereqDiff.ts';
 	import type { ParsedTranscript } from '../../lib/courses/transcript.ts';
 	import type {
 		AtlasStats,
@@ -2762,6 +2763,11 @@
 			{@const userLinks = customPrereqs[inspectedCourse.code] ?? []}
 			{@const drawerAtlas = atlasOverrides[inspectedCourse.code] ?? inspectedCourse.atlas_stats ?? null}
 			{@const drawerMajorPct = drawerAtlas?.major_take_pct?.[selectedProgram]}
+			{@const prereqDiff = detectPrereqDiscrepancy(
+				inspectedCourse.enforced_raw,
+				drawerAtlas?.enforced_raw,
+				inspectedCourse.code
+			)}
 			<aside class="drawer">
 				<div class="drawer-head">
 					<div>
@@ -2789,6 +2795,16 @@
 						<span>Offered: {inspectedCourse.offered_terms.join(' · ')}</span>
 					{:else}
 						<span>Not listed in synced terms</span>
+					{/if}
+					{#if inspectedCourse.offering_cadence}
+						<span
+							class="cadence-pill"
+							title={inspectedCourse.historical_terms?.length
+								? `Registrar history: ${inspectedCourse.historical_terms.join(', ')}`
+								: 'UMich Registrar multi-year offering cadence'}
+						>
+							{inspectedCourse.offering_cadence}
+						</span>
 					{/if}
 				</div>
 
@@ -3010,18 +3026,48 @@
 				{/if}
 
 				<div class="drawer-block">
-					<h4>Enforced Prerequisites</h4>
-					<p class="mono small">
-						{inspectedCourse.enforced_text || drawerAtlas?.enforced_raw || 'None'}
-					</p>
-					{#if (inspectedCourse.enforced_raw && inspectedCourse.enforced_raw !== 'None') || drawerAtlas?.enforced_raw}
-						<p class="muted tiny">
-							Catalog: {inspectedCourse.enforced_raw || drawerAtlas?.enforced_raw}
+					<h4>
+						Enforced Prerequisites
+						{#if prereqDiff.hasBoth && !prereqDiff.differs}
+							<span class="verified-pill" title="Matches UMich Atlas (MPathways live)">✓ Verified</span>
+						{/if}
+					</h4>
+					{#if !inspectedCourse.enforced_text && !drawerAtlas?.enforced_raw && (inspectedCourse.prereq_flag === 'enforced' || inspectedCourse.prereq_flag === 'both')}
+						<div class="prereq-flag-callout">
+							<strong>Enforced prerequisites exist</strong> per UMich Registrar, but the public SoC API does not expose course prerequisite text for {inspectedCourse.school || 'non-Engineering'} courses. Import from Atlas or verify in Wolverine Access.
+						</div>
+					{:else}
+						<p class="mono small">
+							{inspectedCourse.enforced_text || drawerAtlas?.enforced_raw || 'None'}
 						</p>
-					{:else if inspectedCourse.school && inspectedCourse.school !== 'ENG' && !inspectedCourse.enforced_text}
-						<p class="muted tiny">
-							Public prerequisites aren't included in UMich's SoC API for {inspectedCourse.school} courses. Add Custom Prerequisite Links below or import from Atlas.
-						</p>
+						{#if (inspectedCourse.enforced_raw && inspectedCourse.enforced_raw !== 'None') || drawerAtlas?.enforced_raw}
+							<p class="muted tiny">
+								Catalog: {inspectedCourse.enforced_raw || drawerAtlas?.enforced_raw}
+							</p>
+						{:else if inspectedCourse.school && inspectedCourse.school !== 'ENG' && !inspectedCourse.enforced_text}
+							<p class="muted tiny">
+								Public prerequisites aren't included in UMich's SoC API for {inspectedCourse.school} courses. Add Custom Prerequisite Links below or import from Atlas.
+							</p>
+						{/if}
+					{/if}
+					{#if prereqDiff.differs && drawerAtlas?.enforced_raw}
+						<div class="prereq-diff-callout">
+							<div class="prereq-diff-head mono">⚠ Atlas / MPathways differs from Bulletin</div>
+							<p class="mono tiny">{drawerAtlas.enforced_raw}</p>
+							{#if prereqDiff.onlyInAtlas.length > 0 || prereqDiff.onlyInBulletin.length > 0}
+								<div class="tiny muted">
+									{#if prereqDiff.onlyInAtlas.length > 0}
+										<span>Atlas adds: <strong>{prereqDiff.onlyInAtlas.join(', ')}</strong></span>
+									{/if}
+									{#if prereqDiff.onlyInAtlas.length > 0 && prereqDiff.onlyInBulletin.length > 0}
+										<span> · </span>
+									{/if}
+									{#if prereqDiff.onlyInBulletin.length > 0}
+										<span>Bulletin only: <strong>{prereqDiff.onlyInBulletin.join(', ')}</strong></span>
+									{/if}
+								</div>
+							{/if}
+						</div>
 					{/if}
 				</div>
 
@@ -4582,6 +4628,48 @@
 		line-height: 1.45;
 		font-size: 0.86rem;
 		color: var(--mp-text-body);
+	}
+
+	.cadence-pill {
+		padding: 0.08rem 0.4rem;
+		border-radius: 999px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-size: 0.72rem;
+	}
+
+	.verified-pill {
+		margin-left: 0.35rem;
+		padding: 0.05rem 0.35rem;
+		border-radius: 999px;
+		font-size: 0.66rem;
+		font-weight: 600;
+		text-transform: none;
+		letter-spacing: 0;
+		color: var(--mp-green);
+		border: 1px solid var(--mp-green);
+	}
+
+	.prereq-flag-callout,
+	.prereq-diff-callout {
+		margin-top: 0.35rem;
+		padding: 0.45rem 0.55rem;
+		border-radius: 6px;
+		border: 1px solid var(--mp-yellow);
+		background: color-mix(in srgb, var(--mp-yellow) 9%, var(--mp-bg));
+		font-size: 0.78rem;
+		line-height: 1.4;
+		color: var(--mp-text-body);
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+	}
+
+	.prereq-diff-head {
+		font-size: 0.72rem;
+		font-weight: 700;
+		color: var(--mp-yellow);
 	}
 
 	.custom-prereq-box {
