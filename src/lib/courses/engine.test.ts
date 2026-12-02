@@ -513,4 +513,15 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 		assert.equal(missing.hasBoth, false);
 		assert.equal(missing.differs, false);
 	});
+
+	it('treats cross-listed courses as equivalent for prerequisites and requirement rules without double-counting credits', async () => {
+		const math425 = await getCourseDetailAsync('MATH 425', 'ce');
+		assert.ok(math425?.cross_listed?.includes('STATS 425'), 'Expected live M-Pathways cross-listing MATH 425 <-> STATS 425');
+
+		const prog = await evaluateProgressAsync(['STATS 425'], [], new Set(['MATH 425']), 'ce');
+		assert.equal(prog.courses['MATH 425']?.status, 'completed');
+		assert.equal(prog.credits_completed, 3, 'Should count 3 credits once, never double-count cross-listed peer');
+		const probRule = prog.rule_progress?.find((r) => r.id === 'ce_prob_stats');
+		assert.ok(probRule?.satisfied_now, 'Completing STATS 425 should satisfy CE Prob & Stats via MATH 425 cross-listing');
+	});
 });

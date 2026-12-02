@@ -207,6 +207,7 @@ export interface CourseData {
 	is_mde: boolean;
 	school?: string;
 	offered_terms: string[];
+	cross_listed?: string[];
 	historical_terms?: string[];
 	offering_cadence?: string;
 	prereq_flag?: string;
@@ -353,6 +354,7 @@ export interface EligibleNextCourse {
 	is_mde: boolean;
 	school?: string;
 	offered_terms: string[];
+	cross_listed?: string[];
 	historical_terms?: string[];
 	offering_cadence?: string;
 	prereq_flag?: string;

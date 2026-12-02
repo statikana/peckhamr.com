@@ -2808,6 +2808,21 @@
 					{/if}
 				</div>
 
+				{#if inspectedCourse.cross_listed && inspectedCourse.cross_listed.length > 0}
+					<div class="cross-list-row">
+						<span class="mono tiny muted">Cross-listed:</span>
+						{#each inspectedCourse.cross_listed as peer}
+							<button
+								class="cross-list-pill mono"
+								onclick={() => inspectCourse(peer)}
+								title="Inspect cross-listed equivalent {peer} (counts interchangeably for prerequisites)"
+							>
+								{peer} ↗
+							</button>
+						{/each}
+					</div>
+				{/if}
+
 				{#if progInfo}
 					<div class="status-banner status-{progInfo.status}">
 						Status: <strong>{progInfo.status.replace(/_/g, ' ')}</strong>
@@ -4637,6 +4652,29 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		font-size: 0.72rem;
+	}
+
+	.cross-list-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+		margin-top: -0.15rem;
+	}
+
+	.cross-list-pill {
+		padding: 0.1rem 0.45rem;
+		border-radius: 999px;
+		border: 1px solid var(--mp-cyan);
+		background: color-mix(in srgb, var(--mp-cyan) 10%, var(--mp-bg));
+		color: var(--mp-cyan);
+		font-size: 0.72rem;
+		cursor: pointer;
+		transition: background 0.12s ease;
+	}
+
+	.cross-list-pill:hover {
+		background: color-mix(in srgb, var(--mp-cyan) 20%, var(--mp-bg));
 	}
 
 	.verified-pill {

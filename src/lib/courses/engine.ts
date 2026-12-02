@@ -463,6 +463,46 @@ function evalExpr(
 	};
 }
 
+function expandWithCrossListings(codes: Set<string>, bundle: CatalogBundle): Set<string> {
+	const expanded = new Set<string>(codes);
+	for (const c of codes) {
+		const rec = bundle.courses[c];
+		if (rec?.cross_listed) {
+			for (const peer of rec.cross_listed) {
+				expanded.add(normalizeCourseCode(peer));
+			}
+		}
+	}
+	return expanded;
+}
+
+function dedupeCrossListed(
+	candidates: string[],
+	directSet: Set<string>,
+	bundle: CatalogBundle
+): string[] {
+	// Prefer courses directly taken by the student before cross-listed aliases
+	const ordered = [...candidates].sort((a, b) => {
+		const da = directSet.has(a) ? 0 : 1;
+		const db = directSet.has(b) ? 0 : 1;
+		return da !== db ? da - db : a.localeCompare(b);
+	});
+	const kept: string[] = [];
+	const covered = new Set<string>();
+	for (const code of ordered) {
+		if (covered.has(code)) continue;
+		kept.push(code);
+		covered.add(code);
+		const rec = bundle.courses[code];
+		if (rec?.cross_listed) {
+			for (const peer of rec.cross_listed) {
+				covered.add(normalizeCourseCode(peer));
+			}
+		}
+	}
+	return kept.sort();
+}
+
 export function evaluateProgress(
 	completedList: string[],
 	inProgressList: string[] = [],
@@ -477,6 +517,10 @@ export function evaluateProgress(
 	const inProgress = new Set(
 		inProgressList.map(normalizeCourseCode).filter((c) => Boolean(c) && !completed.has(c))
 	);
+	const effectiveCompleted = expandWithCrossListings(completed, bundle);
+	const effectiveInProgress = new Set(
+		[...expandWithCrossListings(inProgress, bundle)].filter((c) => !effectiveCompleted.has(c))
+	);
 
 	const evalSet = new Set<string>([...completed, ...inProgress]);
 	for (const cat of prog.categories) {
@@ -488,16 +532,16 @@ export function evaluateProgress(
 
 	const courses: Record<string, CourseProgress> = {};
 	for (const code of [...evalSet].sort()) {
-		if (completed.has(code)) {
+		if (effectiveCompleted.has(code)) {
 			courses[code] = { code, status: 'completed', missing_enforced: '', needed_coreqs: [] };
 			continue;
 		}
-		if (inProgress.has(code)) {
+		if (effectiveInProgress.has(code)) {
 			courses[code] = { code, status: 'in_progress', missing_enforced: '', needed_coreqs: [] };
 			continue;
 		}
 		const rec = getCourse(bundle, prog, code, customPrereqs, atlasOverrides);
-		const res = evalExpr(rec.enforced, completed, inProgress);
+		const res = evalExpr(rec.enforced, effectiveCompleted, effectiveInProgress);
 		if (res.strictOk) {
 			courses[code] = { code, status: 'eligible', missing_enforced: '', needed_coreqs: [] };
 		} else if (res.coreqOk) {
@@ -527,19 +571,31 @@ export function evaluateProgress(
 	);
 
 	const mdeSet = new Set(prog.mde_courses);
-	const mdeCompleted = [...mdeSet].filter((c) => completed.has(c)).sort();
+	const mdeCompleted = dedupeCrossListed(
+		[...mdeSet].filter((c) => effectiveCompleted.has(c)),
+		completed,
+		bundle
+	);
 
 	const categories: CategoryProgress[] = prog.categories.map((cat) => {
-		const done = cat.courses.filter((c) => completed.has(c)).sort();
-		const inProg = cat.courses.filter((c) => inProgress.has(c)).sort();
+		const done = dedupeCrossListed(
+			cat.courses.filter((c) => effectiveCompleted.has(c)),
+			completed,
+			bundle
+		);
+		const inProg = dedupeCrossListed(
+			cat.courses.filter((c) => effectiveInProgress.has(c)),
+			inProgress,
+			bundle
+		);
 		const doneCr = done.reduce(
 			(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c, customPrereqs, atlasOverrides).credits),
 			0
 		);
 		let targetNote = '';
 		if (cat.courses.includes('EECS 400') && cat.courses.includes('TCHNCLCM 496')) {
-			const has400 = completed.has('EECS 400') || completed.has('EECS 496');
-			const hasTc = completed.has('TCHNCLCM 496');
+			const has400 = effectiveCompleted.has('EECS 400') || effectiveCompleted.has('EECS 496');
+			const hasTc = effectiveCompleted.has('TCHNCLCM 496');
 			targetNote = `MDE ${mdeCompleted.length}/1 · EECS 400 ${has400 ? '✓' : '○'} · TC 496 ${hasTc ? '✓' : '○'}`;
 		} else if (typeof cat.required_courses === 'number') {
 			targetNote = `${Math.min(done.length, cat.required_courses)}/${cat.required_courses} required`;
@@ -560,16 +616,29 @@ export function evaluateProgress(
 	});
 
 	const coreElCat = prog.categories.find((c) => c.key === 'core_electives');
-	const coreElDone = coreElCat ? coreElCat.courses.filter((c) => completed.has(c)).length : 0;
+	const coreElDone = coreElCat
+		? dedupeCrossListed(
+				coreElCat.courses.filter((c) => effectiveCompleted.has(c)),
+				completed,
+				bundle
+			).length
+		: 0;
 	const coreElReq = coreElCat?.required_courses ?? 2;
 	const hasEecs400 = prog.categories.some((c) => c.courses.includes('EECS 400'));
 	const seniorDesignReady = hasEecs400
 		? mdeCompleted.length >= 1 &&
-			(completed.has('EECS 400') || completed.has('EECS 496')) &&
-			completed.has('TCHNCLCM 496')
+			(effectiveCompleted.has('EECS 400') || effectiveCompleted.has('EECS 496')) &&
+			effectiveCompleted.has('TCHNCLCM 496')
 		: prog.mde_courses.length > 0 && mdeCompleted.length >= 1;
 
-	const ruleProgress: RuleProgress[] = evaluateRuleProgress(prog, completed, inProgress, bundle);
+	const ruleProgress: RuleProgress[] = evaluateRuleProgress(
+		prog,
+		effectiveCompleted,
+		effectiveInProgress,
+		bundle,
+		completed,
+		inProgress
+	);
 
 	return {
 		completed: [...completed].sort(),
@@ -611,12 +680,22 @@ function evaluateRuleProgress(
 	prog: ProgramDefinition,
 	completed: Set<string>,
 	inProgress: Set<string>,
-	bundle: CatalogBundle
+	bundle: CatalogBundle,
+	directCompleted: Set<string> = completed,
+	directInProgress: Set<string> = inProgress
 ): RuleProgress[] {
 	const rules = getProgramRules(prog);
 	return rules.map((rule) => {
-		const done = rule.courses.filter((c) => completed.has(c)).sort();
-		const ip = rule.courses.filter((c) => inProgress.has(c)).sort();
+		const done = dedupeCrossListed(
+			rule.courses.filter((c) => completed.has(c)),
+			directCompleted,
+			bundle
+		);
+		const ip = dedupeCrossListed(
+			rule.courses.filter((c) => inProgress.has(c)),
+			directInProgress,
+			bundle
+		);
 		const doneCr = done.reduce(
 			(acc, c) => acc + parseCreditNum(getCourse(bundle, prog, c).credits),
 			0
@@ -2021,9 +2100,13 @@ export function buildFlowchart(
 		ruleProgressMap.set(rp.id, rp);
 	}
 
-	const completedSet = new Set(fullProgress.completed);
-	const inProgressSet = new Set(fullProgress.in_progress);
-	const projectedSet = new Set(projectedProgress.completed);
+	const completedSet = expandWithCrossListings(new Set(fullProgress.completed), bundle);
+	const inProgressSet = new Set(
+		[...expandWithCrossListings(new Set(fullProgress.in_progress), bundle)].filter(
+			(c) => !completedSet.has(c)
+		)
+	);
+	const projectedSet = expandWithCrossListings(new Set(projectedProgress.completed), bundle);
 
 	// Build candidate set for "Eligible Next Semester":
 	// In track/full mode, ALWAYS include unsatisfied mandatory major requirements
@@ -2183,6 +2266,7 @@ export function buildFlowchart(
 				category_label: rec.category_label,
 				is_mde: rec.is_mde,
 				offered_terms: rec.offered_terms,
+				cross_listed: rec.cross_listed,
 				standing_note: rec.standing_note,
 				enrollment_capacity: rec.enrollment_capacity ?? 0,
 				enrollment_total: rec.enrollment_total ?? 0,
