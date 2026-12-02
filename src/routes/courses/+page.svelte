@@ -57,17 +57,26 @@
 	let onlyEligibleNext = $state(false);
 	let nextTermFilter = $state('');
 	let hideSatisfiedAndAdvisory = $state(false);
-	let expandedEligibleList = $state(false);
+	let expandedEligibleList = $state(true);
 	let canvasView = $state<'diagram' | 'board' | 'code'>('diagram');
+	let sidebarTab = $state<'plan' | 'progress' | 'settings'>('plan');
+	let exportMenuOpen = $state(false);
 	let boardFilter = $state<'all' | 'eligible' | 'remaining' | 'done'>('all');
 	let boardTrackOnly = $state(false);
 	let focusedSection = $state<{ label: string; courses: string[] } | null>(null);
 	let mobileSidebarOpen = $state(false);
 
+	// Universal quick search (topbar)
+	let quickSearch = $state('');
+	let quickSearchOpen = $state(false);
+	let quickSearchHits = $state<BootstrapResponse['courses']>([]);
+	let quickSearching = $state(false);
+	let quickSearchInputEl = $state<HTMLInputElement | null>(null);
+	let quickSearchSeq = 0;
+
 	// User progress (persisted in localStorage)
 	let completedCourses = $state<string[]>([]);
 	let inProgressCourses = $state<string[]>([]);
-	let showProgressSection = $state(true);
 
 	// Search & filter inputs
 	let schoolFilter = $state('');
@@ -572,6 +581,56 @@
 		return () => clearTimeout(timer);
 	});
 
+	$effect(() => {
+		const q = quickSearch.trim();
+		const prog = selectedProgram;
+		if (!bootstrap || !q) {
+			quickSearchHits = [];
+			quickSearching = false;
+			return;
+		}
+		const seq = ++quickSearchSeq;
+		quickSearching = true;
+		const timer = setTimeout(async () => {
+			try {
+				const sp = new URLSearchParams();
+				sp.set('program', prog);
+				sp.set('q', q);
+				sp.set('limit', '12');
+				const res = await fetch(apiPath(`/api/courses?${sp.toString()}`));
+				if (!res.ok || seq !== quickSearchSeq) return;
+				const data = (await res.json()) as { courses: BootstrapResponse['courses'] };
+				if (seq === quickSearchSeq) {
+					quickSearchHits = data.courses;
+				}
+			} catch {
+				// ignore
+			} finally {
+				if (seq === quickSearchSeq) quickSearching = false;
+			}
+		}, 120);
+		return () => clearTimeout(timer);
+	});
+
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				exportMenuOpen = false;
+				quickSearchOpen = false;
+			} else if (
+				e.key === '/' &&
+				!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)
+			) {
+				e.preventDefault();
+				quickSearchOpen = true;
+				quickSearchInputEl?.focus();
+			}
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	});
+
 	function apiPath(path: string): string {
 		return appUrl('courses', path);
 	}
@@ -994,10 +1053,30 @@
 	function toggleEligibleNextFilter() {
 		onlyEligibleNext = !onlyEligibleNext;
 		if (onlyEligibleNext) {
+			focusedSection = null;
 			highlightProgress = true;
+			expandedEligibleList = true;
 			if (mode === 'course') {
-				mode = 'track';
+				mode = activeProgram && activeProgram.tracks.length > 0 ? 'track' : 'custom';
 			}
+		}
+	}
+
+	function selectWorkspaceTab(tab: 'board' | 'diagram' | 'next') {
+		exportMenuOpen = false;
+		if (tab === 'next') {
+			focusedSection = null;
+			onlyEligibleNext = true;
+			highlightProgress = true;
+			expandedEligibleList = true;
+			if (mode === 'course') {
+				mode = activeProgram && activeProgram.tracks.length > 0 ? 'track' : 'custom';
+			}
+		} else {
+			onlyEligibleNext = false;
+			if (tab === 'board') focusedSection = null;
+			canvasView = tab;
+			persistState();
 		}
 	}
 
@@ -1420,6 +1499,13 @@
 </svelte:head>
 
 <div class="shell">
+	<input
+		bind:this={atlasFileInput}
+		type="file"
+		accept="application/json,.json"
+		style="display:none"
+		onchange={handleAtlasImport}
+	/>
 	<header class="topbar">
 		<div class="brand">
 			<button
@@ -1447,69 +1533,175 @@
 						</optgroup>
 					{/each}
 				</select>
-				<span class="term-pill">
-					{bootstrap.terms.map((t) => t.badge).join(' · ')}
-				</span>
-				{#if bootstrap.total_courses && bootstrap.schools?.length}
-					<span class="term-pill catalog-pill" title="Full University of Michigan Ann Arbor course catalog indexed">
-						{bootstrap.total_courses.toLocaleString()} courses · {bootstrap.schools.length} schools
-					</span>
-				{/if}
 			{/if}
 		</div>
 
+		{#if bootstrap}
+			<div class="quick-search-wrap">
+				<input
+					bind:this={quickSearchInputEl}
+					class="quick-search-input"
+					type="search"
+					placeholder="Search {bootstrap.total_courses.toLocaleString()} UMich courses… (press /)"
+					bind:value={quickSearch}
+					onfocus={() => (quickSearchOpen = true)}
+					onblur={() => setTimeout(() => (quickSearchOpen = false), 160)}
+				/>
+				{#if quickSearchOpen && quickSearch.trim().length > 0}
+					<div class="quick-search-dropdown">
+						{#if quickSearching}
+							<div class="quick-search-empty tiny muted">Searching catalog…</div>
+						{:else if quickSearchHits.length === 0}
+							<div class="quick-search-empty tiny muted">No matching courses found.</div>
+						{:else}
+							{#each quickSearchHits as hit}
+								<div class="quick-hit-row">
+									<button
+										class="quick-hit-main"
+										onmousedown={(e) => {
+											e.preventDefault();
+											inspectCourse(hit.code);
+											quickSearchOpen = false;
+											quickSearch = '';
+										}}
+									>
+										<span class="mono bold">{hit.code}</span>
+										<span class="quick-hit-title">{hit.title || 'View details'}</span>
+										{#if hit.school}
+											<span class="quick-hit-school mono">{hit.school}</span>
+										{/if}
+									</button>
+									<button
+										class="quick-hit-btn mono"
+										title="Open arrow tree for {hit.code}"
+										onmousedown={(e) => {
+											e.preventDefault();
+											focusOnCourse(hit.code);
+											quickSearchOpen = false;
+											quickSearch = '';
+										}}
+									>
+										Tree
+									</button>
+									<button
+										class="quick-hit-btn mono"
+										title="Add {hit.code} to Custom Plan"
+										onmousedown={(e) => {
+											e.preventDefault();
+											addCustomCourse(hit.code);
+											quickSearchOpen = false;
+											quickSearch = '';
+										}}
+									>
+										+ Plan
+									</button>
+								</div>
+							{/each}
+						{/if}
+					</div>
+				{/if}
+			</div>
+		{/if}
+
 		<div class="top-actions">
-			<div class="view-switch" role="group" aria-label="Canvas display mode">
+			<div class="view-switch" role="group" aria-label="Workspace view">
 				<button
 					class="action-btn"
-					class:active={canvasView === 'diagram'}
-					onclick={() => {
-						canvasView = 'diagram';
-						persistState();
-					}}
-					title="Dependency flowchart with prerequisite arrows"
-				>
-					Flowchart
-				</button>
-				<button
-					class="action-btn"
-					class:active={canvasView === 'board'}
-					onclick={() => {
-						focusedSection = null;
-						canvasView = 'board';
-						persistState();
-					}}
-					title="Clean visual layout of requirement sections without arrows"
+					class:active={!onlyEligibleNext && canvasView === 'board'}
+					onclick={() => selectWorkspaceTab('board')}
+					title="Clean card layout organized by degree requirement sections"
 				>
 					Sections
 				</button>
 				<button
 					class="action-btn"
-					class:active={canvasView === 'code'}
-					onclick={() => {
-						canvasView = 'code';
-						persistState();
-					}}
-					title="Raw Mermaid diagram source code"
+					class:active={!onlyEligibleNext && canvasView === 'diagram'}
+					onclick={() => selectWorkspaceTab('diagram')}
+					title="Interactive prerequisite arrow flowchart"
 				>
-					Code
+					Flowchart
+				</button>
+				<button
+					class="action-btn eligible-tab-btn"
+					class:active={onlyEligibleNext}
+					onclick={() => selectWorkspaceTab('next')}
+					disabled={!bootstrap}
+					title="Ranked list of courses you can take next semester"
+				>
+					▶ Next Semester{#if flowchart} ({flowchart.eligible_next.length}){/if}
 				</button>
 			</div>
-			<button
-				class="action-btn eligible-toggle"
-				class:active={onlyEligibleNext}
-				onclick={toggleEligibleNextFilter}
-				disabled={!bootstrap}
-				title="Open the detailed Next Semester eligible courses breakdown"
-			>
-				▶ Next Semester{#if flowchart} ({flowchart.eligible_next.length}){/if}
-			</button>
-			<button class="action-btn" onclick={copyMermaid} disabled={!flowchart}>
-				{copyLabel}
-			</button>
-			<button class="action-btn" onclick={downloadMmd} disabled={!flowchart}>.mmd</button>
-			<button class="action-btn" onclick={downloadMd} disabled={!flowchart}>.md</button>
-			<button class="action-btn" onclick={downloadSvg} disabled={!svgHtml}>.svg</button>
+
+			<div class="export-menu-wrap">
+				<button
+					class="action-btn"
+					disabled={!flowchart}
+					onclick={() => (exportMenuOpen = !exportMenuOpen)}
+					aria-expanded={exportMenuOpen}
+					title="Export diagram or view Mermaid code"
+				>
+					Export ▾
+				</button>
+				{#if exportMenuOpen}
+					<div class="export-popover">
+						<button
+							class="export-item"
+							onclick={() => {
+								copyMermaid();
+								exportMenuOpen = false;
+							}}
+						>
+							<span>{copyLabel}</span>
+							<span class="mono tiny muted">clipboard</span>
+						</button>
+						<button
+							class="export-item"
+							onclick={() => {
+								downloadSvg();
+								exportMenuOpen = false;
+							}}
+							disabled={!svgHtml}
+						>
+							<span>Download SVG</span>
+							<span class="mono tiny muted">.svg</span>
+						</button>
+						<button
+							class="export-item"
+							onclick={() => {
+								downloadMmd();
+								exportMenuOpen = false;
+							}}
+						>
+							<span>Download Mermaid</span>
+							<span class="mono tiny muted">.mmd</span>
+						</button>
+						<button
+							class="export-item"
+							onclick={() => {
+								downloadMd();
+								exportMenuOpen = false;
+							}}
+						>
+							<span>Download Markdown</span>
+							<span class="mono tiny muted">.md</span>
+						</button>
+						<div class="export-sep"></div>
+						<button
+							class="export-item"
+							onclick={() => {
+								onlyEligibleNext = false;
+								canvasView = canvasView === 'code' ? 'diagram' : 'code';
+								exportMenuOpen = false;
+								persistState();
+							}}
+						>
+							<span>{canvasView === 'code' ? 'Back to Flowchart' : 'View Mermaid Code'}</span>
+							<span class="mono tiny muted">&lt;/&gt;</span>
+						</button>
+					</div>
+				{/if}
+			</div>
+
 			<button class="icon-btn" onclick={toggleTheme} title="Toggle light/dark theme">
 				{theme === 'dark' ? '☀' : '☾'}
 			</button>
@@ -1518,369 +1710,300 @@
 
 	<div class="workspace">
 		<aside class="sidebar" class:open={mobileSidebarOpen}>
-			<section class="panel">
-				<h2 class="panel-title">View Mode</h2>
-				<div class="mode-grid">
-					<button
-						class="mode-btn"
-						class:active={mode === 'track'}
-						disabled={!activeProgram || activeProgram.tracks.length === 0}
-						title={activeProgram && activeProgram.tracks.length === 0
-							? 'Select a degree major to explore built-in tracks'
-							: 'Explore specialization tracks'}
-						onclick={() => {
-							focusedSection = null;
-							mode = 'track';
-						}}
-					>
-						Tracks
-					</button>
-					<button
-						class="mode-btn"
-						class:active={mode === 'course'}
-						onclick={() => {
-							focusedSection = null;
-							mode = 'course';
-						}}
-					>
-						Single Class
-					</button>
-					<button
-						class="mode-btn"
-						class:active={mode === 'custom'}
-						onclick={() => {
-							focusedSection = null;
-							mode = 'custom';
-						}}
-					>
-						Custom Plan
-					</button>
-					<button
-						class="mode-btn"
-						class:active={mode === 'full'}
-						disabled={!activeProgram || activeProgram.categories.length === 0}
-						title={activeProgram && activeProgram.categories.length === 0
-							? 'Select a degree major to view its full requirement flowchart'
-							: 'Full degree requirement flowchart'}
-						onclick={() => {
-							focusedSection = null;
-							mode = 'full';
-						}}
-					>
-						Full Major
-					</button>
-				</div>
-			</section>
+			<div class="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+				<button
+					class="sidebar-tab"
+					class:active={sidebarTab === 'plan'}
+					role="tab"
+					aria-selected={sidebarTab === 'plan'}
+					onclick={() => (sidebarTab = 'plan')}
+				>
+					Plan
+				</button>
+				<button
+					class="sidebar-tab"
+					class:active={sidebarTab === 'progress'}
+					role="tab"
+					aria-selected={sidebarTab === 'progress'}
+					onclick={() => (sidebarTab = 'progress')}
+				>
+					Progress{#if completedCourses.length + inProgressCourses.length > 0}
+						<span class="tab-badge mono">{completedCourses.length + inProgressCourses.length}</span>
+					{/if}
+				</button>
+				<button
+					class="sidebar-tab"
+					class:active={sidebarTab === 'settings'}
+					role="tab"
+					aria-selected={sidebarTab === 'settings'}
+					onclick={() => (sidebarTab = 'settings')}
+				>
+					Settings{#if Object.keys(atlasOverrides).length > 0}
+						<span class="tab-dot" title="Atlas stats loaded"></span>
+					{/if}
+				</button>
+			</div>
 
-			{#if mode === 'track' && activeProgram}
+			{#if sidebarTab === 'plan'}
 				<section class="panel">
-					<h2 class="panel-title">{activeProgram.school} · Tracks</h2>
-					<div class="track-list">
-						{#each activeProgram.tracks as trk}
-							<button
-								class="track-item"
-								class:active={selectedTrack === trk.key}
-								onclick={() => {
-									focusedSection = null;
-									selectedTrack = trk.key;
-									mobileSidebarOpen = false;
-								}}
-							>
-								<span class="track-name">{trk.label}</span>
-								<span class="track-count">{trk.courses.length}</span>
-							</button>
-						{/each}
+					<h2 class="panel-title">Scope</h2>
+					<div class="mode-grid">
+						<button
+							class="mode-btn"
+							class:active={mode === 'track'}
+							disabled={!activeProgram || activeProgram.tracks.length === 0}
+							title={activeProgram && activeProgram.tracks.length === 0
+								? 'Select a degree major to explore built-in tracks'
+								: 'Explore specialization tracks'}
+							onclick={() => {
+								focusedSection = null;
+								mode = 'track';
+							}}
+						>
+							Tracks
+						</button>
+						<button
+							class="mode-btn"
+							class:active={mode === 'course'}
+							onclick={() => {
+								focusedSection = null;
+								mode = 'course';
+							}}
+						>
+							Single Class
+						</button>
+						<button
+							class="mode-btn"
+							class:active={mode === 'custom'}
+							onclick={() => {
+								focusedSection = null;
+								mode = 'custom';
+							}}
+						>
+							Custom Plan
+						</button>
+						<button
+							class="mode-btn"
+							class:active={mode === 'full'}
+							disabled={!activeProgram || activeProgram.categories.length === 0}
+							title={activeProgram && activeProgram.categories.length === 0
+								? 'Select a degree major to view its full requirement flowchart'
+								: 'Full degree requirement flowchart'}
+							onclick={() => {
+								focusedSection = null;
+								mode = 'full';
+							}}
+						>
+							Full Major
+						</button>
 					</div>
 				</section>
-			{:else if mode === 'course'}
-				<section class="panel">
-					<h2 class="panel-title">Target Course ({selectedCourse})</h2>
-					{#if bootstrap}
-						{#if bootstrap.schools && bootstrap.schools.length > 0}
-							<select
-								class="search-input"
-								value={schoolFilter}
-								onchange={(e) => handleSchoolFilterChange((e.target as HTMLSelectElement).value)}
-								aria-label="Filter by school"
-							>
-								<option value="">All UMich Schools ({bootstrap.schools.length})</option>
-								{#each bootstrap.schools as sc}
-									<option value={sc.code}>{sc.name} ({sc.subjects.length})</option>
+
+				{#if mode === 'track' && activeProgram}
+					<section class="panel">
+						<h2 class="panel-title">{activeProgram.school} · Tracks</h2>
+						<div class="track-list">
+							{#each activeProgram.tracks as trk}
+								<button
+									class="track-item"
+									class:active={selectedTrack === trk.key}
+									onclick={() => {
+										focusedSection = null;
+										selectedTrack = trk.key;
+										mobileSidebarOpen = false;
+									}}
+								>
+									<span class="track-name">{trk.label}</span>
+									<span class="track-count">{trk.courses.length}</span>
+								</button>
+							{/each}
+						</div>
+					</section>
+				{:else if mode === 'course'}
+					<section class="panel">
+						<h2 class="panel-title">Target Course ({selectedCourse})</h2>
+						{#if bootstrap}
+							{#if bootstrap.schools && bootstrap.schools.length > 0}
+								<select
+									class="search-input"
+									value={schoolFilter}
+									onchange={(e) => handleSchoolFilterChange((e.target as HTMLSelectElement).value)}
+									aria-label="Filter by school"
+								>
+									<option value="">All UMich Schools ({bootstrap.schools.length})</option>
+									{#each bootstrap.schools as sc}
+										<option value={sc.code}>{sc.name} ({sc.subjects.length})</option>
+									{/each}
+								</select>
+							{/if}
+							<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
+								<option value="">
+									{schoolFilter
+										? `All ${schoolFilter} Subjects (${availableSubjects.length})`
+										: `All UMich Subjects (${availableSubjects.length})`}
+								</option>
+								{#each availableSubjects as subj}
+									<option value={subj}>{subj}</option>
 								{/each}
 							</select>
 						{/if}
-						<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
-							<option value="">
-								{schoolFilter
-									? `All ${schoolFilter} Subjects (${availableSubjects.length})`
-									: `All UMich Subjects (${availableSubjects.length})`}
-							</option>
-							{#each availableSubjects as subj}
-								<option value={subj}>{subj}</option>
-							{/each}
-						</select>
-					{/if}
-					<input
-						class="search-input"
-						type="search"
-						placeholder="Search all {bootstrap?.total_courses?.toLocaleString() ?? '9,000+'} courses (e.g. AEROSP 305, PSYCH 111)..."
-						bind:value={courseSearch}
-					/>
-					<label class="toggle-row">
-						<input type="checkbox" bind:checked={includeUnlocks} />
-						<span>Also show courses unlocked by {selectedCourse}</span>
-					</label>
-					<div class="course-list">
-						{#if searchingCourses}
-							<div class="tiny muted" style="padding: 0.35rem 0.5rem">Searching catalog…</div>
-						{/if}
-						{#each filteredCoursePicker as c}
-							<button
-								class="course-row"
-								class:active={selectedCourse === c.code}
-								onclick={() => focusOnCourse(c.code)}
-							>
-								<span class="mono bold">{c.code}</span>
-								<span class="course-row-title">{c.title}</span>
-							</button>
-						{:else}
-							{#if !searchingCourses}
-								<div class="tiny muted" style="padding: 0.35rem 0.5rem">No matching courses found.</div>
+						<input
+							class="search-input"
+							type="search"
+							placeholder="Search all {bootstrap?.total_courses?.toLocaleString() ?? '9,000+'} courses..."
+							bind:value={courseSearch}
+						/>
+						<label class="toggle-row">
+							<input type="checkbox" bind:checked={includeUnlocks} />
+							<span>Also show courses unlocked by {selectedCourse}</span>
+						</label>
+						<div class="course-list">
+							{#if searchingCourses}
+								<div class="tiny muted" style="padding: 0.35rem 0.5rem">Searching catalog…</div>
 							{/if}
-						{/each}
+							{#each filteredCoursePicker as c}
+								<button
+									class="course-row"
+									class:active={selectedCourse === c.code}
+									onclick={() => focusOnCourse(c.code)}
+								>
+									<span class="mono bold">{c.code}</span>
+									<span class="course-row-title">{c.title}</span>
+								</button>
+							{:else}
+								{#if !searchingCourses}
+									<div class="tiny muted" style="padding: 0.35rem 0.5rem">No matching courses found.</div>
+								{/if}
+							{/each}
+						</div>
+					</section>
+				{:else if mode === 'custom'}
+					<section class="panel">
+						<div class="panel-head">
+							<h2 class="panel-title">Custom Plan ({customCourses.length})</h2>
+							<div class="panel-head-actions">
+								<button class="link-btn" onclick={exportPlanJson}>Export</button>
+								<button class="link-btn" onclick={() => importFileInput?.click()}>Import</button>
+								<input
+									bind:this={importFileInput}
+									type="file"
+									accept="application/json"
+									style="display:none"
+									onchange={handleImportJson}
+								/>
+							</div>
+						</div>
+						<input
+							class="search-input"
+							type="text"
+							placeholder="Plan title (e.g. Robotics + CS Minor)"
+							bind:value={customPlanTitle}
+							onchange={persistState}
+						/>
+						<div class="chip-wrap">
+							{#each customCourses as code}
+								<span class="chip">
+									<button class="chip-label" onclick={() => inspectCourse(code)}>{code}</button>
+									<button
+										class="chip-x"
+										onclick={() => removeCustomCourse(code)}
+										aria-label="Remove {code}"
+									>
+										×
+									</button>
+								</span>
+							{/each}
+						</div>
+						{#if activeProgram?.tracks.length}
+							<button class="mini-btn" onclick={seedCustomFromCurrentTrack}>
+								Load courses from current track
+							</button>
+						{/if}
+						{#if bootstrap}
+							{#if bootstrap.schools && bootstrap.schools.length > 0}
+								<select
+									class="search-input"
+									value={schoolFilter}
+									onchange={(e) => handleSchoolFilterChange((e.target as HTMLSelectElement).value)}
+									aria-label="Filter by school"
+								>
+									<option value="">All UMich Schools ({bootstrap.schools.length})</option>
+									{#each bootstrap.schools as sc}
+										<option value={sc.code}>{sc.name} ({sc.subjects.length})</option>
+									{/each}
+								</select>
+							{/if}
+							<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
+								<option value="">
+									{schoolFilter
+										? `All ${schoolFilter} Subjects (${availableSubjects.length})`
+										: `All UMich Subjects (${availableSubjects.length})`}
+								</option>
+								{#each availableSubjects as subj}
+									<option value={subj}>{subj}</option>
+								{/each}
+							</select>
+						{/if}
+						<input
+							class="search-input"
+							type="search"
+							placeholder="Add any UMich course..."
+							bind:value={courseSearch}
+						/>
+						<label class="toggle-row">
+							<input type="checkbox" bind:checked={includeUnlocks} />
+							<span>Include unlocked follow-on courses</span>
+						</label>
+						<div class="course-list">
+							{#if searchingCourses}
+								<div class="tiny muted" style="padding: 0.35rem 0.5rem">Searching catalog…</div>
+							{/if}
+							{#each filteredCoursePicker as c}
+								<button
+									class="course-row"
+									disabled={customCourses.includes(c.code)}
+									onclick={() => addCustomCourse(c.code)}
+								>
+									<span class="mono bold">+ {c.code}</span>
+									<span class="course-row-title">{c.title}</span>
+								</button>
+							{:else}
+								{#if !searchingCourses}
+									<div class="tiny muted" style="padding: 0.35rem 0.5rem">No matching courses found.</div>
+								{/if}
+							{/each}
+						</div>
+					</section>
+				{/if}
+
+				<button class="progress-snapshot-card" onclick={() => (sidebarTab = 'progress')}>
+					<div class="progress-snap-head">
+						<span class="panel-title">My Progress</span>
+						<span class="mono tiny accent-link">Edit →</span>
 					</div>
-				</section>
-			{:else if mode === 'custom'}
+					{#if completedCourses.length > 0 || inProgressCourses.length > 0}
+						<div class="progress-snap-row mono tiny">
+							<span class="snap-done">✓ {completedCourses.length} done</span>
+							<span class="snap-ip">◔ {inProgressCourses.length} in progress</span>
+							{#if flowchart}
+								<span class="muted">{flowchart.progress.credits_completed} cr</span>
+							{/if}
+						</div>
+					{:else}
+						<div class="tiny muted">
+							Upload your UMich transcript PDF or check off courses to track eligibility
+						</div>
+					{/if}
+				</button>
+			{:else if sidebarTab === 'progress'}
 				<section class="panel">
 					<div class="panel-head">
-						<h2 class="panel-title">Custom Plan ({customCourses.length})</h2>
-						<div class="panel-head-actions">
-							<button class="link-btn" onclick={exportPlanJson}>Export</button>
-							<button class="link-btn" onclick={() => importFileInput?.click()}>Import</button>
-							<input
-								bind:this={importFileInput}
-								type="file"
-								accept="application/json"
-								style="display:none"
-								onchange={handleImportJson}
-							/>
-						</div>
-					</div>
-					<input
-						class="search-input"
-						type="text"
-						placeholder="Plan title (e.g. Econ + CS Double Major)"
-						bind:value={customPlanTitle}
-						onchange={persistState}
-					/>
-					<div class="chip-wrap">
-						{#each customCourses as code}
-							<span class="chip">
-								<button class="chip-label" onclick={() => inspectCourse(code)}>{code}</button>
-								<button
-									class="chip-x"
-									onclick={() => removeCustomCourse(code)}
-									aria-label="Remove {code}"
-								>
-									×
-								</button>
-							</span>
-						{/each}
-					</div>
-					{#if activeProgram?.tracks.length}
-						<button class="mini-btn" onclick={seedCustomFromCurrentTrack}>
-							Load courses from current track
-						</button>
-					{/if}
-					{#if bootstrap}
-						{#if bootstrap.schools && bootstrap.schools.length > 0}
-							<select
-								class="search-input"
-								value={schoolFilter}
-								onchange={(e) => handleSchoolFilterChange((e.target as HTMLSelectElement).value)}
-								aria-label="Filter by school"
-							>
-								<option value="">All UMich Schools ({bootstrap.schools.length})</option>
-								{#each bootstrap.schools as sc}
-									<option value={sc.code}>{sc.name} ({sc.subjects.length})</option>
-								{/each}
-							</select>
-						{/if}
-						<select class="search-input" bind:value={subjectFilter} aria-label="Filter by subject">
-							<option value="">
-								{schoolFilter
-									? `All ${schoolFilter} Subjects (${availableSubjects.length})`
-									: `All UMich Subjects (${availableSubjects.length})`}
-							</option>
-							{#each availableSubjects as subj}
-								<option value={subj}>{subj}</option>
-							{/each}
-						</select>
-					{/if}
-					<input
-						class="search-input"
-						type="search"
-						placeholder="Add any of {bootstrap?.total_courses?.toLocaleString() ?? '9,000+'} UMich courses..."
-						bind:value={courseSearch}
-					/>
-					<label class="toggle-row">
-						<input type="checkbox" bind:checked={includeUnlocks} />
-						<span>Include unlocked follow-on courses</span>
-					</label>
-					<div class="course-list">
-						{#if searchingCourses}
-							<div class="tiny muted" style="padding: 0.35rem 0.5rem">Searching catalog…</div>
-						{/if}
-						{#each filteredCoursePicker as c}
-							<button
-								class="course-row"
-								disabled={customCourses.includes(c.code)}
-								onclick={() => addCustomCourse(c.code)}
-							>
-								<span class="mono bold">+ {c.code}</span>
-								<span class="course-row-title">{c.title}</span>
-							</button>
-						{:else}
-							{#if !searchingCourses}
-								<div class="tiny muted" style="padding: 0.35rem 0.5rem">No matching courses found.</div>
-							{/if}
-						{/each}
-					</div>
-				</section>
-			{/if}
-
-			<section class="panel">
-				<h2 class="panel-title">Diagram Options</h2>
-				<div class="dir-row">
-					<button
-						class="mini-btn"
-						class:active={canvasView === 'diagram'}
-						onclick={() => {
-							canvasView = 'diagram';
-							persistState();
-						}}
-					>
-						Arrows
-					</button>
-					<button
-						class="mini-btn"
-						class:active={canvasView === 'board'}
-						onclick={() => {
-							focusedSection = null;
-							canvasView = 'board';
-							persistState();
-						}}
-					>
-						Sections
-					</button>
-				</div>
-				{#if canvasView === 'diagram'}
-					<div class="dir-row">
-						<button
-							class="mini-btn"
-							class:active={direction === 'TD'}
-							onclick={() => (direction = 'TD')}
-						>
-							Top ↓ Down
-						</button>
-						<button
-							class="mini-btn"
-							class:active={direction === 'LR'}
-							onclick={() => (direction = 'LR')}
-						>
-							Left → Right
-						</button>
-					</div>
-					<label class="toggle-row">
-						<input type="checkbox" bind:checked={includeAdvisory} />
-						<span>Show advisory prereqs (dashed)</span>
-					</label>
-					<label class="toggle-row">
-						<input type="checkbox" bind:checked={includeLegend} />
-						<span>Show legend</span>
-					</label>
-				{/if}
-				<label class="toggle-row">
-					<input type="checkbox" bind:checked={highlightProgress} />
-					<span>Highlight completed / eligible</span>
-				</label>
-				<label
-					class="toggle-row"
-					title="Treat your current in-progress (◔) classes as passed so next-semester unlocked classes light up as ▶ Eligible without opening the split-screen panel"
-				>
-					<input
-						type="checkbox"
-						bind:checked={assumeInProgressPass}
-						onchange={persistState}
-					/>
-					<span>Count in-progress classes as done</span>
-				</label>
-				<button
-					class="eligible-side-btn"
-					class:active={onlyEligibleNext}
-					onclick={toggleEligibleNextFilter}
-				>
-					{onlyEligibleNext
-						? '✓ Showing Next Semester Panel'
-						: '▶ Next Semester List Panel'}
-				</button>
-			</section>
-
-			<section class="panel">
-				<div class="panel-head">
-					<h2 class="panel-title">My Progress</h2>
-					<div class="panel-head-actions">
+						<h2 class="panel-title">My Progress</h2>
 						{#if completedCourses.length > 0 || inProgressCourses.length > 0}
 							<button class="link-btn" onclick={resetProgress}>Reset</button>
 						{/if}
-						<button class="link-btn" onclick={() => (showProgressSection = !showProgressSection)}>
-							{showProgressSection ? 'Hide' : 'Show'}
-						</button>
-					</div>
-				</div>
-
-				{#if flowchart}
-					<div class="stats-grid">
-						<div class="stat-box">
-							<span class="stat-val">{flowchart.progress.credits_completed}</span>
-							<span class="stat-lbl">Credits Done</span>
-						</div>
-						<div class="stat-box">
-							<span class="stat-val">{completedCourses.length}</span>
-							<span class="stat-lbl">Completed</span>
-						</div>
-						<div class="stat-box">
-							<span class="stat-val">{inProgressCourses.length}</span>
-							<span class="stat-lbl">In Progress</span>
-						</div>
 					</div>
 
-					<div class="cat-progress-list">
-						{#if flowchart.progress.rule_progress && flowchart.progress.rule_progress.length > 0}
-							{#each flowchart.progress.rule_progress as rp}
-								<div class="cat-prog-row" title={rp.label}>
-									<span class="cat-prog-name">{rp.label}</span>
-									<span
-										class="mono tiny"
-										class:rule-done={rp.satisfied_now || rp.satisfied_projected}
-										class:muted={!rp.satisfied_now && !rp.satisfied_projected}
-									>
-										{rp.status_text}
-									</span>
-								</div>
-							{/each}
-						{:else}
-							{#each flowchart.progress.categories as cat}
-								<div class="cat-prog-row">
-									<span class="cat-prog-name">{cat.key.replace(/_/g, ' ')}</span>
-									<span class="mono muted tiny">{cat.target_note}</span>
-								</div>
-							{/each}
-						{/if}
-					</div>
-				{/if}
-
-				{#if showProgressSection}
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
 						class="transcript-drop"
@@ -1944,52 +2067,44 @@
 						</div>
 					{/if}
 
-					<div class="atlas-side-box">
-						<div class="panel-head">
-							<span class="mono tiny bold">
-								Atlas Stats ({Object.keys(atlasOverrides).length} loaded)
-							</span>
-							{#if Object.keys(atlasOverrides).length > 0}
-								<button
-									class="link-btn"
-									onclick={() => {
-										atlasOverrides = {};
-										atlasImportMessage = 'Cleared local Atlas stats.';
-										persistState();
-									}}
-								>
-									Clear
-								</button>
-							{/if}
+					{#if flowchart}
+						<div class="stats-grid">
+							<div class="stat-box">
+								<span class="stat-val">{flowchart.progress.credits_completed}</span>
+								<span class="stat-lbl">Credits Done</span>
+							</div>
+							<div class="stat-box">
+								<span class="stat-val">{completedCourses.length}</span>
+								<span class="stat-lbl">Completed</span>
+							</div>
+							<div class="stat-box">
+								<span class="stat-val">{inProgressCourses.length}</span>
+								<span class="stat-lbl">In Progress</span>
+							</div>
 						</div>
-						<div class="dir-row">
-							<button
-								class="mini-btn"
-								onclick={copyAtlasExportScript}
-								title="Copies a browser console script to run while logged into atlas.ai.umich.edu"
-							>
-								Copy Script
-							</button>
-							<button class="mini-btn" onclick={() => atlasFileInput?.click()}>
-								Import JSON
-							</button>
-						</div>
-						<input
-							bind:this={atlasFileInput}
-							type="file"
-							accept="application/json,.json"
-							style="display:none"
-							onchange={handleAtlasImport}
-						/>
-						{#if atlasImportMessage}
-							<div class="tiny muted">{atlasImportMessage}</div>
+
+						{#if flowchart.progress.rule_progress && flowchart.progress.rule_progress.length > 0}
+							<div class="cat-progress-list">
+								{#each flowchart.progress.rule_progress as rp}
+									<div class="cat-prog-row" title={rp.label}>
+										<span class="cat-prog-name">{rp.label}</span>
+										<span
+											class="mono tiny"
+											class:rule-done={rp.satisfied_now || rp.satisfied_projected}
+											class:muted={!rp.satisfied_now && !rp.satisfied_projected}
+										>
+											{rp.status_text}
+										</span>
+									</div>
+								{/each}
+							</div>
 						{/if}
-					</div>
+					{/if}
 
 					<input
 						class="search-input"
 						type="search"
-						placeholder="Check off completed / in-progress..."
+						placeholder="Search any course to check off ✓ / ◔..."
 						bind:value={progressSearch}
 					/>
 					<div class="course-list compact">
@@ -2021,8 +2136,99 @@
 							</div>
 						{/each}
 					</div>
+				</section>
+			{:else}
+				<section class="panel">
+					<h2 class="panel-title">Display &amp; Flowchart</h2>
+					<div class="dir-row">
+						<button
+							class="mini-btn"
+							class:active={direction === 'TD'}
+							onclick={() => (direction = 'TD')}
+						>
+							Top ↓ Down
+						</button>
+						<button
+							class="mini-btn"
+							class:active={direction === 'LR'}
+							onclick={() => (direction = 'LR')}
+						>
+							Left → Right
+						</button>
+					</div>
+					<label class="toggle-row">
+						<input type="checkbox" bind:checked={includeAdvisory} />
+						<span>Show advisory prereqs (dashed)</span>
+					</label>
+					<label class="toggle-row">
+						<input type="checkbox" bind:checked={includeLegend} />
+						<span>Show diagram legend</span>
+					</label>
+					<label class="toggle-row">
+						<input type="checkbox" bind:checked={highlightProgress} />
+						<span>Highlight completed / eligible</span>
+					</label>
+					<label
+						class="toggle-row"
+						title="Treat your current in-progress (◔) classes as passed so next-semester unlocked classes light up as ▶ Eligible"
+					>
+						<input
+							type="checkbox"
+							bind:checked={assumeInProgressPass}
+							onchange={persistState}
+						/>
+						<span>Count in-progress classes as done</span>
+					</label>
+				</section>
+
+				<section class="panel">
+					<div class="panel-head">
+						<h2 class="panel-title">UMich Atlas Data</h2>
+						{#if Object.keys(atlasOverrides).length > 0}
+							<button
+								class="link-btn"
+								onclick={() => {
+									atlasOverrides = {};
+									atlasImportMessage = 'Cleared local Atlas stats.';
+									persistState();
+								}}
+							>
+								Clear ({Object.keys(atlasOverrides).length})
+							</button>
+						{/if}
+					</div>
+					<p class="tiny muted" style="margin: 0;">
+						Import private Atlas grades, workload %, major adoption %, and non-CoE prerequisites (stays in your browser):
+					</p>
+					<div class="dir-row">
+						<button
+							class="mini-btn"
+							onclick={copyAtlasExportScript}
+							title="Copies a browser console script to run while logged into atlas.ai.umich.edu"
+						>
+							1. Copy Script
+						</button>
+						<button class="mini-btn" onclick={() => atlasFileInput?.click()}>
+							2. Import JSON
+						</button>
+					</div>
+					{#if atlasImportMessage}
+						<div class="tiny muted">{atlasImportMessage}</div>
+					{/if}
+				</section>
+
+				{#if bootstrap}
+					<section class="panel catalog-meta-panel">
+						<h2 class="panel-title">Synced UMich Catalog</h2>
+						<div class="tiny mono muted">
+							{bootstrap.total_courses.toLocaleString()} courses · {bootstrap.schools.length} schools · {bootstrap.subjects.length} subjects
+						</div>
+						<div class="tiny mono muted">
+							Terms: {bootstrap.terms.map((t) => t.badge).join(' · ')}
+						</div>
+					</section>
 				{/if}
-			</section>
+			{/if}
 		</aside>
 
 		<main class="canvas-area">
@@ -2031,33 +2237,59 @@
 					{#if flowchart}
 						<strong>{flowchart.title}</strong>
 						<span class="muted mono">
-							{flowchart.graph.nodes.filter((n) => n.kind === 'course').length} courses ·
-							{flowchart.graph.edges.length} edges
+							{#if onlyEligibleNext}
+								{visibleEligibleNext.length} eligible next
+							{:else if canvasView === 'board'}
+								{boardSections.length} sections · {flowchart.graph.nodes.filter((n) => n.kind === 'course').length} courses
+							{:else}
+								{flowchart.graph.nodes.filter((n) => n.kind === 'course').length} courses ·
+								{flowchart.graph.edges.length} edges
+							{/if}
 						</span>
 					{:else if loadingBootstrap}
 						<span>Loading UMich course catalog…</span>
 					{:else}
-						<span>Select a major, track, or course to generate a flowchart</span>
+						<span>Select a major, track, or course to begin</span>
 					{/if}
 				</div>
 				<div class="zoom-controls">
-					<button
-						class="mini-btn ip-done-pill"
-						class:active={assumeInProgressPass}
-						onclick={() => {
-							assumeInProgressPass = !assumeInProgressPass;
-							persistState();
-						}}
-						title="Treat your current in-progress classes as passed so unlocked classes show as ▶ Eligible right on the main canvas"
-					>
-						{assumeInProgressPass ? '✓ In-Progress Counted as Done' : '◔ Count In-Progress as Done'}
-					</button>
-					{#if canvasView === 'diagram'}
-						<span class="hint muted">Click node · Drag pan · Scroll zoom</span>
-						<button class="mini-btn" onclick={() => zoomByStep(-0.15)}>−</button>
+					{#if !onlyEligibleNext}
+						<button
+							class="mini-btn ip-done-pill"
+							class:active={assumeInProgressPass}
+							onclick={() => {
+								assumeInProgressPass = !assumeInProgressPass;
+								persistState();
+							}}
+							title="Treat your current in-progress classes as passed so unlocked classes show as ▶ Eligible"
+						>
+							{assumeInProgressPass ? '✓ IP Counted as Done' : '◔ Count IP as Done'}
+						</button>
+					{/if}
+					{#if canvasView === 'diagram' && !onlyEligibleNext}
+						<button
+							class="mini-btn"
+							onclick={() => (direction = direction === 'TD' ? 'LR' : 'TD')}
+							title="Switch flowchart layout direction"
+						>
+							{direction === 'TD' ? '↓ TD' : '→ LR'}
+						</button>
+						<span class="hint muted">Scroll to zoom · Drag to pan</span>
+						<button class="mini-btn" onclick={() => zoomByStep(-0.15)} aria-label="Zoom out">−</button>
 						<span class="mono zoom-readout">{Math.round(zoom * 100)}%</span>
-						<button class="mini-btn" onclick={() => zoomByStep(0.15)}>+</button>
+						<button class="mini-btn" onclick={() => zoomByStep(0.15)} aria-label="Zoom in">+</button>
 						<button class="mini-btn" onclick={resetView}>Reset</button>
+					{:else if canvasView === 'code'}
+						<button
+							class="mini-btn"
+							onclick={() => {
+								canvasView = 'diagram';
+								persistState();
+							}}
+						>
+							← Back to Flowchart
+						</button>
+						<button class="mini-btn" onclick={copyMermaid}>{copyLabel}</button>
 					{/if}
 				</div>
 			</div>
@@ -2148,11 +2380,11 @@
 							{/if}
 							<button
 								class="mini-btn"
-								class:active={expandedEligibleList}
+								class:active={!expandedEligibleList}
 								onclick={() => (expandedEligibleList = !expandedEligibleList)}
-								title="Toggle full-height list vs split view with diagram"
+								title="Show or hide the trimmed prerequisite graph below the list"
 							>
-								{expandedEligibleList ? 'Split View' : 'Expand List'}
+								{expandedEligibleList ? 'Show Graph' : 'Hide Graph'}
 							</button>
 						</div>
 					</div>
@@ -4851,7 +5083,288 @@
 		gap: 0.35rem;
 	}
 
+	.quick-search-wrap {
+		position: relative;
+		flex: 1 1 220px;
+		max-width: 360px;
+		min-width: 170px;
+	}
+
+	.quick-search-input {
+		width: 100%;
+		font-family: var(--mono-font);
+		font-size: 0.78rem;
+		padding: 0.36rem 0.65rem;
+		border-radius: 7px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		box-sizing: border-box;
+		transition: border-color 0.15s ease, box-shadow 0.15s ease;
+	}
+
+	.quick-search-input:focus {
+		outline: none;
+		border-color: var(--mp-cyan);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--mp-cyan) 18%, transparent);
+	}
+
+	.quick-search-dropdown {
+		position: absolute;
+		top: calc(100% + 5px);
+		left: 0;
+		right: 0;
+		z-index: 60;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 8px;
+		box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+		max-height: 360px;
+		overflow-y: auto;
+		padding: 0.25rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.14rem;
+	}
+
+	.quick-search-empty {
+		padding: 0.6rem 0.7rem;
+	}
+
+	.quick-hit-row {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		border-radius: 6px;
+		padding: 0.12rem 0.2rem;
+	}
+
+	.quick-hit-row:hover {
+		background: var(--mp-bg-hover);
+	}
+
+	.quick-hit-main {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.28rem 0.35rem;
+		border: none;
+		background: transparent;
+		color: var(--mp-text);
+		text-align: left;
+		cursor: pointer;
+		font-size: 0.78rem;
+	}
+
+	.quick-hit-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--mp-text-muted);
+	}
+
+	.quick-hit-school {
+		font-size: 0.66rem;
+		padding: 0.06rem 0.3rem;
+		border-radius: 4px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+		color: var(--mp-text-muted);
+		flex-shrink: 0;
+	}
+
+	.quick-hit-btn {
+		font-size: 0.68rem;
+		padding: 0.18rem 0.4rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg);
+		color: var(--mp-text-muted);
+		cursor: pointer;
+		flex-shrink: 0;
+	}
+
+	.quick-hit-btn:hover {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+
+	.export-menu-wrap {
+		position: relative;
+	}
+
+	.export-popover {
+		position: absolute;
+		top: calc(100% + 5px);
+		right: 0;
+		z-index: 60;
+		width: 215px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 8px;
+		box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+		padding: 0.28rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.12rem;
+	}
+
+	.export-item {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		width: 100%;
+		padding: 0.42rem 0.55rem;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--mp-text);
+		font-size: 0.78rem;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.export-item:hover:not(:disabled) {
+		background: var(--mp-bg-hover);
+	}
+
+	.export-item:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
+	.export-sep {
+		height: 1px;
+		background: var(--mp-border-subtle);
+		margin: 0.2rem 0.3rem;
+	}
+
+	.sidebar-tabs {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 0.25rem;
+		padding: 0.22rem;
+		border-radius: 8px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+		flex-shrink: 0;
+	}
+
+	.sidebar-tab {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.3rem;
+		font-family: var(--mono-font);
+		font-size: 0.75rem;
+		font-weight: 600;
+		padding: 0.36rem 0.4rem;
+		border-radius: 6px;
+		border: 1px solid transparent;
+		background: transparent;
+		color: var(--mp-text-muted);
+		cursor: pointer;
+		transition: background-color 0.15s ease, color 0.15s ease;
+	}
+
+	.sidebar-tab:hover {
+		color: var(--mp-text);
+		background: var(--mp-bg-hover);
+	}
+
+	.sidebar-tab.active {
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
+	}
+
+	.tab-badge {
+		font-size: 0.65rem;
+		padding: 0.04rem 0.32rem;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--mp-green) 22%, transparent);
+		color: var(--mp-green);
+	}
+
+	.sidebar-tab.active .tab-badge {
+		background: rgba(0, 0, 0, 0.22);
+		color: inherit;
+	}
+
+	.tab-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--mp-cyan);
+	}
+
+	.progress-snapshot-card {
+		width: 100%;
+		text-align: left;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+		border-radius: 8px;
+		padding: 0.7rem 0.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		cursor: pointer;
+		color: var(--mp-text);
+		transition: border-color 0.15s ease, background-color 0.15s ease;
+	}
+
+	.progress-snapshot-card:hover {
+		border-color: var(--mp-cyan);
+		background: var(--mp-bg-hover);
+	}
+
+	.progress-snap-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.progress-snap-row {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		flex-wrap: wrap;
+	}
+
+	.snap-done {
+		color: var(--mp-green);
+		font-weight: 600;
+	}
+
+	.snap-ip {
+		color: var(--mp-cyan);
+		font-weight: 600;
+	}
+
+	.accent-link {
+		color: var(--mp-cyan);
+	}
+
+	.eligible-tab-btn.active {
+		background: color-mix(in srgb, var(--mp-yellow) 24%, var(--mp-bg)) !important;
+		color: var(--mp-yellow) !important;
+		border-color: color-mix(in srgb, var(--mp-yellow) 55%, var(--mp-border)) !important;
+	}
+
+	.catalog-meta-panel {
+		gap: 0.3rem;
+	}
+
 	@media (max-width: 960px) {
+		.quick-search-wrap {
+			order: 3;
+			flex: 1 1 100%;
+			max-width: none;
+		}
 		.mobile-only {
 			display: inline-flex;
 		}
