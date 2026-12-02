@@ -119,18 +119,18 @@ export async function loadSubjectShard(
 	return resolved;
 }
 
-function collectExprSubjects(expr: PrereqExpr | null, out: Set<string>): void {
+function collectExprCodes(expr: PrereqExpr | null, out: Set<string>): void {
 	if (!expr) return;
 	if (expr.type === 'course') {
-		out.add(subjectOfCode(expr.code));
+		out.add(expr.code);
 		return;
 	}
-	for (const ch of expr.children) collectExprSubjects(ch, out);
+	for (const ch of expr.children) collectExprCodes(ch, out);
 }
 
 /**
  * Load only the subject shards needed for a given program + seed courses + transitive
- * prerequisite chains, assembling a lightweight CatalogBundle in <2ms.
+ * prerequisite chains of those active courses, assembling a lightweight CatalogBundle in <2ms.
  */
 export async function loadCatalogSlice(params: {
 	programKey?: string | null;
@@ -144,12 +144,12 @@ export async function loadCatalogSlice(params: {
 	const activeProg: ProgramDefinition =
 		progs.programs.find((p) => p.key === key) ?? progs.programs[0];
 
-	const pendingSubjects = new Set<string>();
+	const pendingCodes = new Set<string>();
 	const addCode = (c: string) => {
-		if (c) pendingSubjects.add(subjectOfCode(c));
+		if (c) pendingCodes.add(c.trim().toUpperCase());
 	};
 
-	// Always include all subjects referenced by the active major
+	// Include all courses referenced by the active major + caller seeds + custom prereqs
 	for (const cat of activeProg.categories) {
 		for (const c of cat.courses) addCode(c);
 	}
@@ -168,23 +168,44 @@ export async function loadCatalogSlice(params: {
 	}
 
 	const loadedSubjects = new Set<string>();
+	const expandedCodes = new Set<string>();
 	const courses: Record<string, CourseData> = {};
 
-	// Iteratively load referenced subject shards (typically converges in 1-2 rounds)
-	for (let round = 0; round < 4 && pendingSubjects.size > 0; round++) {
-		const batch = [...pendingSubjects].filter((s) => !loadedSubjects.has(s));
-		pendingSubjects.clear();
-		if (batch.length === 0) break;
-
-		const shards = await Promise.all(batch.map((s) => loadSubjectShard(s, assets)));
-		for (let i = 0; i < batch.length; i++) {
-			loadedSubjects.add(batch[i]);
-			const shard = shards[i];
-			for (const [code, rec] of Object.entries(shard)) {
-				courses[code] = rec;
-				collectExprSubjects(rec.enforced, pendingSubjects);
-				collectExprSubjects(rec.advisory, pendingSubjects);
+	// Iteratively load ONLY subject shards referenced by the active courses' prereq chains
+	// (avoids pulling dozens of unrelated grad subjects and hitting Workers subrequest limits)
+	for (let round = 0; round < 5 && pendingCodes.size > 0; round++) {
+		const subjectsToFetch = new Set<string>();
+		for (const code of pendingCodes) {
+			const subj = subjectOfCode(code);
+			if (subj && !loadedSubjects.has(subj)) {
+				subjectsToFetch.add(subj);
 			}
+		}
+
+		if (subjectsToFetch.size > 0) {
+			const batch = [...subjectsToFetch];
+			const shards = await Promise.all(batch.map((s) => loadSubjectShard(s, assets)));
+			for (let i = 0; i < batch.length; i++) {
+				loadedSubjects.add(batch[i]);
+				const shard = shards[i];
+				for (const [code, rec] of Object.entries(shard)) {
+					courses[code] = rec;
+				}
+			}
+		}
+
+		const nextPending = new Set<string>();
+		for (const code of pendingCodes) {
+			if (expandedCodes.has(code)) continue;
+			expandedCodes.add(code);
+			const rec = courses[code];
+			if (!rec) continue;
+			collectExprCodes(rec.enforced, nextPending);
+			collectExprCodes(rec.advisory, nextPending);
+		}
+		pendingCodes.clear();
+		for (const c of nextPending) {
+			if (!expandedCodes.has(c)) pendingCodes.add(c);
 		}
 	}
 

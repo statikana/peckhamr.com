@@ -312,24 +312,38 @@ function isSubset(subset: Set<string>, superset: Set<string>): boolean {
 
 function narrowPreferredOr(
 	expr: PrereqExpr | null,
-	preferredScope: Set<string> | null
+	preferredScope: Set<string> | null,
+	majorScope: Set<string> | null = null,
+	userActiveSet: Set<string> | null = null
 ): PrereqExpr | null {
-	if (!expr || !preferredScope) return expr;
+	if (!expr || (!preferredScope && !majorScope)) return expr;
 	if (expr.type === 'course') return expr;
 	if (expr.type === 'and') {
 		const children = expr.children
-			.map((ch) => narrowPreferredOr(ch, preferredScope))
+			.map((ch) => narrowPreferredOr(ch, preferredScope, majorScope, userActiveSet))
 			.filter((x): x is PrereqExpr => x !== null);
 		if (children.length === 0) return null;
 		return children.length === 1 ? children[0] : { type: 'and', children };
 	}
-	const children = expr.children
-		.map((ch) => narrowPreferredOr(ch, preferredScope))
+	let children = expr.children
+		.map((ch) => narrowPreferredOr(ch, preferredScope, majorScope, userActiveSet))
 		.filter((x): x is PrereqExpr => x !== null);
-	if (children.length >= 4) {
+	if (majorScope && majorScope.size > 0 && children.length >= 2) {
+		const inMajorOrTaken = children.filter((ch) => {
+			const refs = referencedCourses(ch);
+			return (
+				isSubset(refs, majorScope) ||
+				(userActiveSet !== null && userActiveSet.size > 0 && isSubset(refs, userActiveSet))
+			);
+		});
+		if (inMajorOrTaken.length > 0 && inMajorOrTaken.length < children.length) {
+			children = inMajorOrTaken;
+		}
+	}
+	if (preferredScope && children.length >= 4) {
 		const pref = children.filter((ch) => isSubset(referencedCourses(ch), preferredScope));
 		if (pref.length > 0) {
-			return pref.length === 1 ? pref[0] : { type: 'or', children: pref };
+			children = pref;
 		}
 	}
 	if (children.length === 0) return null;
@@ -1901,6 +1915,15 @@ export function buildFlowchart(
 			: `Custom Course Plan — ${preview}`;
 	}
 
+	const completed = req.completed ?? [];
+	const inProgress = req.in_progress ?? [];
+	const userActiveSet = new Set(
+		[...completed, ...inProgress].map(normalizeCourseCode).filter(Boolean)
+	);
+	const majorCourseSet = getMajorCourseSet(prog);
+	const majorScope =
+		req.mode !== 'course' && majorCourseSet.size > 0 ? majorCourseSet : null;
+
 	const visited = new Set<string>();
 	const enforcedMap = new Map<string, PrereqExpr | null>();
 	const advisoryMap = new Map<string, PrereqExpr | null>();
@@ -1918,8 +1941,10 @@ export function buildFlowchart(
 		}
 
 		const rec = getCourse(bundle, prog, cur, customPrereqs, normalizedAtlasOverrides);
-		const enf = narrowPreferredOr(rec.enforced, preferredScope);
-		const adv = includeAdvisory ? narrowPreferredOr(rec.advisory, preferredScope) : null;
+		const enf = narrowPreferredOr(rec.enforced, preferredScope, majorScope, userActiveSet);
+		const adv = includeAdvisory
+			? narrowPreferredOr(rec.advisory, preferredScope, majorScope, userActiveSet)
+			: null;
 		enforcedMap.set(cur, enf);
 		advisoryMap.set(cur, adv);
 
@@ -1959,8 +1984,6 @@ export function buildFlowchart(
 		}
 	}
 
-	const completed = req.completed ?? [];
-	const inProgress = req.in_progress ?? [];
 	const hasProgress = completed.length > 0 || inProgress.length > 0;
 	const assumeInProgressPass = req.assume_in_progress_pass ?? false;
 	const onlyEligibleNext = req.only_eligible_next ?? false;
@@ -2038,8 +2061,16 @@ export function buildFlowchart(
 	for (const code of eligibleCandidates) {
 		if (!enforcedMap.has(code)) {
 			const rec = getCourse(bundle, prog, code, customPrereqs, normalizedAtlasOverrides);
-			enforcedMap.set(code, narrowPreferredOr(rec.enforced, preferredScope));
-			advisoryMap.set(code, includeAdvisory ? narrowPreferredOr(rec.advisory, preferredScope) : null);
+			enforcedMap.set(
+				code,
+				narrowPreferredOr(rec.enforced, preferredScope, majorScope, userActiveSet)
+			);
+			advisoryMap.set(
+				code,
+				includeAdvisory
+					? narrowPreferredOr(rec.advisory, preferredScope, majorScope, userActiveSet)
+					: null
+			);
 		}
 	}
 
@@ -2069,7 +2100,6 @@ export function buildFlowchart(
 
 	const neededChain = computeNeededPrereqChain(seeds, fullEnforcedMap, projectedSet);
 
-	const majorCourseSet = getMajorCourseSet(prog);
 	const depsIndex = buildDependentsIndex(bundle, customPrereqs, normalizedAtlasOverrides);
 	const enforcedDependentsByCourse = buildEnforcedDependentsIndex(depsIndex);
 	let refTrack: TrackSummary | null = activeTrack;

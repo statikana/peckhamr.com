@@ -465,4 +465,27 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 			'Expected senior_design subgraph to contain its OR junction box'
 		);
 	});
+
+	it('narrows cross-department OR equivalents (e.g. BIOMEDE 211 / EECS 314) out of CE while keeping them in BME/ME and single-course mode', async () => {
+		const ceQuantum = await buildFlowchartAsync({
+			program: 'ce',
+			mode: 'track',
+			track: 'quantum'
+		});
+		const ceCodes = new Set(
+			ceQuantum.graph.nodes.filter((n) => n.kind === 'course').map((n) => n.code)
+		);
+		assert.ok(ceCodes.has('EECS 215'), 'CE Quantum must include EECS 215');
+		assert.ok(!ceCodes.has('BIOMEDE 211'), 'BIOMEDE 211 should not pollute CE Quantum via EECS 216 OR branch');
+		assert.ok(!ceCodes.has('EECS 314'), 'EECS 314 should not pollute CE Quantum via EECS 216 OR branch');
+
+		// Single-course view of EECS 216 still shows all official UMich alternatives
+		const single216 = await buildFlowchartAsync({ mode: 'course', course: 'EECS 216' });
+		const singleCodes = new Set(
+			single216.graph.nodes.filter((n) => n.kind === 'course').map((n) => n.code)
+		);
+		assert.ok(singleCodes.has('EECS 215'));
+		assert.ok(singleCodes.has('BIOMEDE 211'));
+		assert.ok(singleCodes.has('EECS 314'));
+	});
 });

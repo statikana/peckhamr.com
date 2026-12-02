@@ -49,9 +49,9 @@
 	let atlasFileInput = $state<HTMLInputElement | null>(null);
 	let atlasImportMessage = $state('');
 	let direction = $state<FlowchartDirection>('TD');
-	let includeAdvisory = $state(true);
+	let includeAdvisory = $state(false);
 	let includeUnlocks = $state(false);
-	let includeLegend = $state(true);
+	let includeLegend = $state(false);
 	let highlightProgress = $state(true);
 	let assumeInProgressPass = $state(false);
 	let onlyEligibleNext = $state(false);
