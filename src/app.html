@@ -2,11 +2,20 @@
 <html lang="en" data-theme="light">
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="apple-touch-icon" href="/icon-192.png" />
+		<meta name="theme-color" content="#faf4f2" id="theme-color-meta" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+		<meta name="apple-mobile-web-app-title" content="peckhamr" />
 		<script>
 			try {
 				const saved = localStorage.getItem('peckhamr-theme');
-				document.documentElement.setAttribute('data-theme', saved === 'dark' ? 'dark' : 'light');
+				const isDark = saved === 'dark';
+				document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+				const meta = document.getElementById('theme-color-meta');
+				if (meta) meta.setAttribute('content', isDark ? '#221f22' : '#faf4f2');
 			} catch (e) {
 				document.documentElement.setAttribute('data-theme', 'light');
 			}

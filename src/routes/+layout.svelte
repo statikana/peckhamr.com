@@ -7,6 +7,13 @@
 	let launcherOpen = $state(false);
 	let theme = $state<'light' | 'dark'>('light');
 
+	function applyThemeColorMeta(next: 'light' | 'dark') {
+		try {
+			const meta = document.getElementById('theme-color-meta');
+			if (meta) meta.setAttribute('content', next === 'dark' ? '#221f22' : '#faf4f2');
+		} catch {}
+	}
+
 	function syncThemeFromDomOrStorage() {
 		try {
 			const attr = document.documentElement.getAttribute('data-theme');
@@ -14,6 +21,7 @@
 			const next = attr === 'dark' || saved === 'dark' ? 'dark' : 'light';
 			theme = next;
 			document.documentElement.setAttribute('data-theme', next);
+			applyThemeColorMeta(next);
 		} catch {}
 	}
 
@@ -21,6 +29,7 @@
 		const next: 'light' | 'dark' = theme === 'light' ? 'dark' : 'light';
 		theme = next;
 		document.documentElement.setAttribute('data-theme', next);
+		applyThemeColorMeta(next);
 		try {
 			localStorage.setItem('peckhamr-theme', next);
 		} catch {}
@@ -29,6 +38,9 @@
 
 	onMount(() => {
 		syncThemeFromDomOrStorage();
+		if ('serviceWorker' in navigator) {
+			navigator.serviceWorker.register('/sw.js').catch(() => {});
+		}
 		const onOpenLauncher = () => {
 			launcherOpen = true;
 		};
@@ -36,12 +48,16 @@
 			if (e.key === 'peckhamr-theme' && (e.newValue === 'dark' || e.newValue === 'light')) {
 				theme = e.newValue;
 				document.documentElement.setAttribute('data-theme', e.newValue);
+				applyThemeColorMeta(e.newValue);
 				window.dispatchEvent(new CustomEvent('peckhamr:theme-change', { detail: e.newValue }));
 			}
 		};
 		const onThemeEvt = (e: Event) => {
 			const next = (e as CustomEvent<string>).detail;
-			if (next === 'dark' || next === 'light') theme = next;
+			if (next === 'dark' || next === 'light') {
+				theme = next;
+				applyThemeColorMeta(next);
+			}
 		};
 		window.addEventListener('peckhamr:open-launcher', onOpenLauncher);
 		window.addEventListener('storage', onStorage);
