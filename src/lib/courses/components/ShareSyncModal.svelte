@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { appUrl } from '../../apps';
 	import { buildStatelessShareUrl, encodeShareablePlan } from '../planShare.ts';
 	import type { ShareablePlanPayload, SharedPlanRecord } from '../types.ts';
 
@@ -261,10 +260,10 @@
 							You never need an account to use `/courses` or share links.
 						</p>
 						<div class="auth-row">
-							<a class="share-btn" href={appUrl('magic', '/api/auth?action=login&provider=google')}>
+							<a class="share-btn" href="/api/auth?action=login&provider=google&next=/courses">
 								Sign in with Google
 							</a>
-							<a class="share-btn" href={appUrl('magic', '/api/auth?action=login&provider=github')}>
+							<a class="share-btn" href="/api/auth?action=login&provider=github&next=/courses">
 								Sign in with GitHub
 							</a>
 						</div>

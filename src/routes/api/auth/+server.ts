@@ -25,12 +25,10 @@ import {
 	getAuthDb,
 	getEnvVar,
 	inferDeviceLabel,
-	isHttpsRequest,
 	jsonResponse,
-	randomHex,
-	sanitizeNextPath,
 	timingSafeEqualStr
 } from '../../../lib/server/cf.ts';
+import { handleOAuthCallback, handleOAuthLogin } from '../../../lib/server/oauth.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -76,54 +74,16 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	}
 
 	if (action === 'login') {
+		return handleOAuthLogin(url, request, platform, '/cosmo');
+	}
+
+	if (action === 'callback') {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
-		const next = sanitizeNextPath(url.searchParams.get('next'), '/cosmo');
-		const selectAccount = url.searchParams.get('select') === '1';
-		const state = `${Date.now().toString(36)}_${randomHex(8)}`;
-
-		// Reuse the already-registered OAuth callback URI so Google/GitHub work with zero console edits
-		const redirectUri = `${url.origin}/magic/api/auth?action=callback&provider=${provider}`;
-		const secure = isHttpsRequest(request) ? '; Secure' : '';
-
-		const headers = new Headers();
-		headers.append(
-			'Set-Cookie',
-			`magic_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secure}`
-		);
-		headers.append(
-			'Set-Cookie',
-			`peckhamr_oauth_next=${encodeURIComponent(next)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secure}`
-		);
-
-		if (provider === 'google') {
-			if (!googleClientId) {
-				headers.set('Location', `${next}?auth_error=google_not_configured`);
-				return new Response(null, { status: 302, headers });
-			}
-			const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-			authUrl.searchParams.set('client_id', googleClientId);
-			authUrl.searchParams.set('redirect_uri', redirectUri);
-			authUrl.searchParams.set('response_type', 'code');
-			authUrl.searchParams.set('scope', 'openid email profile');
-			authUrl.searchParams.set('state', state);
-			if (selectAccount) {
-				authUrl.searchParams.set('prompt', 'select_account');
-			}
-			headers.set('Location', authUrl.toString());
-			return new Response(null, { status: 302, headers });
-		}
-
-		if (!githubClientId) {
-			headers.set('Location', `${next}?auth_error=github_not_configured`);
-			return new Response(null, { status: 302, headers });
-		}
-		const authUrl = new URL('https://github.com/login/oauth/authorize');
-		authUrl.searchParams.set('client_id', githubClientId);
-		authUrl.searchParams.set('redirect_uri', redirectUri);
-		authUrl.searchParams.set('scope', 'read:user user:email');
-		authUrl.searchParams.set('state', state);
-		headers.set('Location', authUrl.toString());
-		return new Response(null, { status: 302, headers });
+		return handleOAuthCallback(url, request, platform, {
+			provider,
+			redirectUri: `${url.origin}/api/auth?action=callback&provider=${provider}`,
+			defaultNext: '/cosmo'
+		});
 	}
 
 	return jsonResponse({ ok: false, error: `Unknown auth GET action: ${action}` }, 400);

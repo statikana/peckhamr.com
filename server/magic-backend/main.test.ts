@@ -133,7 +133,7 @@ describe('magic-backend HTTP server (Part 2)', () => {
 		assert.equal(oauthStartRes.status, 302);
 		const location = oauthStartRes.headers.get('location') || '';
 		const redirectUri = new URL(location).searchParams.get('redirect_uri');
-		assert.equal(redirectUri, 'https://peckhamr.com/magic/api/auth?action=callback&provider=google');
+		assert.equal(redirectUri, 'https://peckhamr.com/api/auth/callback/google');
 		assert.ok(
 			oauthStartRes.headers.getSetCookie().some((c) => c.startsWith('magic_oauth_state=')),
 			'Expected magic_oauth_state Set-Cookie'

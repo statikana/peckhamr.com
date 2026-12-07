@@ -13,6 +13,7 @@ import {
 	startDevicePair,
 	upsertOAuthIdentity
 } from './auth.ts';
+import { buildOAuthCallbackUri, handleOAuthLogin } from './oauth.ts';
 import { createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
 
 describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens)', () => {
@@ -154,5 +155,36 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		await revokeApiToken(db, OWNER_USER_ID, tok.id);
 		const revokedAuth = await resolveAuth(apiReq, platform);
 		assert.equal(revokedAuth, null);
+	});
+
+	it('generates clean path-based /api/auth/callback/<provider> OAuth redirect URIs', () => {
+		assert.equal(
+			buildOAuthCallbackUri('https://peckhamr.com', 'google'),
+			'https://peckhamr.com/api/auth/callback/google'
+		);
+		assert.equal(
+			buildOAuthCallbackUri('https://peckhamr.com', 'github'),
+			'https://peckhamr.com/api/auth/callback/github'
+		);
+
+		const oauthPlatform = {
+			env: {
+				GOOGLE_CLIENT_ID: 'gid_test',
+				GITHUB_CLIENT_ID: 'ghid_test'
+			} as unknown as Env
+		} as App.Platform;
+
+		const gUrl = new URL('https://peckhamr.com/api/auth?action=login&provider=google&next=/cosmo&select=1');
+		const gRes = handleOAuthLogin(gUrl, new Request(gUrl), oauthPlatform, '/cosmo');
+		assert.equal(gRes.status, 302);
+		const gLoc = new URL(gRes.headers.get('Location') || '');
+		assert.equal(gLoc.searchParams.get('redirect_uri'), 'https://peckhamr.com/api/auth/callback/google');
+		assert.equal(gLoc.searchParams.get('prompt'), 'select_account');
+
+		const ghUrl = new URL('https://peckhamr.com/api/auth?action=login&provider=github&next=/notes');
+		const ghRes = handleOAuthLogin(ghUrl, new Request(ghUrl), oauthPlatform, '/cosmo');
+		assert.equal(ghRes.status, 302);
+		const ghLoc = new URL(ghRes.headers.get('Location') || '');
+		assert.equal(ghLoc.searchParams.get('redirect_uri'), 'https://peckhamr.com/api/auth/callback/github');
 	});
 });

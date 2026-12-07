@@ -1084,8 +1084,8 @@
 				bind:guestJoinCodeInput
 				bind:customTestName
 				{authNotice}
-				googleAuthHref={appUrl('magic', '/api/auth?action=login&provider=google', page.url)}
-				githubAuthHref={appUrl('magic', '/api/auth?action=login&provider=github', page.url)}
+				googleAuthHref="/api/auth?action=login&provider=google&next=/magic"
+				githubAuthHref="/api/auth?action=login&provider=github&next=/magic"
 				testPresets={TEST_PLANESWALKERS}
 				onGuestJoin={handleGuestJoinLobby}
 				onDevLogin={handleDevLogin}
