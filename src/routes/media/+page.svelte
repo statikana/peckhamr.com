@@ -2,8 +2,23 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { appUrl } from '../../lib/apps';
+	import {
+		AUDIO_ONLY_FORMATS,
+		applyDocScanToCanvas,
+		applyUnsharpMaskToCanvas,
+		buildAudioFfmpegArgs,
+		buildVideoFfmpegArgs,
+		encodeBmp24,
+		encodeTiffRgb,
+		runBrowserFfmpeg,
+		runBrowserGuitarTab,
+		runBrowserPhotoOcr,
+		runBrowserWhisperTranscribe,
+		wrapPngAsIco
+	} from '../../lib/media/browserEngine';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
+	type EngineMode = 'local' | 'gpu';
 
 	interface DeviceInfo {
 		online: boolean;
@@ -51,13 +66,43 @@
 	let dragActive = $state(false);
 	let processing = $state(false);
 	let statusMsg = $state('');
-	let enginePref = $state<'auto' | 'browser' | 'server'>('auto');
+	let progressPct = $state(0);
+	let progressLabel = $state('');
+	let engineMode = $state<EngineMode>('local');
+	let checkingPc = $state(false);
 	let results = $state<JobResult[]>([]);
 	let activeTranscript = $state('');
 	let activeSrt = $state('');
 	let activeVtt = $state('');
 	let activeGuitarTab = $state('');
 	let theme = $state<'light' | 'dark'>('light');
+
+	let pcAvailable = $derived(localDaemonOnline || device.online);
+	let pcStatusDetail = $derived.by(() => {
+		if (localDaemonOnline) {
+			const gpu = device.gpu_status ? ` · ${device.gpu_status}` : '';
+			return `${device.hostname || 'ryan-nixos'} (local:8766${gpu})`;
+		}
+		if (device.online) {
+			const ago = device.last_heartbeat
+				? Math.max(0, Math.round((Date.now() - device.last_heartbeat) / 1000))
+				: 0;
+			const gpu = device.gpu_status ? ` · ${device.gpu_status}` : '';
+			return `${device.hostname || 'ryan-nixos'} via bridge (${ago}s ago${gpu})`;
+		}
+		if (device.last_heartbeat > 0) {
+			const mins = Math.max(1, Math.round((Date.now() - device.last_heartbeat) / 60000));
+			return `${device.hostname || 'ryan-nixos'} offline (last seen ${mins < 60 ? `${mins}m` : `${Math.round(mins / 60)}h`} ago)`;
+		}
+		return 'ryan-nixos offline · browser local engine ready';
+	});
+
+	function setEngineMode(next: EngineMode) {
+		engineMode = next;
+		try {
+			localStorage.setItem('peckhamr-media-engine', next);
+		} catch {}
+	}
 
 	function applyTheme(next: 'light' | 'dark') {
 		theme = next === 'dark' ? 'dark' : 'light';
@@ -196,27 +241,32 @@
 	});
 
 	async function pollBackendStatus() {
-		// 1. Check local daemon on 127.0.0.1:8766
+		checkingPc = true;
 		try {
-			const c = new AbortController();
-			const id = setTimeout(() => c.abort(), 1200);
-			const r = await fetch('http://127.0.0.1:8766/api/state', { signal: c.signal });
-			clearTimeout(id);
-			localDaemonOnline = r.ok;
-		} catch {
-			localDaemonOnline = false;
-		}
-
-		// 2. Check Cosmo D1 device state
-		try {
-			const res = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
-			if (res.ok) {
-				const data = (await res.json()) as { ok?: boolean; device?: typeof device };
-				if (data.ok && data.device) {
-					device = data.device;
-				}
+			// 1. Check local daemon on 127.0.0.1:8766
+			try {
+				const c = new AbortController();
+				const id = setTimeout(() => c.abort(), 1200);
+				const r = await fetch('http://127.0.0.1:8766/api/state', { signal: c.signal });
+				clearTimeout(id);
+				localDaemonOnline = r.ok;
+			} catch {
+				localDaemonOnline = false;
 			}
-		} catch {}
+
+			// 2. Check Cosmo D1 device state
+			try {
+				const res = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
+				if (res.ok) {
+					const data = (await res.json()) as { ok?: boolean; device?: typeof device };
+					if (data.ok && data.device) {
+						device = data.device;
+					}
+				}
+			} catch {}
+		} finally {
+			checkingPc = false;
+		}
 	}
 
 	onMount(() => {
@@ -226,6 +276,12 @@
 		} catch {
 			applyTheme('light');
 		}
+		try {
+			const savedEng = localStorage.getItem('peckhamr-media-engine');
+			if (savedEng === 'local' || savedEng === 'gpu') {
+				engineMode = savedEng;
+			}
+		} catch {}
 		pollBackendStatus();
 		const timer = setInterval(pollBackendStatus, 5000);
 
@@ -635,6 +691,13 @@
 			}
 		}
 
+		if (photoDocScan) {
+			applyDocScanToCanvas(canvas);
+		}
+		if (Math.abs(photoSharpness - 1.0) >= 0.05) {
+			applyUnsharpMaskToCanvas(canvas, photoSharpness);
+		}
+
 		return canvas;
 	}
 
@@ -792,22 +855,61 @@
 			};
 		}
 
-		const mimeMap: Record<string, string> = {
-			jpg: 'image/jpeg',
-			png: 'image/png',
-			webp: 'image/webp',
-			avif: 'image/avif',
-			ico: 'image/png',
-			bmp: 'image/bmp',
-			tiff: 'image/png',
-			gif: 'image/png'
-		};
-		const mime = mimeMap[photoFormat] || 'image/jpeg';
-		const blob: Blob = await new Promise((resolve) =>
-			canvas.toBlob((b) => resolve(b || new Blob()), mime, photoQuality / 100)
-		);
+		let blob: Blob;
+		if (photoFormat === 'bmp') {
+			const ctx = canvas.getContext('2d')!;
+			const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+			const bmpBytes = encodeBmp24(imgData.data, canvas.width, canvas.height);
+			const bmpBuf = new Uint8Array(bmpBytes.byteLength);
+			bmpBuf.set(bmpBytes);
+			blob = new Blob([bmpBuf], { type: 'image/bmp' });
+		} else if (photoFormat === 'tiff') {
+			const ctx = canvas.getContext('2d')!;
+			const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+			const tiffBytes = encodeTiffRgb(imgData.data, canvas.width, canvas.height);
+			const tiffBuf = new Uint8Array(tiffBytes.byteLength);
+			tiffBuf.set(tiffBytes);
+			blob = new Blob([tiffBuf], { type: 'image/tiff' });
+		} else if (photoFormat === 'ico') {
+			const icoCanvas = document.createElement('canvas');
+			const maxEdge = Math.min(256, Math.max(canvas.width, canvas.height));
+			const s = maxEdge / Math.max(canvas.width, canvas.height);
+			icoCanvas.width = Math.max(1, Math.round(canvas.width * s));
+			icoCanvas.height = Math.max(1, Math.round(canvas.height * s));
+			icoCanvas.getContext('2d')!.drawImage(canvas, 0, 0, icoCanvas.width, icoCanvas.height);
+			const pngBlob: Blob = await new Promise((resolve) =>
+				icoCanvas.toBlob((b) => resolve(b || new Blob()), 'image/png')
+			);
+			const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+			const icoBytes = wrapPngAsIco(pngBytes, icoCanvas.width, icoCanvas.height);
+			const icoBuf = new Uint8Array(icoBytes.byteLength);
+			icoBuf.set(icoBytes);
+			blob = new Blob([icoBuf], { type: 'image/x-icon' });
+		} else {
+			const mimeMap: Record<string, string> = {
+				jpg: 'image/jpeg',
+				png: 'image/png',
+				webp: 'image/webp',
+				avif: 'image/avif',
+				gif: 'image/png'
+			};
+			const mime = mimeMap[photoFormat] || 'image/jpeg';
+			blob = await new Promise((resolve) =>
+				canvas.toBlob((b) => resolve(b || new Blob()), mime, photoQuality / 100)
+			);
+		}
 		const url = URL.createObjectURL(blob);
 		const outName = `${stem}${stemSuffix}_${canvas.width}x${canvas.height}.${photoFormat}`;
+
+		let ocrText = '';
+		if (photoTranscribe) {
+			ocrText = await runBrowserPhotoOcr(canvas, (pct, lbl) => {
+				progressPct = pct;
+				progressLabel = lbl;
+				statusMsg = lbl;
+			});
+			if (ocrText) activeTranscript = ocrText;
+		}
 
 		return {
 			id: `photo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -818,8 +920,9 @@
 			outSize: blob.size,
 			dimensions: `${canvas.width}x${canvas.height}`,
 			downloadUrl: url,
+			transcript: ocrText || undefined,
 			elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(2)),
-			engine: engineLabel
+			engine: photoTranscribe ? `${engineLabel} + tesseract` : engineLabel
 		};
 	}
 
@@ -991,99 +1094,249 @@
 		};
 	}
 
-	// Browser-side Audio WAV Conversion + Trim + Speed/Pitch + Normalize + Reverse
+	// Browser-side Video Conversion + Audio Extract + Whisper Transcription (ffmpeg.wasm + Transformers.js)
+	async function convertVideoInBrowser(file: File): Promise<JobResult> {
+		const t0 = performance.now();
+		const fmt = (videoFormat || 'mp4').toLowerCase();
+		const isAudioExtract = AUDIO_ONLY_FORMATS.has(fmt);
+
+		const { blob, outputName } = await runBrowserFfmpeg(
+			file,
+			fmt,
+			(inName, outName) =>
+				buildVideoFfmpegArgs(inName, outName, {
+					format: fmt,
+					videoCodec,
+					resolution: videoResolution,
+					customW: videoCustomW,
+					customH: videoCustomH,
+					fps: videoFps,
+					crf: videoCrf,
+					targetMb: videoTargetMb,
+					rotateDeg: videoRotateDeg,
+					flipH: videoFlipH,
+					flipV: videoFlipV,
+					grayscale: videoGrayscale,
+					trimStart: videoTrimStart,
+					trimEnd: videoTrimEnd,
+					speed: videoSpeed,
+					mute: videoMute,
+					normalize: videoNormalize,
+					gainDb: videoGainDb,
+					durationSec: mediaDuration || undefined
+				}),
+			(pct, lbl) => {
+				progressPct = pct;
+				progressLabel = lbl;
+				statusMsg = lbl;
+			}
+		);
+
+		let transcript = '';
+		let srt = '';
+		let vtt = '';
+		if (videoTranscribe) {
+			const wRes = await runBrowserWhisperTranscribe(file, (pct, lbl) => {
+				progressPct = pct;
+				progressLabel = lbl;
+				statusMsg = lbl;
+			});
+			transcript = wRes.transcript;
+			srt = wRes.srt;
+			vtt = wRes.vtt;
+			if (transcript) activeTranscript = transcript;
+			if (srt) activeSrt = srt;
+			if (vtt) activeVtt = vtt;
+		}
+
+		const url = URL.createObjectURL(blob);
+		return {
+			id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+			inputName: file.name,
+			outputName,
+			mediaType: isAudioExtract ? 'audio' : 'video',
+			origSize: file.size,
+			outSize: blob.size,
+			downloadUrl: url,
+			transcript: transcript || undefined,
+			srt: srt || undefined,
+			vtt: vtt || undefined,
+			elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(2)),
+			engine: videoTranscribe ? 'browser (ffmpeg.wasm + whisper)' : 'browser (ffmpeg.wasm)'
+		};
+	}
+
+	// Browser-side Audio Conversion (fast WebAudio for WAV, ffmpeg.wasm for MP3/FLAC/M4A/OGG/Opus) + Whisper + Guitar Tab
 	async function convertAudioInBrowser(file: File): Promise<JobResult> {
 		const t0 = performance.now();
-		const arrayBuf = await file.arrayBuffer();
-		const actx = new (window.AudioContext || (window as any).webkitAudioContext)();
-		const decoded = await actx.decodeAudioData(arrayBuf);
-		await actx.close();
+		const fmt = (audioFormat || 'mp3').toLowerCase();
+		const useFfmpeg = fmt !== 'wav' || audioStripSilence;
 
-		const sr = audioSampleRate > 0 ? audioSampleRate : decoded.sampleRate;
-		const numCh = audioChannels === 1 ? 1 : decoded.numberOfChannels;
-		const startSec = Math.max(0, parseFloat(audioTrimStart || '0') || 0);
-		const endSec = parseFloat(audioTrimEnd || '0') > startSec ? parseFloat(audioTrimEnd) : decoded.duration;
-		const clipDur = Math.max(0.1, endSec - startSec);
-		const pitchFactor = Math.pow(2, audioPitchSemitones / 12);
-		const playbackRate = Math.max(0.25, Math.min(4.0, audioSpeed * pitchFactor));
-		const renderedDur = clipDur / playbackRate;
+		let outBlob: Blob;
+		let outName: string;
+		let baseEngine: string;
 
-		const offline = new OfflineAudioContext(numCh, Math.ceil(renderedDur * sr), sr);
-		const src = offline.createBufferSource();
+		if (useFfmpeg) {
+			const ffRes = await runBrowserFfmpeg(
+				file,
+				fmt,
+				(inName, outFile) =>
+					buildAudioFfmpegArgs(inName, outFile, {
+						format: fmt,
+						bitrate: audioBitrate,
+						sampleRate: audioSampleRate,
+						channels: audioChannels,
+						trimStart: audioTrimStart,
+						trimEnd: audioTrimEnd,
+						speed: audioSpeed,
+						pitchSemitones: audioPitchSemitones,
+						gainDb: audioGainDb,
+						fadeIn: audioFadeIn,
+						fadeOut: audioFadeOut,
+						normalize: audioNormalize,
+						stripSilence: audioStripSilence,
+						voiceClean: audioVoiceClean,
+						reverse: audioReverse,
+						durationSec: mediaDuration || undefined
+					}),
+				(pct, lbl) => {
+					progressPct = pct;
+					progressLabel = lbl;
+					statusMsg = lbl;
+				}
+			);
+			outBlob = ffRes.blob;
+			outName = ffRes.outputName;
+			baseEngine = 'browser (ffmpeg.wasm)';
+		} else {
+			progressPct = 20;
+			progressLabel = 'rendering wav via WebAudio...';
+			const arrayBuf = await file.arrayBuffer();
+			const actx = new (window.AudioContext || (window as any).webkitAudioContext)();
+			const decoded = await actx.decodeAudioData(arrayBuf);
+			await actx.close();
 
-		if (audioReverse) {
-			for (let c = 0; c < decoded.numberOfChannels; c++) {
-				Array.prototype.reverse.call(decoded.getChannelData(c));
-			}
-		}
+			const sr = audioSampleRate > 0 ? audioSampleRate : decoded.sampleRate;
+			const numCh = audioChannels === 1 ? 1 : decoded.numberOfChannels;
+			const startSec = Math.max(0, parseFloat(audioTrimStart || '0') || 0);
+			const endSec = parseFloat(audioTrimEnd || '0') > startSec ? parseFloat(audioTrimEnd) : decoded.duration;
+			const clipDur = Math.max(0.1, endSec - startSec);
+			const pitchFactor = Math.pow(2, audioPitchSemitones / 12);
+			const playbackRate = Math.max(0.25, Math.min(4.0, audioSpeed * pitchFactor));
+			const renderedDur = clipDur / playbackRate;
 
-		src.buffer = decoded;
-		src.playbackRate.value = playbackRate;
+			const offline = new OfflineAudioContext(numCh, Math.ceil(renderedDur * sr), sr);
+			const src = offline.createBufferSource();
 
-		let lastNode: AudioNode = src;
-		if (audioVoiceClean) {
-			const hp = offline.createBiquadFilter();
-			hp.type = 'highpass';
-			hp.frequency.value = 85;
-			const lp = offline.createBiquadFilter();
-			lp.type = 'lowpass';
-			lp.frequency.value = 8000;
-			lastNode.connect(hp);
-			hp.connect(lp);
-			lastNode = lp;
-		}
-
-		const gainNode = offline.createGain();
-		const linearGain = Math.pow(10, audioGainDb / 20);
-		gainNode.gain.setValueAtTime(linearGain, 0);
-		if (audioFadeIn > 0) {
-			gainNode.gain.setValueAtTime(0.001, 0);
-			gainNode.gain.linearRampToValueAtTime(linearGain, Math.min(audioFadeIn, renderedDur));
-		}
-		if (audioFadeOut > 0 && renderedDur > audioFadeOut) {
-			gainNode.gain.setValueAtTime(linearGain, renderedDur - audioFadeOut);
-			gainNode.gain.linearRampToValueAtTime(0.001, renderedDur);
-		}
-		lastNode.connect(gainNode);
-		gainNode.connect(offline.destination);
-
-		src.start(0, startSec, clipDur);
-		const rendered = await offline.startRendering();
-
-		// Peak normalize if requested
-		if (audioNormalize) {
-			let peak = 0;
-			for (let c = 0; c < rendered.numberOfChannels; c++) {
-				const ch = rendered.getChannelData(c);
-				for (let i = 0; i < ch.length; i++) {
-					const a = Math.abs(ch[i]);
-					if (a > peak) peak = a;
+			if (audioReverse) {
+				for (let c = 0; c < decoded.numberOfChannels; c++) {
+					Array.prototype.reverse.call(decoded.getChannelData(c));
 				}
 			}
-			if (peak > 0.001) {
-				const normScale = 0.96 / peak;
+
+			src.buffer = decoded;
+			src.playbackRate.value = playbackRate;
+
+			let lastNode: AudioNode = src;
+			if (audioVoiceClean) {
+				const hp = offline.createBiquadFilter();
+				hp.type = 'highpass';
+				hp.frequency.value = 85;
+				const lp = offline.createBiquadFilter();
+				lp.type = 'lowpass';
+				lp.frequency.value = 8000;
+				lastNode.connect(hp);
+				hp.connect(lp);
+				lastNode = lp;
+			}
+
+			const gainNode = offline.createGain();
+			const linearGain = Math.pow(10, audioGainDb / 20);
+			gainNode.gain.setValueAtTime(linearGain, 0);
+			if (audioFadeIn > 0) {
+				gainNode.gain.setValueAtTime(0.001, 0);
+				gainNode.gain.linearRampToValueAtTime(linearGain, Math.min(audioFadeIn, renderedDur));
+			}
+			if (audioFadeOut > 0 && renderedDur > audioFadeOut) {
+				gainNode.gain.setValueAtTime(linearGain, renderedDur - audioFadeOut);
+				gainNode.gain.linearRampToValueAtTime(0.001, renderedDur);
+			}
+			lastNode.connect(gainNode);
+			gainNode.connect(offline.destination);
+
+			src.start(0, startSec, clipDur);
+			const rendered = await offline.startRendering();
+
+			if (audioNormalize) {
+				let peak = 0;
 				for (let c = 0; c < rendered.numberOfChannels; c++) {
 					const ch = rendered.getChannelData(c);
-					for (let i = 0; i < ch.length; i++) ch[i] *= normScale;
+					for (let i = 0; i < ch.length; i++) {
+						const a = Math.abs(ch[i]);
+						if (a > peak) peak = a;
+					}
+				}
+				if (peak > 0.001) {
+					const normScale = 0.96 / peak;
+					for (let c = 0; c < rendered.numberOfChannels; c++) {
+						const ch = rendered.getChannelData(c);
+						for (let i = 0; i < ch.length; i++) ch[i] *= normScale;
+					}
 				}
 			}
+
+			outBlob = audioBufferToWavBlob(rendered);
+			const stem = file.name.replace(/\.[^.]+$/, '');
+			outName = `${stem}_conv.wav`;
+			baseEngine = 'browser (webaudio)';
 		}
 
-		const wavBlob = audioBufferToWavBlob(rendered);
-		const url = URL.createObjectURL(wavBlob);
-		const stem = file.name.replace(/\.[^.]+$/, '');
-		const outName = `${stem}_conv.wav`;
+		let transcript = '';
+		let srt = '';
+		let vtt = '';
+		let guitarTab = '';
+		const extras: string[] = [];
 
+		if (audioTranscribe) {
+			const wRes = await runBrowserWhisperTranscribe(file, (pct, lbl) => {
+				progressPct = pct;
+				progressLabel = lbl;
+				statusMsg = lbl;
+			});
+			transcript = wRes.transcript;
+			srt = wRes.srt;
+			vtt = wRes.vtt;
+			if (transcript) activeTranscript = transcript;
+			if (srt) activeSrt = srt;
+			if (vtt) activeVtt = vtt;
+			extras.push('whisper');
+		}
+
+		if (audioGuitarTab) {
+			guitarTab = await runBrowserGuitarTab(file, (pct, lbl) => {
+				progressPct = pct;
+				progressLabel = lbl;
+				statusMsg = lbl;
+			});
+			if (guitarTab) activeGuitarTab = guitarTab;
+			extras.push('guitar-tab');
+		}
+
+		const url = URL.createObjectURL(outBlob);
 		return {
-			id: `audio_${Date.now()}`,
+			id: `audio_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
 			inputName: file.name,
 			outputName: outName,
 			mediaType: 'audio',
 			origSize: file.size,
-			outSize: wavBlob.size,
+			outSize: outBlob.size,
 			downloadUrl: url,
+			transcript: transcript || undefined,
+			srt: srt || undefined,
+			vtt: vtt || undefined,
+			guitarTab: guitarTab || undefined,
 			elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(2)),
-			engine: 'browser-webaudio'
+			engine: extras.length > 0 ? `${baseEngine} + ${extras.join('+')}` : baseEngine
 		};
 	}
 
@@ -1319,8 +1572,16 @@
 			return;
 		}
 		processing = true;
+		progressPct = 0;
+		progressLabel = 'starting...';
 		statusMsg = 'processing...';
 		const options = buildOptionsPayload();
+
+		const useGpuServer = engineMode === 'gpu' && pcAvailable;
+		const fellBackFromOfflinePc = engineMode === 'gpu' && !pcAvailable;
+		if (fellBackFromOfflinePc) {
+			statusMsg = 'PC not available — running locally in browser...';
+		}
 
 		// Multi-file Image/PDF -> single merged PDF in browser
 		if (
@@ -1328,7 +1589,7 @@
 			photoFormat === 'pdf' &&
 			filesQueue.length > 1 &&
 			pdfMergeQueue &&
-			!photoTranscribe
+			(!photoTranscribe || !useGpuServer)
 		) {
 			try {
 				const mergedJob = await convertQueueToMergedPdfInBrowser(filesQueue);
@@ -1338,66 +1599,51 @@
 				statusMsg = `error: ${err?.message || err}`;
 			} finally {
 				processing = false;
+				progressPct = 0;
+				progressLabel = '';
 			}
 			return;
 		}
 
-		const needsServer =
-			enginePref === 'server' ||
-			(enginePref === 'auto' &&
-				(localDaemonOnline || device.online) &&
-				(activeTab === 'video' ||
-					photoTranscribe ||
-					photoDocScan ||
-					photoFormat === 'tiff' ||
-					audioTranscribe ||
-					audioGuitarTab ||
-					audioFormat !== 'wav'));
+		async function runLocalForFile(f: File): Promise<JobResult[]> {
+			if (activeTab === 'photo') {
+				if (isFilePdf(f)) {
+					return await convertPdfInBrowser(f);
+				}
+				return [await convertPhotoInBrowser(f)];
+			}
+			if (activeTab === 'video') {
+				return [await convertVideoInBrowser(f)];
+			}
+			return [await convertAudioInBrowser(f)];
+		}
 
 		try {
 			for (let i = 0; i < filesQueue.length; i++) {
 				const f = filesQueue[i];
-				statusMsg = `converting ${i + 1}/${filesQueue.length}: ${f.name}`;
+				statusMsg = `${useGpuServer ? 'PC GPU' : 'Local'} converting ${i + 1}/${filesQueue.length}: ${f.name}`;
 
-				// Multi-page PDF -> multiple individual images in browser (unless OCR/doc_scan requires server)
-				if (activeTab === 'photo' && isFilePdf(f) && !needsServer) {
-					const pdfJobs = await convertPdfInBrowser(f);
-					results = [...pdfJobs.reverse(), ...results];
-					continue;
-				}
-
-				let job: JobResult;
-				if (needsServer) {
+				if (useGpuServer) {
 					try {
-						job = await convertViaServerOrBridge(f, options);
-					} catch (srvErr) {
-						if (activeTab === 'photo') {
-							if (isFilePdf(f)) {
-								const pdfJobs = await convertPdfInBrowser(f);
-								results = [...pdfJobs.reverse(), ...results];
-								continue;
-							}
-							job = await convertPhotoInBrowser(f);
-						} else if (activeTab === 'audio') {
-							job = await convertAudioInBrowser(f);
-						} else {
-							throw srvErr;
-						}
+						const job = await convertViaServerOrBridge(f, options);
+						results = [job, ...results];
+					} catch {
+						statusMsg = `PC GPU unreachable — falling back to browser local for ${f.name}...`;
+						const localJobs = await runLocalForFile(f);
+						results = [...localJobs.reverse(), ...results];
 					}
-				} else if (activeTab === 'photo') {
-					job = await convertPhotoInBrowser(f);
-				} else if (activeTab === 'audio') {
-					job = await convertAudioInBrowser(f);
 				} else {
-					job = await convertViaServerOrBridge(f, options);
+					const localJobs = await runLocalForFile(f);
+					results = [...localJobs.reverse(), ...results];
 				}
-				results = [job, ...results];
 			}
-			statusMsg = `done (${filesQueue.length} file${filesQueue.length > 1 ? 's' : ''})`;
+			statusMsg = `done (${filesQueue.length} file${filesQueue.length > 1 ? 's' : ''}${fellBackFromOfflinePc ? ' · ran locally' : ''})`;
 		} catch (err: any) {
 			statusMsg = `error: ${err?.message || err}`;
 		} finally {
 			processing = false;
+			progressPct = 0;
+			progressLabel = '';
 		}
 	}
 
@@ -1442,15 +1688,40 @@
 			{#if statusMsg}
 				<span class="msg">{statusMsg}</span>
 			{/if}
-			<select class="mini-select" bind:value={enginePref} title="execution engine">
-				<option value="auto">engine: auto</option>
-				<option value="browser">engine: browser</option>
-				<option value="server">engine: nixos gpu</option>
-			</select>
-			<span class="status" class:online={localDaemonOnline || device.online}>
+			<div class="engine-toggle" role="group" aria-label="Processing engine">
+				<button
+					type="button"
+					class="engine-btn"
+					class:active={engineMode === 'local'}
+					onclick={() => setEngineMode('local')}
+					title="Run everything 100% locally in your browser (Canvas, WebAudio, ffmpeg.wasm, Whisper, Tesseract)"
+				>
+					Local (Browser)
+				</button>
+				<button
+					type="button"
+					class="engine-btn"
+					class:active={engineMode === 'gpu'}
+					onclick={() => setEngineMode('gpu')}
+					title={pcAvailable
+						? `Offload to ${pcStatusDetail}`
+						: 'PC is currently not available — will fall back to browser if run'}
+				>
+					PC GPU
+				</button>
+			</div>
+			<button
+				type="button"
+				class="status"
+				class:online={pcAvailable}
+				class:offline={!pcAvailable}
+				onclick={pollBackendStatus}
+				title="{pcStatusDetail} — click to re-check PC availability"
+			>
 				<span class="dot"></span>
-				{localDaemonOnline ? 'local:8766' : device.online ? 'nixos:online' : 'browser-only'}
-			</span>
+				<span>PC: {pcAvailable ? 'Available' : 'Not Available'}</span>
+				<span class="pc-refresh" class:spin={checkingPc} aria-hidden="true">↻</span>
+			</button>
 			<button
 				type="button"
 				class="theme-btn"
@@ -1463,6 +1734,36 @@
 			</button>
 		</div>
 	</header>
+
+	<div class="pc-banner" class:online={pcAvailable} class:warn={engineMode === 'gpu' && !pcAvailable}>
+		<span class="pc-banner-left">
+			<span class="dot"></span>
+			<strong>{pcAvailable ? 'PC Available' : 'PC Not Available'}</strong>
+			<span class="sep">·</span>
+			<span class="muted">{pcStatusDetail}</span>
+		</span>
+		<span class="pc-banner-right">
+			{#if engineMode === 'gpu' && !pcAvailable}
+				<span class="warn-text">PC offline — jobs will run locally in browser</span>
+				<button type="button" class="btn-xs" onclick={() => setEngineMode('local')}>
+					switch to local
+				</button>
+			{:else if engineMode === 'local'}
+				<span class="muted">Running 100% locally in browser (zero uploads)</span>
+			{:else}
+				<span class="muted">Using PC GPU / FFmpeg engine</span>
+			{/if}
+		</span>
+	</div>
+
+	{#if processing && (progressPct > 0 || progressLabel)}
+		<div class="progress-wrap" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+			<div class="progress-track">
+				<div class="progress-fill" style="width: {Math.max(4, progressPct)}%;"></div>
+			</div>
+			<span class="progress-text">{progressLabel || statusMsg} ({progressPct}%)</span>
+		</div>
+	{/if}
 
 	<!-- Mode Switcher & Dropbar -->
 	<div class="mode-bar">
@@ -1834,8 +2135,8 @@
 					<label class="chk"><input type="checkbox" bind:checked={photoInvert} /><span>invert</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={photoSepia} /><span>sepia</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={photoAutocontrast} /><span>auto-level</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoDocScan} /><span>doc scan (clahe)</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoTranscribe} /><span>ocr / latex (vlm)</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoDocScan} /><span>doc scan</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoTranscribe} /><span>ocr ({engineMode === 'gpu' && pcAvailable ? 'vlm latex' : 'browser tesseract'})</span></label>
 				</div>
 
 				{#if photoTranscribe}
@@ -1967,7 +2268,7 @@
 					<label class="chk"><input type="checkbox" bind:checked={videoMute} /><span>strip audio</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoNormalize} /><span>loudnorm</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoGrayscale} /><span>grayscale</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe (whisper)</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoBurnSubs} /><span>burn-in subtitles</span></label>
 				</div>
 
@@ -2079,8 +2380,8 @@
 					<label class="chk"><input type="checkbox" bind:checked={audioStripSilence} /><span>strip silence</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioVoiceClean} /><span>voice bandpass</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioReverse} /><span>reverse</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe (whisper)</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && pcAvailable ? 'gpu hpss' : 'browser'})</span></label>
 				</div>
 			{/if}
 		</section>
@@ -2224,14 +2525,33 @@
 		font-weight: 500;
 	}
 
-	.mini-select {
-		padding: 0.18rem 0.45rem;
-		font-size: 0.75rem;
+	.engine-toggle {
+		display: inline-flex;
+		align-items: center;
 		background: var(--mp-bg-elevated);
-		border: 1px solid var(--mp-border);
-		color: var(--mp-text-body);
-		border-radius: 4px;
-		width: auto;
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 5px;
+		padding: 2px;
+		gap: 2px;
+	}
+	.engine-btn {
+		background: transparent;
+		border: none;
+		border-radius: 3px;
+		padding: 0.2rem 0.55rem;
+		font-family: var(--mono-font);
+		font-size: 0.73rem;
+		color: var(--mp-text-muted);
+		cursor: pointer;
+		transition: background 0.14s ease, color 0.14s ease;
+	}
+	.engine-btn:hover {
+		color: var(--mp-text);
+	}
+	.engine-btn.active {
+		background: var(--mp-bg-subtle);
+		color: var(--mp-green);
+		font-weight: 700;
 	}
 
 	.status {
@@ -2241,22 +2561,100 @@
 		color: var(--mp-text-muted);
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		padding: 0.18rem 0.5rem;
+		padding: 0.2rem 0.55rem;
 		border-radius: 4px;
-		font-size: 0.75rem;
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		cursor: pointer;
+	}
+	.status:hover {
+		border-color: var(--mp-border-strong);
 	}
 	.status.online {
 		color: var(--mp-text);
 		border-color: var(--mp-green);
 	}
-	.dot {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--mp-text-faint);
+	.status.offline {
+		color: var(--mp-text-muted);
+		border-color: var(--mp-border-strong);
 	}
-	.status.online .dot {
+	.pc-refresh {
+		font-size: 0.72rem;
+		color: var(--mp-text-faint);
+		display: inline-block;
+	}
+	.pc-refresh.spin {
+		animation: spin 0.7s linear infinite;
+	}
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+	.dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--mp-red);
+		flex-shrink: 0;
+	}
+	.status.online .dot,
+	.pc-banner.online .dot {
 		background: var(--mp-green);
+	}
+
+	.pc-banner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+		padding: 0.4rem 0.65rem;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		border-radius: 5px;
+		font-size: 0.74rem;
+	}
+	.pc-banner.warn {
+		border-color: var(--mp-orange);
+	}
+	.pc-banner-left,
+	.pc-banner-right {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+	.warn-text {
+		color: var(--mp-orange);
+		font-weight: 600;
+	}
+
+	.progress-wrap {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		padding: 0.35rem 0.65rem;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 5px;
+	}
+	.progress-track {
+		flex: 1;
+		height: 7px;
+		background: var(--mp-bg);
+		border-radius: 4px;
+		overflow: hidden;
+	}
+	.progress-fill {
+		height: 100%;
+		background: var(--mp-green);
+		transition: width 0.15s ease;
+	}
+	.progress-text {
+		font-size: 0.72rem;
+		color: var(--mp-text-muted);
+		white-space: nowrap;
 	}
 
 	.theme-btn {
