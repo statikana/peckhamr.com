@@ -1098,13 +1098,15 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				await db.prepare('DELETE FROM PublicNotes WHERE path = ?').bind(r.path).run();
 			}
 		}
-		const existingAssets = await db.prepare('SELECT path FROM PublicNoteAssets').all<{ path: string }>();
-		for (const r of existingAssets.results || []) {
-			if (!validAssetPaths.has(r.path)) {
-				await db.batch([
-					db.prepare('DELETE FROM PublicNoteAssetChunks WHERE asset_path = ?').bind(r.path),
-					db.prepare('DELETE FROM PublicNoteAssets WHERE path = ?').bind(r.path)
-				]);
+		if (body.prune_assets !== false && Array.isArray(body.valid_assets)) {
+			const existingAssets = await db.prepare('SELECT path FROM PublicNoteAssets').all<{ path: string }>();
+			for (const r of existingAssets.results || []) {
+				if (!validAssetPaths.has(r.path)) {
+					await db.batch([
+						db.prepare('DELETE FROM PublicNoteAssetChunks WHERE asset_path = ?').bind(r.path),
+						db.prepare('DELETE FROM PublicNoteAssets WHERE path = ?').bind(r.path)
+					]);
+				}
 			}
 		}
 		return jsonResponse({ ok: true });
