@@ -13,7 +13,7 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
     "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
-    "test:core": "node --test src/lib/courses/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/sqliteD1.test.ts",
+    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/sqliteD1.test.ts",
     "gen": "wrangler types"
   },
   "devDependencies": {

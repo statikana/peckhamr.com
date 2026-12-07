@@ -1,16 +1,21 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { appUrl } from '../../lib/apps';
+	import {
+		buildOrganizedTree,
+		classifyNote,
+		getCourseMeta,
+		getPrevNextNotes,
+		type NoteDomain,
+		type NoteSortMode,
+		type NoteSummaryItem
+	} from '../../lib/notes/organization';
+	import NotesSidebar, { type SyncStatusInfo } from '../../lib/notes/NotesSidebar.svelte';
+	import NotesLibraryView from '../../lib/notes/NotesLibraryView.svelte';
+	import VaultSyncModal, { type RecentEditRow } from '../../lib/notes/VaultSyncModal.svelte';
 
-	interface NoteSummary {
-		path: string;
-		course: string;
-		title: string;
-		sha256: string;
-		size_bytes: number;
-		updated_at: number;
-	}
+	type NoteSummary = NoteSummaryItem;
 
 	interface NoteFull extends NoteSummary {
 		content: string;
@@ -46,6 +51,9 @@
 		level: number;
 	}
 
+	const SYNC_KEY_STORAGE = 'peckhamr-notes-sync-key';
+	const STARRED_STORAGE = 'peckhamr-notes-starred';
+
 	let notesList = $state<NoteSummary[]>([]);
 	let loadingTree = $state(true);
 	let loadingNote = $state(false);
@@ -53,6 +61,8 @@
 	let currentNote = $state<NoteFull | null>(null);
 	let showRaw = $state(false);
 	let showAutoSuiteHub = $state(false);
+	let showLibrary = $state(false);
+	let libraryFocusCourse = $state('');
 	let activeHubCategory = $state('All');
 	let hubAiQuery = $state('Explain the Hong-Ou-Mandel coincidence dip on a 50:50 beam splitter');
 	let hubAiCourse = $state('all');
@@ -65,11 +75,37 @@
 	let searchQuery = $state('');
 	let searchHits = $state<SearchHit[]>([]);
 	let searching = $state(false);
-	let collapsedCourses = $state<Record<string, boolean>>({});
 	let mobileSidebarOpen = $state(false);
 	let copyStatus = $state('');
 	let katexReady = $state(false);
 	let theme = $state<'light' | 'dark'>('light');
+
+	// Organization state
+	let domainFilter = $state<'all' | NoteDomain>('all');
+	let kindFilter = $state<'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred'>('all');
+	let tagFilter = $state('');
+	let quickFilter = $state('');
+	let sortMode = $state<NoteSortMode>('smart');
+	let starredPaths = $state<string[]>([]);
+
+	// Bidirectional Vault Sync-Back state
+	let syncKey = $state('');
+	let syncUnlocked = $state(false);
+	let syncStatus = $state<SyncStatusInfo | null>(null);
+	let recentEdits = $state<RecentEditRow[]>([]);
+	let modalMode = $state<'closed' | 'sync' | 'new' | 'move'>('closed');
+	let modalNewPrefix = $state('quantum/notes/');
+	let modalBusy = $state(false);
+	let modalError = $state('');
+
+	// In-browser Markdown Editor state (syncs back to Obsidian vault)
+	let editMode = $state(false);
+	let editDraft = $state('');
+	let editSplitPreview = $state(true);
+	let savingNote = $state(false);
+	let syncToast = $state('');
+	let syncToastKind = $state<'info' | 'ok' | 'warn'>('info');
+	let pendingPollTimer: ReturnType<typeof setInterval> | null = null;
 
 	function applyTheme(next: 'light' | 'dark') {
 		theme = next === 'dark' ? 'dark' : 'light';
@@ -265,27 +301,386 @@
 		}
 	}
 
-	// Group notes by course folder
-	const groupedByCourse = $derived.by(() => {
-		const groups: Record<string, NoteSummary[]> = {};
-		for (const n of notesList) {
-			const c = n.course || 'general';
-			if (!groups[c]) groups[c] = [];
-			groups[c].push(n);
-		}
-		// Sort notes within each course: index note (e.g. Quantum.md) first, then newest lectures first
-		for (const c of Object.keys(groups)) {
-			groups[c].sort((a, b) => {
-				const aDepth = a.path.split('/').length;
-				const bDepth = b.path.split('/').length;
-				if (aDepth !== bDepth) return aDepth - bDepth;
-				return b.path.localeCompare(a.path);
-			});
-		}
-		return groups;
-	});
+	const starredSet = $derived(new Set(starredPaths));
 
-	const courseNames = $derived(Object.keys(groupedByCourse).sort());
+	const organizedTree = $derived.by(() =>
+		buildOrganizedTree(notesList, {
+			domainFilter,
+			kindFilter,
+			tagFilter,
+			quickFilter,
+			sortMode,
+			starredPaths: starredSet
+		})
+	);
+
+	const fullOrganizedTree = $derived.by(() =>
+		buildOrganizedTree(notesList, { sortMode: 'smart', starredPaths: starredSet })
+	);
+
+	const recentNotesList = $derived.by(() =>
+		[...notesList].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).slice(0, 8)
+	);
+
+	const starredNotesList = $derived.by(() => notesList.filter((n) => starredSet.has(n.path)));
+
+	const currentClassification = $derived(currentNote ? classifyNote(currentNote) : null);
+
+	const currentCourseMeta = $derived(
+		currentClassification ? getCourseMeta(currentClassification.courseKey) : null
+	);
+
+	const prevNextNav = $derived.by(() =>
+		selectedPath ? getPrevNextNotes(organizedTree.flatOrdered, selectedPath) : { prev: null, next: null }
+	);
+
+	function toggleStarNote(path: string) {
+		const next = starredSet.has(path)
+			? starredPaths.filter((p) => p !== path)
+			: [...starredPaths, path];
+		starredPaths = next;
+		try {
+			localStorage.setItem(STARRED_STORAGE, JSON.stringify(next));
+		} catch {}
+	}
+
+	function showSyncNotification(msg: string, kind: 'info' | 'ok' | 'warn' = 'info', autoClearMs = 5000) {
+		syncToast = msg;
+		syncToastKind = kind;
+		if (autoClearMs > 0) {
+			setTimeout(() => {
+				if (syncToast === msg) syncToast = '';
+			}, autoClearMs);
+		}
+	}
+
+	function stopPendingPoll() {
+		if (pendingPollTimer) {
+			clearInterval(pendingPollTimer);
+			pendingPollTimer = null;
+		}
+	}
+
+	async function fetchRecentEdits(keyOverride?: string) {
+		const key = (keyOverride ?? syncKey).trim();
+		if (!key) return;
+		try {
+			const res = await fetch(appUrl('notes', '/api?action=recent_edits'), {
+				headers: { 'X-Notes-Sync-Key': key }
+			});
+			const data = (await res.json()) as {
+				ok?: boolean;
+				edits?: RecentEditRow[];
+				sync_status?: SyncStatusInfo;
+			};
+			if (data.ok) {
+				recentEdits = data.edits || [];
+				if (data.sync_status) syncStatus = data.sync_status;
+			}
+		} catch {}
+	}
+
+	function watchEditSyncBack(editId: string) {
+		stopPendingPoll();
+		let checks = 0;
+		pendingPollTimer = setInterval(async () => {
+			checks++;
+			await fetchRecentEdits();
+			const row = recentEdits.find((e) => e.id === editId);
+			if (row && row.status !== 'pending') {
+				stopPendingPoll();
+				if (row.status === 'applied') {
+					showSyncNotification(`Synced to Obsidian vault: ${row.detail || row.path}`, 'ok', 6500);
+				} else if (row.status === 'conflict') {
+					showSyncNotification(`Sync conflict: ${row.detail}`, 'warn', 9000);
+				} else {
+					showSyncNotification(`Vault sync failed: ${row.detail}`, 'warn', 9000);
+				}
+			} else if (checks >= 12) {
+				stopPendingPoll();
+			}
+		}, 4000);
+	}
+
+	async function unlockSyncKey(candidateKey: string, silent = false): Promise<boolean> {
+		const trimmed = candidateKey.trim();
+		if (!trimmed) return false;
+		if (!silent) {
+			modalBusy = true;
+			modalError = '';
+		}
+		try {
+			const res = await fetch(appUrl('notes', '/api'), {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Notes-Sync-Key': trimmed
+				},
+				body: JSON.stringify({ action: 'verify_key' })
+			});
+			const data = (await res.json()) as {
+				ok?: boolean;
+				error?: string;
+				sync_status?: SyncStatusInfo;
+			};
+			if (data.ok) {
+				syncKey = trimmed;
+				syncUnlocked = true;
+				if (data.sync_status) syncStatus = data.sync_status;
+				try {
+					localStorage.setItem(SYNC_KEY_STORAGE, trimmed);
+				} catch {}
+				await fetchRecentEdits(trimmed);
+				return true;
+			} else if (!silent) {
+				modalError = data.error || 'Invalid NOTES_SYNC_KEY';
+			}
+		} catch (e) {
+			if (!silent) modalError = `Network error: ${e instanceof Error ? e.message : String(e)}`;
+		} finally {
+			if (!silent) modalBusy = false;
+		}
+		return false;
+	}
+
+	function lockSyncMode() {
+		stopPendingPoll();
+		syncKey = '';
+		syncUnlocked = false;
+		editMode = false;
+		recentEdits = [];
+		try {
+			localStorage.removeItem(SYNC_KEY_STORAGE);
+		} catch {}
+	}
+
+	function startEditingCurrentNote() {
+		if (!currentNote) return;
+		if (!syncUnlocked) {
+			modalError = '';
+			modalMode = 'sync';
+			return;
+		}
+		editDraft = currentNote.content;
+		editMode = true;
+		showRaw = false;
+		showLibrary = false;
+		showAutoSuiteHub = false;
+	}
+
+	async function saveEditedNote() {
+		if (!currentNote || !syncUnlocked || savingNote) return;
+		savingNote = true;
+		try {
+			const res = await fetch(appUrl('notes', '/api'), {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Notes-Sync-Key': syncKey
+				},
+				body: JSON.stringify({
+					action: 'web_save_note',
+					path: currentNote.path,
+					course: currentNote.course,
+					content: editDraft,
+					base_sha256: currentNote.sha256
+				})
+			});
+			const data = (await res.json()) as {
+				ok?: boolean;
+				error?: string;
+				edit_id?: string;
+				pending_edits_count?: number;
+				note?: NoteFull;
+			};
+			if (!data.ok || !data.note) {
+				showSyncNotification(data.error || 'Failed to save note', 'warn', 6000);
+				return;
+			}
+			currentNote = data.note;
+			notesList = notesList.some((n) => n.path === data.note!.path)
+				? notesList.map((n) => (n.path === data.note!.path ? { ...n, ...data.note! } : n))
+				: [...notesList, data.note];
+			if (syncStatus && typeof data.pending_edits_count === 'number') {
+				syncStatus = { ...syncStatus, pending_edits_count: data.pending_edits_count };
+			}
+			editMode = false;
+			showSyncNotification('Saved online · queued to sync back to Obsidian vault (~15s)...', 'info', 8000);
+			if (data.edit_id) {
+				await fetchRecentEdits();
+				watchEditSyncBack(data.edit_id);
+			}
+		} catch (e) {
+			showSyncNotification(`Save failed: ${e instanceof Error ? e.message : String(e)}`, 'warn', 6000);
+		} finally {
+			savingNote = false;
+		}
+	}
+
+	async function createNewVaultNote(path: string, title: string, tagsCsv: string) {
+		if (!syncUnlocked) return;
+		modalBusy = true;
+		modalError = '';
+		const today = new Date().toISOString().slice(0, 10);
+		const tagArr = tagsCsv
+			.split(',')
+			.map((t) => t.trim().replace(/^#/, ''))
+			.filter(Boolean);
+		const fmLines = ['---', `title: "${title.replace(/"/g, '\\"')}"`, `date: ${today}`];
+		if (tagArr.length > 0) {
+			fmLines.push(`tags: [${tagArr.join(', ')}]`);
+		}
+		fmLines.push('---', '', `# ${title}`, '', '');
+		const initialContent = fmLines.join('\n');
+
+		try {
+			const res = await fetch(appUrl('notes', '/api'), {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Notes-Sync-Key': syncKey
+				},
+				body: JSON.stringify({
+					action: 'web_save_note',
+					path,
+					title,
+					content: initialContent,
+					base_sha256: ''
+				})
+			});
+			const data = (await res.json()) as {
+				ok?: boolean;
+				error?: string;
+				edit_id?: string;
+				pending_edits_count?: number;
+				note?: NoteFull;
+			};
+			if (!data.ok || !data.note) {
+				modalError = data.error || 'Failed to create note';
+				return;
+			}
+			notesList = [...notesList.filter((n) => n.path !== data.note!.path), data.note];
+			currentNote = data.note;
+			selectedPath = data.note.path;
+			editDraft = data.note.content;
+			editMode = true;
+			showLibrary = false;
+			showAutoSuiteHub = false;
+			modalMode = 'closed';
+			if (syncStatus && typeof data.pending_edits_count === 'number') {
+				syncStatus = { ...syncStatus, pending_edits_count: data.pending_edits_count };
+			}
+			showSyncNotification(`Created ${data.note.path} · syncing back to vault...`, 'info', 7000);
+			if (data.edit_id) {
+				await fetchRecentEdits();
+				watchEditSyncBack(data.edit_id);
+			}
+		} catch (e) {
+			modalError = `Create failed: ${e instanceof Error ? e.message : String(e)}`;
+		} finally {
+			modalBusy = false;
+		}
+	}
+
+	async function moveVaultNote(oldPath: string, newPath: string) {
+		if (!syncUnlocked) return;
+		modalBusy = true;
+		modalError = '';
+		try {
+			const res = await fetch(appUrl('notes', '/api'), {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Notes-Sync-Key': syncKey
+				},
+				body: JSON.stringify({
+					action: 'web_move_note',
+					old_path: oldPath,
+					new_path: newPath
+				})
+			});
+			const data = (await res.json()) as {
+				ok?: boolean;
+				error?: string;
+				edit_id?: string;
+				pending_edits_count?: number;
+				note?: NoteFull;
+			};
+			if (!data.ok || !data.note) {
+				modalError = data.error || 'Failed to move note';
+				return;
+			}
+			notesList = [...notesList.filter((n) => n.path !== oldPath && n.path !== data.note!.path), data.note];
+			currentNote = data.note;
+			selectedPath = data.note.path;
+			modalMode = 'closed';
+			if (syncStatus && typeof data.pending_edits_count === 'number') {
+				syncStatus = { ...syncStatus, pending_edits_count: data.pending_edits_count };
+			}
+			showSyncNotification(`Moved to ${data.note.path} · syncing move to vault...`, 'info', 7000);
+			if (data.edit_id) {
+				await fetchRecentEdits();
+				watchEditSyncBack(data.edit_id);
+			}
+		} catch (e) {
+			modalError = `Move failed: ${e instanceof Error ? e.message : String(e)}`;
+		} finally {
+			modalBusy = false;
+		}
+	}
+
+	async function deleteCurrentVaultNote() {
+		if (!currentNote || !syncUnlocked) return;
+		const target = currentNote.path;
+		if (
+			typeof window !== 'undefined' &&
+			!window.confirm(`Move "${target}" to vault .trash/ and remove from web notes?`)
+		) {
+			return;
+		}
+		try {
+			const res = await fetch(appUrl('notes', '/api'), {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'X-Notes-Sync-Key': syncKey
+				},
+				body: JSON.stringify({ action: 'web_delete_note', path: target })
+			});
+			const data = (await res.json()) as {
+				ok?: boolean;
+				error?: string;
+				edit_id?: string;
+				pending_edits_count?: number;
+			};
+			if (!data.ok) {
+				showSyncNotification(data.error || 'Delete failed', 'warn', 6000);
+				return;
+			}
+			notesList = notesList.filter((n) => n.path !== target);
+			currentNote = null;
+			selectedPath = '';
+			editMode = false;
+			showLibrary = true;
+			if (syncStatus && typeof data.pending_edits_count === 'number') {
+				syncStatus = { ...syncStatus, pending_edits_count: data.pending_edits_count };
+			}
+			showSyncNotification(`Queued move to .trash/: ${target}`, 'info', 7000);
+			if (data.edit_id) {
+				await fetchRecentEdits();
+				watchEditSyncBack(data.edit_id);
+			}
+		} catch (e) {
+			showSyncNotification(`Delete failed: ${e instanceof Error ? e.message : String(e)}`, 'warn', 6000);
+		}
+	}
+
+	function handleEditorKeydown(e: KeyboardEvent) {
+		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+			e.preventDefault();
+			saveEditedNote();
+		}
+	}
 
 	function slugifyHeading(raw: string): string {
 		return raw
@@ -606,6 +1001,12 @@
 			return { frontmatter: {} as Record<string, string>, html: '', headings: [] as HeadingItem[] };
 		}
 		return renderMarkdownToHtml(currentNote.content, currentNote.path);
+	});
+
+	const editPreviewHtml = $derived.by(() => {
+		const _k = katexReady;
+		if (!editMode || !editSplitPreview) return '';
+		return renderMarkdownToHtml(editDraft, currentNote?.path || 'Home.md').html;
 	});
 
 	const hubAiRenderedHtml = $derived.by(() => {
@@ -1194,9 +1595,14 @@
 		loadingTree = true;
 		try {
 			const res = await fetch(appUrl('notes', '/api?action=tree'));
-			const data = (await res.json()) as { ok?: boolean; notes?: NoteSummary[] };
+			const data = (await res.json()) as {
+				ok?: boolean;
+				notes?: NoteSummary[];
+				sync_status?: SyncStatusInfo;
+			};
 			if (data.ok && Array.isArray(data.notes)) {
 				notesList = data.notes;
+				if (data.sync_status) syncStatus = data.sync_status;
 				if (!selectedPath && notesList.length > 0) {
 					const urlNote = new URLSearchParams(window.location.search).get('note');
 					const initial =
@@ -1218,6 +1624,9 @@
 	async function selectNote(path: string, pushUrl = true) {
 		selectedPath = path;
 		mobileSidebarOpen = false;
+		showLibrary = false;
+		showAutoSuiteHub = false;
+		editMode = false;
 		loadingNote = true;
 		try {
 			const res = await fetch(appUrl('notes', `/api?action=note&path=${encodeURIComponent(path)}`));
@@ -1318,6 +1727,20 @@
 		} catch {
 			applyTheme('light');
 		}
+		try {
+			const rawStars = localStorage.getItem(STARRED_STORAGE);
+			if (rawStars) {
+				const parsed = JSON.parse(rawStars);
+				if (Array.isArray(parsed)) starredPaths = parsed.map(String);
+			}
+		} catch {}
+		try {
+			const storedKey = localStorage.getItem(SYNC_KEY_STORAGE);
+			if (storedKey) {
+				unlockSyncKey(storedKey, true);
+			}
+		} catch {}
+
 		fetchTree();
 		if (typeof window !== 'undefined') {
 			if ((window as any).katex) {
@@ -1327,8 +1750,16 @@
 			if (params.get('hub') === '1' || params.get('note') === 'Auto Suite/Auto Hub.md') {
 				showAutoSuiteHub = true;
 				runHubAiSearch();
+			} else if (params.get('view') === 'library') {
+				showLibrary = true;
 			}
 		}
+	});
+
+	onDestroy(() => {
+		stopPendingPoll();
+		stopGuitarPlayback();
+		stopGuitarMicTuner();
 	});
 </script>
 
@@ -1411,24 +1842,54 @@
 			</button>
 			<button
 				class="tool-btn"
-				class:active={showAutoSuiteHub}
+				class:active={showLibrary}
 				onclick={() => {
-					showAutoSuiteHub = !showAutoSuiteHub;
-					if (showAutoSuiteHub && hubAiResults.length === 0) {
-						runHubAiSearch();
+					showLibrary = !showLibrary;
+					if (showLibrary) {
+						showAutoSuiteHub = false;
+						editMode = false;
 					}
 				}}
 			>
-				auto suite hub
+				library
 			</button>
-			{#if currentNote && !showAutoSuiteHub}
+			<button
+				class="tool-btn"
+				class:active={showAutoSuiteHub}
+				onclick={() => {
+					showAutoSuiteHub = !showAutoSuiteHub;
+					if (showAutoSuiteHub) {
+						showLibrary = false;
+						editMode = false;
+						if (hubAiResults.length === 0) runHubAiSearch();
+					}
+				}}
+			>
+				auto suite
+			</button>
+			<button
+				class="tool-btn"
+				class:active={syncUnlocked}
+				onclick={() => {
+					modalError = '';
+					modalMode = 'sync';
+					if (syncUnlocked) fetchRecentEdits();
+				}}
+				title="Bidirectional Obsidian Vault Sync"
+			>
+				{syncUnlocked ? 'vault sync ✓' : 'vault sync'}
+			</button>
+			{#if currentNote && !showAutoSuiteHub && !showLibrary}
 				<button class="tool-btn" onclick={copyShareLink}>
-					{copyStatus || 'share link'}
+					{copyStatus || 'share'}
 				</button>
 				<button
 					class="tool-btn"
 					class:active={showRaw}
-					onclick={() => (showRaw = !showRaw)}
+					onclick={() => {
+						editMode = false;
+						showRaw = !showRaw;
+					}}
 				>
 					{showRaw ? 'rendered' : 'raw .md'}
 				</button>
@@ -1437,55 +1898,79 @@
 	</header>
 
 	<div class="workspace">
-		<!-- Left Sidebar: classes/ directory tree -->
-		<aside class="sidebar-left" class:open={mobileSidebarOpen}>
-			<div class="sidebar-header">
-				<span>vault: classes/</span>
-				<span class="count-pill">{notesList.length}</span>
-			</div>
+		<!-- Left Sidebar: organized hierarchical vault tree -->
+		<NotesSidebar
+			open={mobileSidebarOpen}
+			loading={loadingTree}
+			totalNotes={notesList.length}
+			totalMatched={organizedTree.totalMatched}
+			domains={organizedTree.domains}
+			recentNotes={recentNotesList}
+			allTags={organizedTree.allTags}
+			{selectedPath}
+			starredPaths={starredSet}
+			{domainFilter}
+			{kindFilter}
+			{tagFilter}
+			{quickFilter}
+			{sortMode}
+			{syncStatus}
+			{syncUnlocked}
+			{showLibrary}
+			onSelectNote={(p) => selectNote(p)}
+			onOpenLibrary={(cKey) => {
+				libraryFocusCourse = cKey || '';
+				showLibrary = true;
+				showAutoSuiteHub = false;
+				editMode = false;
+				mobileSidebarOpen = false;
+			}}
+			onOpenNewNote={() => {
+				modalError = '';
+				modalNewPrefix = currentClassification
+					? `${currentClassification.courseKey === 'auto-suite' ? 'Auto Suite/Reports/' : currentClassification.courseKey === 'backpack' ? 'backpack/' : currentClassification.courseKey === 'career' ? 'career/' : `${currentClassification.courseKey}/notes/`}`
+					: 'quantum/notes/';
+				modalMode = 'new';
+			}}
+			onOpenSyncModal={() => {
+				modalError = '';
+				modalMode = 'sync';
+				if (syncUnlocked) fetchRecentEdits();
+			}}
+			onDomainChange={(d) => (domainFilter = d)}
+			onKindChange={(k) => (kindFilter = k)}
+			onTagChange={(t) => (tagFilter = t)}
+			onQuickFilterChange={(q) => (quickFilter = q)}
+			onSortChange={(s) => (sortMode = s)}
+		/>
 
-			{#if loadingTree}
-				<div class="sidebar-empty">Loading classes/...</div>
-			{:else if courseNames.length === 0}
-				<div class="sidebar-empty">No published notes yet.</div>
-			{:else}
-				<nav class="tree-nav">
-					{#each courseNames as course}
-						<div class="course-group">
-							<button
-								class="course-header"
-								onclick={() => (collapsedCourses[course] = !collapsedCourses[course])}
-							>
-								<span class="caret">{collapsedCourses[course] ? '▸' : '▾'}</span>
-								<span class="course-name">{course}/</span>
-								<span class="course-count">{groupedByCourse[course].length}</span>
-							</button>
-
-							{#if !collapsedCourses[course]}
-								<div class="course-items">
-									{#each groupedByCourse[course] as item}
-										{@const shortRel = item.path.replace(new RegExp(`^${course}/`), '')}
-										<button
-											class="note-item"
-											class:selected={selectedPath === item.path}
-											onclick={() => selectNote(item.path)}
-											title={item.path}
-										>
-											<span class="note-item-title">{item.title}</span>
-											<span class="note-item-sub">{shortRel}</span>
-										</button>
-									{/each}
-								</div>
-							{/if}
-						</div>
-					{/each}
-				</nav>
+		<!-- Main Note Reader / Library / Editor -->
+		<main class="reader-pane" class:wide-editor={editMode && editSplitPreview}>
+			{#if syncToast}
+				<div class="sync-toast toast-{syncToastKind}">
+					<span>{syncToast}</span>
+					<button type="button" class="toast-x" onclick={() => (syncToast = '')}>×</button>
+				</div>
 			{/if}
-		</aside>
 
-		<!-- Main Note Reader -->
-		<main class="reader-pane">
-			{#if showAutoSuiteHub || (currentNote && currentNote.path === 'Auto Suite/Auto Hub.md' && !showRaw)}
+			{#if showLibrary}
+				<NotesLibraryView
+					domains={fullOrganizedTree.domains}
+					focusCourseKey={libraryFocusCourse}
+					starredNotes={starredNotesList}
+					recentNotes={recentNotesList}
+					{syncUnlocked}
+					onSelectNote={(p) => selectNote(p)}
+					onClearFocus={() => (libraryFocusCourse = '')}
+					onFocusCourse={(cKey) => (libraryFocusCourse = cKey)}
+					onOpenNewNote={(prefix) => {
+						modalError = '';
+						modalNewPrefix = prefix || 'quantum/notes/';
+						modalMode = 'new';
+					}}
+					onCloseLibrary={() => (showLibrary = false)}
+				/>
+			{:else if showAutoSuiteHub || (currentNote && currentNote.path === 'Auto Suite/Auto Hub.md' && !showRaw && !editMode)}
 				<div class="hub-container">
 					<div class="hub-header">
 						<div>
@@ -1674,19 +2159,144 @@
 			{:else}
 				<div class="note-meta-bar">
 					<div class="meta-path">
-						<span class="meta-course">{currentNote.course}</span>
-						<span class="sep">/</span>
-						<code>classes/{currentNote.path}</code>
-					</div>
-					<div class="meta-stats">
-						{#if parsedView.frontmatter.date}
-							<span>{parsedView.frontmatter.date}</span>
+						{#if currentCourseMeta && currentClassification}
+							<button
+								type="button"
+								class="meta-course-btn"
+								onclick={() => {
+									libraryFocusCourse = currentCourseMeta.key;
+									showLibrary = true;
+								}}
+								title="Open {currentCourseMeta.code} folder overview"
+							>
+								{currentCourseMeta.code}
+							</button>
+							<span class="sep">›</span>
+							<span class="meta-subfolder">{currentClassification.subfolderLabel}</span>
 							<span class="sep">·</span>
+							<code>{currentClassification.vaultDisplayPath}</code>
+						{:else}
+							<span class="meta-course">{currentNote.course}</span>
+							<span class="sep">/</span>
+							<code>{currentNote.path}</code>
 						{/if}
-						<span>{formatBytes(currentNote.size_bytes)}</span>
+					</div>
+					<div class="meta-actions">
+						<button
+							type="button"
+							class="meta-action-btn"
+							class:starred={starredSet.has(currentNote.path)}
+							onclick={() => toggleStarNote(currentNote!.path)}
+							title={starredSet.has(currentNote.path) ? 'Remove star' : 'Star note'}
+						>
+							{starredSet.has(currentNote.path) ? '★' : '☆'}
+						</button>
+						{#if editMode}
+							<button
+								type="button"
+								class="meta-action-btn"
+								class:active={editSplitPreview}
+								onclick={() => (editSplitPreview = !editSplitPreview)}
+							>
+								{editSplitPreview ? 'split' : 'editor only'}
+							</button>
+							<button
+								type="button"
+								class="meta-action-btn primary"
+								disabled={savingNote}
+								onclick={saveEditedNote}
+							>
+								{savingNote ? 'Saving...' : 'Save -> Vault'}
+							</button>
+							<button
+								type="button"
+								class="meta-action-btn"
+								onclick={() => (editMode = false)}
+							>
+								Cancel
+							</button>
+						{:else}
+							<button
+								type="button"
+								class="meta-action-btn"
+								onclick={startEditingCurrentNote}
+								title={syncUnlocked ? 'Edit markdown and sync back to Obsidian vault' : 'Unlock Vault Sync to edit'}
+							>
+								{syncUnlocked ? 'edit' : 'unlock & edit'}
+							</button>
+							{#if syncUnlocked}
+								<button
+									type="button"
+									class="meta-action-btn"
+									onclick={() => {
+										modalError = '';
+										modalMode = 'move';
+									}}
+									title="Move or rename note in Obsidian vault"
+								>
+									move
+								</button>
+								<button
+									type="button"
+									class="meta-action-btn danger"
+									onclick={deleteCurrentVaultNote}
+									title="Move note to vault .trash/"
+								>
+									trash
+								</button>
+							{/if}
+						{/if}
+						<span class="meta-stats">
+							{#if currentNote.doc_date || parsedView.frontmatter.date}
+								<span>{currentNote.doc_date || parsedView.frontmatter.date}</span>
+								<span class="sep">·</span>
+							{/if}
+							<span>{formatBytes(currentNote.size_bytes)}</span>
+						</span>
 					</div>
 				</div>
 
+				{#if currentNote.tags && currentNote.tags.length > 0}
+					<div class="note-tags-row">
+						{#each currentNote.tags as tag}
+							<button
+								type="button"
+								class="note-tag-pill"
+								class:active={tagFilter === tag}
+								onclick={() => (tagFilter = tagFilter === tag ? '' : tag)}
+							>
+								#{tag}
+							</button>
+						{/each}
+					</div>
+				{/if}
+
+				{#if editMode}
+					<div class="editor-shell" class:split={editSplitPreview}>
+						<div class="editor-pane">
+							<div class="editor-bar">
+								<span>Markdown · Ctrl/Cmd+S to save &amp; sync back to Obsidian</span>
+								<span>{editDraft.length.toLocaleString()} chars</span>
+							</div>
+							<textarea
+								class="editor-textarea"
+								bind:value={editDraft}
+								onkeydown={handleEditorKeydown}
+								spellcheck="false"
+							></textarea>
+						</div>
+						{#if editSplitPreview}
+							<div class="editor-preview-pane">
+								<div class="editor-bar">
+									<span>Live KaTeX &amp; Obsidian Preview</span>
+								</div>
+								<article class="markdown-body editor-preview-body">
+									{@html editPreviewHtml}
+								</article>
+							</div>
+						{/if}
+					</div>
+				{:else}
 				<!-- Context-Aware Class Material Question Box -->
 				<div class="web-note-tutor-bar">
 					<div class="web-note-tutor-row">
@@ -1907,11 +2517,39 @@
 						{@html parsedView.html}
 					</article>
 				{/if}
+
+				{#if prevNextNav.prev || prevNextNav.next}
+					<nav class="prev-next-bar" aria-label="Adjacent notes">
+						{#if prevNextNav.prev}
+							<button
+								type="button"
+								class="pn-btn"
+								onclick={() => selectNote(prevNextNav.prev!.note.path)}
+							>
+								<span class="pn-dir">← Previous</span>
+								<span class="pn-title">{prevNextNav.prev.note.title}</span>
+							</button>
+						{:else}
+							<span></span>
+						{/if}
+						{#if prevNextNav.next}
+							<button
+								type="button"
+								class="pn-btn next"
+								onclick={() => selectNote(prevNextNav.next!.note.path)}
+							>
+								<span class="pn-dir">Next →</span>
+								<span class="pn-title">{prevNextNav.next.note.title}</span>
+							</button>
+						{/if}
+					</nav>
+				{/if}
+				{/if}
 			{/if}
 		</main>
 
 		<!-- Right Outline Sidebar: On This Page -->
-		{#if currentNote && !showRaw && parsedView.headings.length > 0}
+		{#if currentNote && !showRaw && !showLibrary && !showAutoSuiteHub && !editMode && parsedView.headings.length > 0}
 			<aside class="sidebar-right">
 				<div class="sidebar-header">On This Page</div>
 				<nav class="toc-nav">
@@ -1928,6 +2566,27 @@
 			</aside>
 		{/if}
 	</div>
+
+	<VaultSyncModal
+		mode={modalMode}
+		{syncUnlocked}
+		{syncStatus}
+		{recentEdits}
+		currentNotePath={currentNote?.path || ''}
+		initialNewPrefix={modalNewPrefix}
+		busy={modalBusy}
+		errorMsg={modalError}
+		onClose={() => (modalMode = 'closed')}
+		onUnlock={async (k) => {
+			await unlockSyncKey(k, false);
+		}}
+		onLock={lockSyncMode}
+		onRefreshStatus={async () => {
+			await Promise.all([fetchTree(), fetchRecentEdits()]);
+		}}
+		onCreateNote={createNewVaultNote}
+		onMoveNote={moveVaultNote}
+	/>
 </div>
 
 <style>
@@ -2101,16 +2760,6 @@
 		position: relative;
 	}
 
-	.sidebar-left {
-		width: 270px;
-		background: var(--mp-bg-elevated);
-		border-right: 1px solid var(--mp-border);
-		display: flex;
-		flex-direction: column;
-		flex-shrink: 0;
-		overflow-y: auto;
-	}
-
 	.sidebar-header {
 		display: flex;
 		align-items: center;
@@ -2120,101 +2769,6 @@
 		font-size: 0.72rem;
 		color: var(--mp-text-muted);
 		border-bottom: 1px solid var(--mp-border);
-	}
-
-	.count-pill {
-		color: var(--mp-text-muted);
-		font-size: 0.7rem;
-	}
-
-	.sidebar-empty {
-		padding: 1rem;
-		color: var(--mp-text-muted);
-		font-size: 0.8rem;
-	}
-
-	.tree-nav {
-		padding: 0.4rem 0;
-	}
-
-	.course-group {
-		margin-bottom: 0.25rem;
-	}
-
-	.course-header {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		width: 100%;
-		padding: 0.4rem 0.75rem;
-		background: transparent;
-		border: none;
-		color: var(--mp-text);
-		font-family: var(--mono-font, ui-monospace, monospace);
-		font-size: 0.78rem;
-		font-weight: 600;
-		cursor: pointer;
-		text-align: left;
-	}
-	.course-header:hover {
-		background: var(--mp-bg-subtle);
-	}
-
-	.caret {
-		color: var(--mp-text-faint);
-		width: 12px;
-	}
-
-	.course-name {
-		color: var(--mp-text);
-		flex: 1;
-	}
-
-	.course-count {
-		color: var(--mp-text-faint);
-		font-size: 0.7rem;
-	}
-
-	.course-items {
-		display: flex;
-		flex-direction: column;
-		padding-left: 0.65rem;
-	}
-
-	.note-item {
-		display: flex;
-		flex-direction: column;
-		gap: 0.12rem;
-		width: 100%;
-		text-align: left;
-		padding: 0.4rem 0.75rem;
-		background: transparent;
-		border: none;
-		border-left: 2px solid transparent;
-		color: var(--mp-text-muted);
-		font-family: inherit;
-		cursor: pointer;
-	}
-	.note-item:hover {
-		background: var(--mp-bg-subtle);
-		color: var(--mp-text);
-	}
-	.note-item.selected {
-		background: var(--mp-bg-subtle);
-		border-left-color: var(--mp-red);
-		color: var(--mp-text);
-		font-weight: 600;
-	}
-
-	.note-item-title {
-		font-size: 0.82rem;
-		font-weight: 500;
-		line-height: 1.25;
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
 	}
 
 	.note-item-sub {
@@ -2227,8 +2781,48 @@
 		flex: 1;
 		overflow-y: auto;
 		padding: 1.5rem 2.25rem 4rem;
-		max-width: 900px;
+		max-width: 920px;
 		margin: 0 auto;
+		width: 100%;
+	}
+	.reader-pane.wide-editor {
+		max-width: 1320px;
+		padding: 1.15rem 1.5rem 2.5rem;
+	}
+
+	.sync-toast {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		margin-bottom: 0.85rem;
+		padding: 0.45rem 0.75rem;
+		border-radius: 4px;
+		font-family: var(--mono-font, ui-monospace, monospace);
+		font-size: 0.74rem;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text);
+	}
+	.sync-toast.toast-ok {
+		border-color: var(--mp-green);
+		color: var(--mp-green);
+	}
+	.sync-toast.toast-warn {
+		border-color: var(--mp-red);
+		color: var(--mp-red);
+	}
+	.sync-toast.toast-info {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+	.toast-x {
+		background: transparent;
+		border: none;
+		color: inherit;
+		font-size: 1rem;
+		cursor: pointer;
+		line-height: 1;
 	}
 
 	.reader-empty {
@@ -2242,24 +2836,212 @@
 		align-items: center;
 		justify-content: space-between;
 		flex-wrap: wrap;
-		gap: 0.5rem;
-		padding-bottom: 0.75rem;
-		margin-bottom: 1.15rem;
+		gap: 0.55rem;
+		padding-bottom: 0.7rem;
+		margin-bottom: 0.85rem;
 		border-bottom: 1px solid var(--mp-border);
 		font-family: var(--mono-font, ui-monospace, monospace);
-		font-size: 0.75rem;
+		font-size: 0.74rem;
 		color: var(--mp-text-muted);
 	}
 
 	.meta-path {
 		display: flex;
 		align-items: center;
-		gap: 0.4rem;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		min-width: 0;
+	}
+
+	.meta-course-btn {
+		background: transparent;
+		border: none;
+		padding: 0;
+		color: var(--mp-red);
+		font-family: inherit;
+		font-size: inherit;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.meta-course-btn:hover {
+		text-decoration: underline;
+	}
+
+	.meta-subfolder {
+		color: var(--mp-text);
+		font-weight: 600;
 	}
 
 	.meta-course {
 		color: var(--mp-red);
 		font-weight: 600;
+	}
+
+	.meta-actions {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+
+	.meta-action-btn {
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-strong);
+		color: var(--mp-text-muted);
+		border-radius: 3px;
+		padding: 0.16rem 0.45rem;
+		font-family: var(--mono-font, ui-monospace, monospace);
+		font-size: 0.7rem;
+		cursor: pointer;
+	}
+	.meta-action-btn:hover,
+	.meta-action-btn.active {
+		border-color: var(--mp-red);
+		color: var(--mp-red);
+	}
+	.meta-action-btn.starred {
+		color: var(--mp-yellow);
+		border-color: var(--mp-yellow);
+	}
+	.meta-action-btn.primary {
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
+		border-color: transparent;
+		font-weight: 600;
+	}
+	.meta-action-btn.danger:hover {
+		border-color: var(--mp-red);
+		color: var(--mp-red);
+	}
+
+	.meta-stats {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		margin-left: 0.25rem;
+		font-size: 0.7rem;
+	}
+
+	.note-tags-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+		margin-bottom: 0.9rem;
+	}
+
+	.note-tag-pill {
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		border-radius: 3px;
+		padding: 0.1rem 0.42rem;
+		font-family: var(--mono-font, ui-monospace, monospace);
+		font-size: 0.69rem;
+		color: var(--mp-purple);
+		cursor: pointer;
+	}
+	.note-tag-pill:hover,
+	.note-tag-pill.active {
+		border-color: var(--mp-purple);
+		background: var(--mp-bg-subtle);
+	}
+
+	.editor-shell {
+		display: grid;
+		grid-template-columns: 1fr;
+		gap: 0.85rem;
+		min-height: calc(100vh - 210px);
+	}
+	.editor-shell.split {
+		grid-template-columns: 1fr 1fr;
+	}
+
+	.editor-pane,
+	.editor-preview-pane {
+		display: flex;
+		flex-direction: column;
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 5px;
+		background: var(--mp-bg-elevated);
+		overflow: hidden;
+		min-height: 520px;
+	}
+
+	.editor-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0.38rem 0.65rem;
+		border-bottom: 1px solid var(--mp-border);
+		font-family: var(--mono-font, ui-monospace, monospace);
+		font-size: 0.69rem;
+		color: var(--mp-text-muted);
+	}
+
+	.editor-textarea {
+		flex: 1;
+		width: 100%;
+		min-height: 500px;
+		padding: 0.85rem;
+		background: var(--mp-bg);
+		border: none;
+		color: var(--mp-text);
+		font-family: var(--mono-font, ui-monospace, monospace);
+		font-size: 0.83rem;
+		line-height: 1.6;
+		resize: vertical;
+		outline: none;
+	}
+
+	.editor-preview-body {
+		padding: 0.85rem 1rem;
+		overflow-y: auto;
+		max-height: 70vh;
+	}
+
+	.prev-next-bar {
+		display: flex;
+		align-items: stretch;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-top: 2.5rem;
+		padding-top: 1.1rem;
+		border-top: 1px solid var(--mp-border);
+	}
+
+	.pn-btn {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		max-width: 48%;
+		padding: 0.55rem 0.8rem;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		border-radius: 4px;
+		text-align: left;
+		cursor: pointer;
+	}
+	.pn-btn.next {
+		text-align: right;
+		margin-left: auto;
+	}
+	.pn-btn:hover {
+		border-color: var(--mp-red);
+		background: var(--mp-bg-subtle);
+	}
+
+	.pn-dir {
+		font-family: var(--mono-font, ui-monospace, monospace);
+		font-size: 0.68rem;
+		color: var(--mp-text-muted);
+	}
+
+	.pn-title {
+		font-size: 0.82rem;
+		font-weight: 600;
+		color: var(--mp-text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.raw-markdown-view {
@@ -2942,20 +3724,11 @@
 		.mobile-menu-btn {
 			display: inline-block;
 		}
-		.sidebar-left {
-			position: absolute;
-			top: 0;
-			bottom: 0;
-			left: 0;
-			z-index: 40;
-			transform: translateX(-100%);
-			transition: transform 0.2s ease;
-		}
-		.sidebar-left.open {
-			transform: translateX(0);
-		}
 		.reader-pane {
 			padding: 1rem;
+		}
+		.editor-shell.split {
+			grid-template-columns: 1fr;
 		}
 	}
 </style>

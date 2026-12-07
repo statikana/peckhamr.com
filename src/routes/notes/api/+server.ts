@@ -1,21 +1,83 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { env as cfEnv } from 'cloudflare:workers';
+import {
+	extractFrontmatterMeta,
+	inferCourseFromPath,
+	normalizeNotePath
+} from '../../../lib/notes/organization.ts';
 
 export const trailingSlash = 'ignore';
-
-// Write-role sync token (only local NixOS publisher holds this; public callers are strictly read-only GET)
-const DEFAULT_SYNC_TOKEN = 'agy_notes_pub_9f8e7d6c5b4a3f2e1d0c';
 
 function getD1(platform: App.Platform | undefined): D1Database | undefined {
 	return platform?.env?.cosmo_users || (cfEnv as unknown as Env)?.cosmo_users;
 }
 
 function getSyncToken(platform: App.Platform | undefined): string {
-	return (
-		(platform?.env as Record<string, string> | undefined)?.NOTES_SYNC_KEY ||
-		((cfEnv as unknown as Record<string, string>)?.NOTES_SYNC_KEY) ||
-		DEFAULT_SYNC_TOKEN
-	);
+	const fromPlatform = (platform?.env as Record<string, string> | undefined)?.NOTES_SYNC_KEY;
+	const fromCf = (cfEnv as unknown as Record<string, string> | undefined)?.NOTES_SYNC_KEY;
+	const fromProcess =
+		typeof process !== 'undefined' && process.env ? process.env.NOTES_SYNC_KEY : undefined;
+	return (fromPlatform || fromCf || fromProcess || '').trim();
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+	if (!a || !b || a.length !== b.length) return false;
+	let diff = 0;
+	for (let i = 0; i < a.length; i++) {
+		diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+	}
+	return diff === 0;
+}
+
+function verifyWriteAuth(request: Request, platform: App.Platform | undefined): Response | null {
+	const expectedKey = getSyncToken(platform);
+	if (!expectedKey) {
+		return jsonResponse(
+			{ ok: false, error: 'NOTES_SYNC_KEY is not configured on the server.' },
+			503
+		);
+	}
+	const headerKey = (
+		request.headers.get('x-notes-sync-key') ||
+		(request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
+	).trim();
+	if (!headerKey || !timingSafeEqualStr(headerKey, expectedKey)) {
+		return jsonResponse(
+			{ ok: false, error: 'Forbidden: Valid X-Notes-Sync-Key required for vault write operations.' },
+			403
+		);
+	}
+	return null;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+	const bytes = new TextEncoder().encode(text);
+	const digest = await crypto.subtle.digest('SHA-256', bytes);
+	return Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, '0'))
+		.join('');
+}
+
+function makeEditId(): string {
+	const rand = Math.random().toString(36).slice(2, 10);
+	return `edit_${Date.now()}_${rand}`;
+}
+
+function parseTagsJson(raw: unknown): string[] {
+	if (Array.isArray(raw)) {
+		return raw.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+	}
+	if (typeof raw === 'string' && raw.trim()) {
+		try {
+			const parsed = JSON.parse(raw);
+			if (Array.isArray(parsed)) {
+				return parsed.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+			}
+		} catch {
+			return [];
+		}
+	}
+	return [];
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -45,7 +107,9 @@ async function ensureNotesSchema(db: D1Database): Promise<void> {
 				content TEXT NOT NULL,
 				sha256 TEXT NOT NULL,
 				size_bytes INTEGER DEFAULT 0,
-				updated_at INTEGER NOT NULL
+				updated_at INTEGER NOT NULL,
+				doc_date TEXT DEFAULT '',
+				tags_json TEXT DEFAULT '[]'
 			)
 		`),
 		db.prepare(`
@@ -65,8 +129,70 @@ async function ensureNotesSchema(db: D1Database): Promise<void> {
 				data_b64 TEXT NOT NULL,
 				PRIMARY KEY (asset_path, chunk_idx)
 			)
+		`),
+		db.prepare(`
+			CREATE TABLE IF NOT EXISTS PublicNoteEdits (
+				id TEXT PRIMARY KEY,
+				op TEXT NOT NULL,
+				path TEXT NOT NULL,
+				old_path TEXT DEFAULT '',
+				course TEXT NOT NULL,
+				title TEXT NOT NULL,
+				content TEXT NOT NULL,
+				base_sha256 TEXT DEFAULT '',
+				new_sha256 TEXT NOT NULL,
+				status TEXT NOT NULL DEFAULT 'pending',
+				detail TEXT DEFAULT '',
+				created_at INTEGER NOT NULL,
+				applied_at INTEGER DEFAULT 0
+			)
+		`),
+		db.prepare(`
+			CREATE TABLE IF NOT EXISTS PublicNotesMeta (
+				key TEXT PRIMARY KEY,
+				value TEXT NOT NULL,
+				updated_at INTEGER NOT NULL
+			)
 		`)
 	]);
+
+	// Idempotent migrations for pre-existing PublicNotes tables in production D1
+	for (const ddl of [
+		"ALTER TABLE PublicNotes ADD COLUMN doc_date TEXT DEFAULT ''",
+		"ALTER TABLE PublicNotes ADD COLUMN tags_json TEXT DEFAULT '[]'"
+	]) {
+		try {
+			await db.prepare(ddl).run();
+		} catch {
+			// Column already exists
+		}
+	}
+}
+
+async function getMetaMap(db: D1Database): Promise<Record<string, string>> {
+	const res = await db
+		.prepare('SELECT key, value FROM PublicNotesMeta')
+		.all<{ key: string; value: string }>();
+	const map: Record<string, string> = {};
+	for (const r of res.results || []) map[r.key] = r.value;
+	return map;
+}
+
+async function setMetaKey(db: D1Database, key: string, value: string, now: number): Promise<void> {
+	await db
+		.prepare(
+			`INSERT INTO PublicNotesMeta (key, value, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+		)
+		.bind(key, value, now)
+		.run();
+}
+
+async function countPendingEdits(db: D1Database): Promise<number> {
+	const row = await db
+		.prepare("SELECT COUNT(*) AS cnt FROM PublicNoteEdits WHERE status = 'pending'")
+		.first<{ cnt: number }>();
+	return Number(row?.cnt || 0);
 }
 
 function base64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
@@ -91,10 +217,11 @@ export const OPTIONS: RequestHandler = async () => {
 };
 
 /**
- * PUBLIC READ-ONLY ROLE:
+ * PUBLIC READ-ONLY ROLE + AUTHENTICATED SYNC-BACK READS:
  * Anyone can browse the class tree, read markdown notes, search notes, and load slide/scan assets.
+ * Reading pending/recent write-back edits requires X-Notes-Sync-Key.
  */
-export const GET: RequestHandler = async ({ url, platform }) => {
+export const GET: RequestHandler = async ({ url, request, platform }) => {
 	const db = getD1(platform);
 	if (!db) {
 		return jsonResponse({ ok: false, error: 'D1 database binding not available' }, 500);
@@ -104,28 +231,98 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 	const action = url.searchParams.get('action') || 'tree';
 
 	if (action === 'tree') {
-		const notesRes = await db
-			.prepare(
-				'SELECT path, course, title, sha256, size_bytes, updated_at FROM PublicNotes ORDER BY course ASC, path ASC'
-			)
-			.all();
+		const [notesRes, meta, pendingCount] = await Promise.all([
+			db
+				.prepare(
+					'SELECT path, course, title, sha256, size_bytes, updated_at, doc_date, tags_json FROM PublicNotes ORDER BY course ASC, path ASC'
+				)
+				.all<{
+					path: string;
+					course: string;
+					title: string;
+					sha256: string;
+					size_bytes: number;
+					updated_at: number;
+					doc_date?: string;
+					tags_json?: string;
+				}>(),
+			getMetaMap(db),
+			countPendingEdits(db)
+		]);
+		const notes = (notesRes.results || []).map((r) => ({
+			path: r.path,
+			course: r.course,
+			title: r.title,
+			sha256: r.sha256,
+			size_bytes: r.size_bytes,
+			updated_at: r.updated_at,
+			doc_date: r.doc_date || '',
+			tags: parseTagsJson(r.tags_json)
+		}));
 		return jsonResponse({
 			ok: true,
 			role: 'read-only',
-			notes: notesRes.results || []
+			notes,
+			sync_status: {
+				last_vault_sync_at: Number(meta.last_vault_sync_at || 0),
+				last_vault_hostname: meta.last_vault_hostname || '',
+				last_git_sync_at: Number(meta.last_git_sync_at || 0),
+				last_git_commit: meta.last_git_commit || '',
+				pending_edits_count: pendingCount
+			}
 		});
 	}
 
 	if (action === 'manifest') {
-		const notesRes = await db.prepare('SELECT path, sha256 FROM PublicNotes').all<{ path: string; sha256: string }>();
-		const assetsRes = await db
-			.prepare('SELECT path, sha256 FROM PublicNoteAssets')
-			.all<{ path: string; sha256: string }>();
+		const [notesRes, assetsRes, pendingCount] = await Promise.all([
+			db.prepare('SELECT path, sha256 FROM PublicNotes').all<{ path: string; sha256: string }>(),
+			db.prepare('SELECT path, sha256 FROM PublicNoteAssets').all<{ path: string; sha256: string }>(),
+			countPendingEdits(db)
+		]);
 		const notesMap: Record<string, string> = {};
 		const assetsMap: Record<string, string> = {};
 		for (const r of notesRes.results || []) notesMap[r.path] = r.sha256;
 		for (const r of assetsRes.results || []) assetsMap[r.path] = r.sha256;
-		return jsonResponse({ ok: true, notes: notesMap, assets: assetsMap });
+		return jsonResponse({
+			ok: true,
+			notes: notesMap,
+			assets: assetsMap,
+			pending_edits_count: pendingCount
+		});
+	}
+
+	if (action === 'pending_edits') {
+		const authErr = verifyWriteAuth(request, platform);
+		if (authErr) return authErr;
+		const res = await db
+			.prepare("SELECT * FROM PublicNoteEdits WHERE status = 'pending' ORDER BY created_at ASC LIMIT 50")
+			.all();
+		return jsonResponse({ ok: true, edits: res.results || [] });
+	}
+
+	if (action === 'recent_edits') {
+		const authErr = verifyWriteAuth(request, platform);
+		if (authErr) return authErr;
+		const [editsRes, meta, pendingCount] = await Promise.all([
+			db
+				.prepare(
+					'SELECT id, op, path, old_path, course, title, status, detail, created_at, applied_at FROM PublicNoteEdits ORDER BY created_at DESC LIMIT 25'
+				)
+				.all(),
+			getMetaMap(db),
+			countPendingEdits(db)
+		]);
+		return jsonResponse({
+			ok: true,
+			edits: editsRes.results || [],
+			sync_status: {
+				last_vault_sync_at: Number(meta.last_vault_sync_at || 0),
+				last_vault_hostname: meta.last_vault_hostname || '',
+				last_git_sync_at: Number(meta.last_git_sync_at || 0),
+				last_git_commit: meta.last_git_commit || '',
+				pending_edits_count: pendingCount
+			}
+		});
 	}
 
 	if (action === 'note') {
@@ -140,7 +337,15 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 		if (!note) {
 			return jsonResponse({ ok: false, error: `Note not found: ${reqPath}` }, 404);
 		}
-		return jsonResponse({ ok: true, role: 'read-only', note });
+		return jsonResponse({
+			ok: true,
+			role: 'read-only',
+			note: {
+				...note,
+				doc_date: String(note.doc_date || ''),
+				tags: parseTagsJson(note.tags_json)
+			}
+		});
 	}
 
 	if (action === 'search' || action === 'ask_ai') {
@@ -546,8 +751,9 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 };
 
 /**
- * PUBLISHER WRITE ROLE:
- * Protected by X-Notes-Sync-Key / Bearer token. Public callers cannot mutate notes.
+ * PUBLISHER & AUTHENTICATED WEB WRITE-BACK ROLE:
+ * Protected by X-Notes-Sync-Key / Bearer token (Cloudflare Worker secret NOTES_SYNC_KEY).
+ * Public callers cannot mutate notes or queue vault writes.
  */
 export const POST: RequestHandler = async ({ request, platform }) => {
 	const db = getD1(platform);
@@ -555,51 +761,268 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return jsonResponse({ ok: false, error: 'D1 database binding not available' }, 500);
 	}
 
-	const expectedKey = getSyncToken(platform);
-	const headerKey =
-		request.headers.get('x-notes-sync-key') ||
-		(request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-
-	if (!headerKey || headerKey !== expectedKey) {
-		return jsonResponse(
-			{ ok: false, error: 'Forbidden: Public role is read-only. Valid X-Notes-Sync-Key required.' },
-			403
-		);
-	}
+	const authErr = verifyWriteAuth(request, platform);
+	if (authErr) return authErr;
 
 	await ensureNotesSchema(db);
 	const body = (await request.json()) as Record<string, any>;
 	const action = String(body.action || '');
 	const now = Date.now();
 
-	if (action === 'upsert_note') {
-		const path = sanitizeClassPath(String(body.path || ''));
-		const course = String(body.course || path.split('/')[0] || 'general');
-		const title = String(body.title || path.split('/').pop()?.replace(/\.md$/i, '') || 'Untitled');
-		const content = String(body.content || '');
-		const sha256 = String(body.sha256 || '');
-		const sizeBytes = Number(body.size_bytes || content.length);
+	if (action === 'verify_key') {
+		const [meta, pendingCount] = await Promise.all([getMetaMap(db), countPendingEdits(db)]);
+		return jsonResponse({
+			ok: true,
+			role: 'writer',
+			sync_status: {
+				last_vault_sync_at: Number(meta.last_vault_sync_at || 0),
+				last_vault_hostname: meta.last_vault_hostname || '',
+				last_git_sync_at: Number(meta.last_git_sync_at || 0),
+				last_git_commit: meta.last_git_commit || '',
+				pending_edits_count: pendingCount
+			}
+		});
+	}
 
-		if (!path || !path.endsWith('.md')) {
+	if (action === 'upsert_note') {
+		const path = normalizeNotePath(String(body.path || ''));
+		if (!path) {
 			return jsonResponse({ ok: false, error: 'Invalid markdown note path' }, 400);
 		}
+		const content = String(body.content || '');
+		const stem = path.split('/').pop()?.replace(/\.md$/i, '') || 'Untitled';
+		const fm = extractFrontmatterMeta(content, stem);
+		const course = String(body.course || inferCourseFromPath(path));
+		const title = String(body.title || fm.title || stem);
+		const sha256 = String(body.sha256 || (await sha256Hex(content)));
+		const sizeBytes = Number(body.size_bytes || new TextEncoder().encode(content).byteLength);
+		const docDate = String(body.doc_date || fm.date || '');
+		const tags = Array.isArray(body.tags) ? parseTagsJson(body.tags) : fm.tags;
+		const tagsJson = JSON.stringify(tags);
 
 		await db
 			.prepare(
-				`INSERT INTO PublicNotes (path, course, title, content, sha256, size_bytes, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO PublicNotes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(path) DO UPDATE SET
 				   course = excluded.course,
 				   title = excluded.title,
 				   content = excluded.content,
 				   sha256 = excluded.sha256,
 				   size_bytes = excluded.size_bytes,
-				   updated_at = excluded.updated_at`
+				   updated_at = excluded.updated_at,
+				   doc_date = excluded.doc_date,
+				   tags_json = excluded.tags_json`
 			)
-			.bind(path, course, title, content, sha256, sizeBytes, now)
+			.bind(path, course, title, content, sha256, sizeBytes, now, docDate, tagsJson)
 			.run();
 
-		return jsonResponse({ ok: true, path, sha256 });
+		return jsonResponse({ ok: true, path, sha256, doc_date: docDate, tags });
+	}
+
+	if (action === 'web_save_note') {
+		const path = normalizeNotePath(String(body.path || ''));
+		if (!path) {
+			return jsonResponse({ ok: false, error: 'Invalid markdown note path (must end in .md)' }, 400);
+		}
+		const content = String(body.content ?? '');
+		if (!content.trim()) {
+			return jsonResponse({ ok: false, error: 'Note content cannot be empty' }, 400);
+		}
+		const stem = path.split('/').pop()?.replace(/\.md$/i, '') || 'Untitled';
+		const fm = extractFrontmatterMeta(content, stem);
+		const course = String(body.course || inferCourseFromPath(path));
+		const title = String(body.title || fm.title || stem);
+		const newSha = await sha256Hex(content);
+		const sizeBytes = new TextEncoder().encode(content).byteLength;
+		const baseSha = String(body.base_sha256 || '');
+		const docDate = fm.date || '';
+		const tagsJson = JSON.stringify(fm.tags);
+		const editId = makeEditId();
+
+		await db.batch([
+			db
+				.prepare(
+					`INSERT INTO PublicNotes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(path) DO UPDATE SET
+					   course = excluded.course,
+					   title = excluded.title,
+					   content = excluded.content,
+					   sha256 = excluded.sha256,
+					   size_bytes = excluded.size_bytes,
+					   updated_at = excluded.updated_at,
+					   doc_date = excluded.doc_date,
+					   tags_json = excluded.tags_json`
+				)
+				.bind(path, course, title, content, newSha, sizeBytes, now, docDate, tagsJson),
+			db
+				.prepare(
+					`INSERT INTO PublicNoteEdits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
+					 VALUES (?, 'upsert', ?, '', ?, ?, ?, ?, ?, 'pending', '', ?, 0)`
+				)
+				.bind(editId, path, course, title, content, baseSha, newSha, now)
+		]);
+
+		const pendingCount = await countPendingEdits(db);
+		return jsonResponse({
+			ok: true,
+			edit_id: editId,
+			pending_edits_count: pendingCount,
+			note: {
+				path,
+				course,
+				title,
+				content,
+				sha256: newSha,
+				size_bytes: sizeBytes,
+				updated_at: now,
+				doc_date: docDate,
+				tags: fm.tags
+			}
+		});
+	}
+
+	if (action === 'web_move_note') {
+		const oldPath = normalizeNotePath(String(body.old_path || ''));
+		const newPath = normalizeNotePath(String(body.new_path || ''));
+		if (!oldPath || !newPath) {
+			return jsonResponse({ ok: false, error: 'Valid old_path and new_path (.md) are required' }, 400);
+		}
+		if (oldPath === newPath) {
+			return jsonResponse({ ok: false, error: 'Destination path is unchanged' }, 400);
+		}
+		const existing = await db
+			.prepare('SELECT * FROM PublicNotes WHERE path = ?')
+			.bind(oldPath)
+			.first<Record<string, unknown>>();
+		if (!existing) {
+			return jsonResponse({ ok: false, error: `Source note not found: ${oldPath}` }, 404);
+		}
+		const collision = await db
+			.prepare('SELECT path FROM PublicNotes WHERE path = ?')
+			.bind(newPath)
+			.first<{ path: string }>();
+		if (collision && !body.overwrite) {
+			return jsonResponse({ ok: false, error: `A note already exists at ${newPath}` }, 409);
+		}
+
+		const content = typeof body.content === 'string' ? body.content : String(existing.content || '');
+		const stem = newPath.split('/').pop()?.replace(/\.md$/i, '') || 'Untitled';
+		const fm = extractFrontmatterMeta(content, stem);
+		const course = inferCourseFromPath(newPath);
+		const title = String(body.title || fm.title || stem);
+		const newSha = await sha256Hex(content);
+		const sizeBytes = new TextEncoder().encode(content).byteLength;
+		const baseSha = String(existing.sha256 || '');
+		const docDate = fm.date || String(existing.doc_date || '');
+		const tagsJson = JSON.stringify(fm.tags);
+		const editId = makeEditId();
+
+		await db.batch([
+			db.prepare('DELETE FROM PublicNotes WHERE path = ?').bind(oldPath),
+			db
+				.prepare(
+					`INSERT INTO PublicNotes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(path) DO UPDATE SET
+					   course = excluded.course,
+					   title = excluded.title,
+					   content = excluded.content,
+					   sha256 = excluded.sha256,
+					   size_bytes = excluded.size_bytes,
+					   updated_at = excluded.updated_at,
+					   doc_date = excluded.doc_date,
+					   tags_json = excluded.tags_json`
+				)
+				.bind(newPath, course, title, content, newSha, sizeBytes, now, docDate, tagsJson),
+			db
+				.prepare(
+					`INSERT INTO PublicNoteEdits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
+					 VALUES (?, 'move', ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, 0)`
+				)
+				.bind(editId, newPath, oldPath, course, title, content, baseSha, newSha, now)
+		]);
+
+		const pendingCount = await countPendingEdits(db);
+		return jsonResponse({
+			ok: true,
+			edit_id: editId,
+			old_path: oldPath,
+			path: newPath,
+			pending_edits_count: pendingCount,
+			note: {
+				path: newPath,
+				course,
+				title,
+				content,
+				sha256: newSha,
+				size_bytes: sizeBytes,
+				updated_at: now,
+				doc_date: docDate,
+				tags: fm.tags
+			}
+		});
+	}
+
+	if (action === 'web_delete_note') {
+		const path = normalizeNotePath(String(body.path || ''));
+		if (!path) {
+			return jsonResponse({ ok: false, error: 'Invalid note path' }, 400);
+		}
+		const existing = await db
+			.prepare('SELECT course, title, sha256 FROM PublicNotes WHERE path = ?')
+			.bind(path)
+			.first<{ course: string; title: string; sha256: string }>();
+		const editId = makeEditId();
+
+		await db.batch([
+			db.prepare('DELETE FROM PublicNotes WHERE path = ?').bind(path),
+			db
+				.prepare(
+					`INSERT INTO PublicNoteEdits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
+					 VALUES (?, 'delete', ?, '', ?, ?, '', ?, '', 'pending', '', ?, 0)`
+				)
+				.bind(
+					editId,
+					path,
+					existing?.course || inferCourseFromPath(path),
+					existing?.title || path,
+					existing?.sha256 || '',
+					now
+				)
+		]);
+
+		const pendingCount = await countPendingEdits(db);
+		return jsonResponse({ ok: true, edit_id: editId, deleted: path, pending_edits_count: pendingCount });
+	}
+
+	if (action === 'ack_edit') {
+		const id = String(body.id || '').trim();
+		const status = String(body.status || 'applied').trim();
+		const detail = String(body.detail || '').slice(0, 500);
+		if (!id || !['applied', 'conflict', 'failed'].includes(status)) {
+			return jsonResponse({ ok: false, error: 'Valid id and status (applied|conflict|failed) required' }, 400);
+		}
+		await db
+			.prepare('UPDATE PublicNoteEdits SET status = ?, detail = ?, applied_at = ? WHERE id = ?')
+			.bind(status, detail, now, id)
+			.run();
+		return jsonResponse({ ok: true, id, status });
+	}
+
+	if (action === 'sync_heartbeat') {
+		await setMetaKey(db, 'last_vault_sync_at', String(now), now);
+		if (typeof body.hostname === 'string' && body.hostname.trim()) {
+			await setMetaKey(db, 'last_vault_hostname', body.hostname.trim().slice(0, 80), now);
+		}
+		if (body.last_git_sync_at) {
+			await setMetaKey(db, 'last_git_sync_at', String(Number(body.last_git_sync_at) || 0), now);
+		}
+		if (typeof body.last_git_commit === 'string' && body.last_git_commit.trim()) {
+			await setMetaKey(db, 'last_git_commit', body.last_git_commit.trim().slice(0, 40), now);
+		}
+		return jsonResponse({ ok: true, last_vault_sync_at: now });
 	}
 
 	if (action === 'upsert_asset') {
@@ -659,6 +1082,13 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (action === 'prune') {
 		const validNotePaths = new Set<string>(body.valid_notes || []);
 		const validAssetPaths = new Set<string>(body.valid_assets || []);
+		// Never prune a note that has a pending web->vault write waiting to be pulled
+		const pendingRes = await db
+			.prepare("SELECT path FROM PublicNoteEdits WHERE status = 'pending'")
+			.all<{ path: string }>();
+		for (const p of pendingRes.results || []) {
+			validNotePaths.add(p.path);
+		}
 		const existingNotes = await db.prepare('SELECT path FROM PublicNotes').all<{ path: string }>();
 		for (const r of existingNotes.results || []) {
 			if (!validNotePaths.has(r.path)) {
