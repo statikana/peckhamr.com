@@ -239,6 +239,33 @@ let commands = {
                 return "You're already full-screened right now (try " + makeLink(appUrl("home", "/"), "back to root") + "?)";
             }
         }
+    ),
+    tools: new Command(
+        "tools",
+        "List or launch site tools (courses, notes, media, magic, cosmo)",
+        "tools [courses|notes|media|magic|cosmo]",
+        (args) => {
+            const toolMap = {
+                courses: { url: appUrl("courses", "/"), desc: "UMich Course & Degree Planner" },
+                notes: { url: appUrl("notes", "/"), desc: "Class Notes & AI Search" },
+                media: { url: appUrl("media", "/"), desc: "Media Converter & Studio" },
+                magic: { url: appUrl("magic", "/"), desc: "MTG Commander Arena" },
+                cosmo: { url: appUrl("cosmo", "/"), desc: "Cosmo Bridge & Clipboard" }
+            };
+            if (args.length > 0) {
+                const key = args[0].toLowerCase();
+                if (toolMap[key]) {
+                    if (typeof window !== "undefined") window.location.href = toolMap[key].url;
+                    return "Launching " + makeLink(toolMap[key].url, toolMap[key].desc) + "...";
+                }
+                return "Unknown tool '" + args[0] + "'. Try: " + Object.keys(toolMap).join(", ");
+            }
+            return Object.entries(toolMap)
+                .map(([k, v]) => makeCode(k) + " — " + makeLink(v.url, v.desc))
+                .join("\n") + "\n\nTip: run " + makeCode("tools courses") + " or press " + makeCode("⌘K") + " on home.";
+        },
+        null,
+        () => ["courses", "notes", "media", "magic", "cosmo"]
     )
 };
 

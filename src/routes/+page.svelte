@@ -3,9 +3,11 @@
     import { page } from "$app/state";
     import { appUrl } from "../lib/apps";
     import Terminal from "../Terminal.svelte";
+    import ToolLauncher from "../lib/ToolLauncher.svelte";
 
     let activeSection = $state("experience"); // see sections[id]
     let terminalOpen = $state(false);
+    let launcherOpen = $state(false);
     let theme = $state("light"); //  light or dark
 
     const sections = [
@@ -94,6 +96,20 @@
                     Email Me
                 </a>
             </div>
+
+            <button
+                type="button"
+                class="tool-launcher-trigger"
+                onclick={() => (launcherOpen = true)}
+                aria-label="Open tools menu"
+                title="Quick launcher for web tools (⌘K / Ctrl+K)"
+            >
+                <span class="launcher-trigger-left">
+                    <span class="launcher-dot" aria-hidden="true">⊞</span>
+                    <span>Tools</span>
+                </span>
+                <kbd class="launcher-kbd">⌘K</kbd>
+            </button>
 
             <nav class="index-nav" aria-label="Page sections">
                 <div class="rail-heading">ON THIS PAGE</div>
@@ -450,6 +466,8 @@
     </main>
 </div>
 
+<ToolLauncher bind:open={launcherOpen} {theme} onToggleTheme={toggleTheme} />
+
 <style>
     /* Master Asymmetric Two-Column Layout */
     .page-grid {
@@ -593,6 +611,55 @@
         background-color: var(--mp-bg-subtle);
         border-color: var(--mp-cyan);
         color: var(--mp-cyan);
+    }
+
+    .tool-launcher-trigger {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.44rem 0.68rem;
+        border: 1px solid var(--mp-border);
+        border-radius: 4px;
+        background: var(--mp-bg-subtle);
+        color: var(--mp-text-muted);
+        font-family: var(--body-font);
+        font-size: 0.8rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .tool-launcher-trigger:hover {
+        border-color: var(--mp-cyan);
+        color: var(--mp-text);
+        background: var(--mp-bg-elevated);
+    }
+
+    .launcher-trigger-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+    }
+
+    .launcher-dot {
+        font-family: var(--mono-font);
+        font-size: 0.78rem;
+        color: var(--mp-text-faint);
+    }
+
+    .tool-launcher-trigger:hover .launcher-dot {
+        color: var(--mp-cyan);
+    }
+
+    .launcher-kbd {
+        font-family: var(--mono-font);
+        font-size: 0.66rem;
+        padding: 0.08rem 0.34rem;
+        border: 1px solid var(--mp-border-strong);
+        border-radius: 3px;
+        background: var(--mp-bg-elevated);
+        color: var(--mp-text-faint);
     }
 
     .rail-heading {
