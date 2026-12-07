@@ -27,6 +27,7 @@
 		atlasOverrides,
 		completedCredits = 0,
 		inProgressCredits = 0,
+		initialGpa = null,
 		apiPath,
 		onInspectCourse,
 		onPersist
@@ -41,10 +42,56 @@
 		atlasOverrides: Record<string, AtlasStats>;
 		completedCredits?: number;
 		inProgressCredits?: number;
+		initialGpa?: number | null;
 		apiPath: (path: string) => string;
 		onInspectCourse: (code: string) => void;
 		onPersist: () => void;
 	} = $props();
+
+	let showGpaCalc = $state(false);
+	let currentGpaInput = $state(3.7);
+	let gradedCreditsInput = $state(45);
+	let futureTermGpaInput = $state(3.85);
+
+	$effect(() => {
+		if (initialGpa && initialGpa > 0) {
+			currentGpaInput = Number(initialGpa.toFixed(3));
+		}
+		if (completedCredits > 0) {
+			gradedCreditsInput = completedCredits;
+		}
+	});
+
+	const projectedGradGpa = $derived.by(() => {
+		const futureCr = Math.max(0, totalPlannedCredits + inProgressCredits);
+		const curCr = Math.max(0, gradedCreditsInput);
+		const totalCr = curCr + futureCr;
+		if (totalCr <= 0) return currentGpaInput;
+		return (currentGpaInput * curCr + futureTermGpaInput * futureCr) / totalCr;
+	});
+
+	function exportCsv() {
+		const rows = [['Term ID', 'Term Label', 'Course Code', 'Title', 'Credits']];
+		for (const sem of semesters) {
+			for (const c of sem.courses) {
+				const meta = courseMap.get(c);
+				rows.push([
+					sem.id,
+					sem.label,
+					c,
+					`"${(meta?.title ?? '').replace(/"/g, '""')}"`,
+					meta?.credits ?? ''
+				]);
+			}
+		}
+		const blob = new Blob([rows.map((r) => r.join(',')).join('\n')], { type: 'text/csv' });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = `${program?.key ?? 'umich'}-roadmap.csv`;
+		a.click();
+		URL.revokeObjectURL(url);
+	}
 
 	let report = $state<RoadmapValidationReport | null>(null);
 	let criticalPath = $state<{
@@ -389,14 +436,49 @@
 			<button type="button" class="planner-btn" onclick={() => addSemester(true)} title="Add Spring/Summer half-term">
 				+ Sp/Su
 			</button>
+			<button type="button" class="planner-btn" onclick={() => (showGpaCalc = !showGpaCalc)}>
+				{showGpaCalc ? 'Hide GPA' : 'GPA Calc'}
+			</button>
 			<button type="button" class="planner-btn" onclick={exportMarkdown}>
-				Export .md
+				.md
+			</button>
+			<button type="button" class="planner-btn" onclick={exportCsv}>
+				.csv
 			</button>
 			<button type="button" class="planner-btn ghost" onclick={clearAllCourses}>
 				Clear
 			</button>
 		</div>
 	</div>
+
+	{#if showGpaCalc}
+		<div class="gpa-calc-card">
+			<div class="gpa-inputs">
+				<label class="planner-field">
+					<span>Current GPA</span>
+					<input type="number" min="0" max="4" step="0.01" bind:value={currentGpaInput} class="gpa-in" />
+				</label>
+				<label class="planner-field">
+					<span>Graded Credits</span>
+					<input type="number" min="0" max="200" step="1" bind:value={gradedCreditsInput} class="gpa-in" />
+				</label>
+				<label class="planner-field">
+					<span>Target Future GPA</span>
+					<input type="number" min="0" max="4" step="0.05" bind:value={futureTermGpaInput} class="gpa-in" />
+				</label>
+			</div>
+			<div class="gpa-result mono">
+				<span>Projected Cumulative GPA ({gradedCreditsInput + totalPlannedCredits + inProgressCredits} cr):</span>
+				<strong class="gpa-big">{projectedGradGpa.toFixed(3)}</strong>
+				<span class="tiny-muted">
+					{#if projectedGradGpa >= 3.8}Summa/Magna Cum Laude pace
+					{:else if projectedGradGpa >= 3.5}Cum Laude / Dean's Honors pace
+					{:else if projectedGradGpa >= 3.2}SUGS eligibility pace (>=3.2)
+					{:else}Good academic standing (>=2.0){/if}
+				</span>
+			</div>
+		</div>
+	{/if}
 
 	<!-- Credit Pace & Graduation KPI Strip -->
 	<div class="planner-kpis">
@@ -1387,5 +1469,40 @@
 	.critpath-cad {
 		font-size: 0.64rem;
 		color: var(--mp-orange);
+	}
+
+	.gpa-calc-card {
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		border-radius: 7px;
+		padding: 0.7rem 0.85rem;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	.gpa-inputs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+	}
+
+	.gpa-in {
+		width: 58px;
+	}
+
+	.gpa-result {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.5rem;
+		font-size: 0.8rem;
+	}
+
+	.gpa-big {
+		font-size: 1.08rem;
+		color: var(--mp-green);
 	}
 </style>

@@ -36,6 +36,7 @@
 		onDownloadMd,
 		onToggleCodeView,
 		onOpenShareModal,
+		onOpenShortcuts,
 		onToggleTheme
 	}: {
 		bootstrap: BootstrapResponse | null;
@@ -68,6 +69,7 @@
 		onDownloadMd: () => void;
 		onToggleCodeView: () => void;
 		onOpenShareModal: () => void;
+		onOpenShortcuts?: () => void;
 		onToggleTheme: () => void;
 	} = $props();
 </script>
@@ -306,6 +308,11 @@
 			{/if}
 		</div>
 
+		{#if onOpenShortcuts}
+			<button class="icon-btn mono" onclick={onOpenShortcuts} title="Keyboard shortcuts (?)">
+				?
+			</button>
+		{/if}
 		<button class="icon-btn" onclick={onToggleTheme} title="Toggle light/dark theme">
 			{theme === 'dark' ? '☀' : '☾'}
 		</button>

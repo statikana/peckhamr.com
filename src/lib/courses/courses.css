@@ -3088,4 +3088,45 @@
 		background: var(--mp-bg-subtle);
 		color: var(--mp-cyan);
 	}
+
+	.ap-presets-box {
+		margin-top: 0.4rem;
+		padding: 0.42rem 0.55rem;
+		border: 1px solid var(--mp-border);
+		border-radius: 6px;
+		background: var(--mp-bg-subtle);
+	}
+
+	.ap-presets-box summary {
+		cursor: pointer;
+		user-select: none;
+	}
+
+	.ap-preset-grid {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+		margin-top: 0.45rem;
+	}
+
+	.ap-chip {
+		padding: 0.18rem 0.42rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text);
+		font-size: 0.69rem;
+		cursor: pointer;
+	}
+
+	.ap-chip:hover {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+
+	.ap-chip.done {
+		border-color: var(--mp-green);
+		color: var(--mp-green);
+		background: color-mix(in srgb, var(--mp-green) 14%, var(--mp-bg-elevated));
+	}
 }
