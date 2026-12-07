@@ -1,5 +1,16 @@
 import { resolveScryfallImageLinks } from './cardImages.ts';
 import {
+	createGuestUserAndSession,
+	createSession,
+	deleteSession as deleteAuthSession,
+	ensureAuthSchema,
+	extractSessionToken as extractUnifiedSessionToken,
+	resolveAuth,
+	upsertOAuthIdentity,
+	type AuthUser
+} from '../server/auth.ts';
+import { getAuthDb, getEnvVar as getServerEnvVar, getMagicDb } from '../server/cf.ts';
+import {
 	DEFAULT_LOBBY_RULES,
 	type MagicChatMessage,
 	type MagicDeck,
@@ -9,16 +20,6 @@ import {
 	type LobbySeat,
 	type GameState
 } from './types.ts';
-
-let cfEnv: Record<string, unknown> | undefined;
-try {
-	const mod = (await import('cloudflare:workers')) as unknown as {
-		env?: Record<string, unknown>;
-	};
-	cfEnv = mod?.env;
-} catch {
-	cfEnv = undefined;
-}
 
 export const CORS_HEADERS: Record<string, string> = {
 	'Access-Control-Allow-Origin': '*',
@@ -43,28 +44,15 @@ export function jsonResponse(
 }
 
 export function getD1(platform: App.Platform | undefined): D1Database | undefined {
-	if (platform?.env?.cosmo_users) {
-		return platform.env.cosmo_users;
-	}
-	try {
-		return (cfEnv as unknown as Env | undefined)?.cosmo_users;
-	} catch {
-		return undefined;
-	}
+	return getMagicDb(platform);
+}
+
+export function getMagicAuthDb(platform: App.Platform | undefined): D1Database | undefined {
+	return getAuthDb(platform) || getMagicDb(platform);
 }
 
 export function getEnvVar(platform: App.Platform | undefined, key: string): string {
-	try {
-		const pEnv = platform?.env as unknown as Record<string, unknown> | undefined;
-		if (pEnv && typeof pEnv[key] === 'string' && pEnv[key]) return pEnv[key];
-		if (cfEnv && typeof cfEnv[key] === 'string' && cfEnv[key]) return cfEnv[key];
-	} catch {
-		// ignore
-	}
-	if (typeof process !== 'undefined' && process.env && process.env[key]) {
-		return process.env[key] || '';
-	}
-	return '';
+	return getServerEnvVar(platform, key);
 }
 
 // In-memory fallback store if D1 is not bound in a bare Node/Vite test environment
@@ -90,28 +78,7 @@ export async function ensureMagicSchema(db: D1Database | undefined): Promise<voi
 		try {
 			await db.batch([
 				db.prepare(`
-					CREATE TABLE IF NOT EXISTS MagicUsers (
-						id TEXT PRIMARY KEY,
-						provider TEXT NOT NULL,
-						provider_id TEXT NOT NULL,
-						email TEXT DEFAULT '',
-						username TEXT NOT NULL,
-						avatar_url TEXT DEFAULT '',
-						stats_json TEXT DEFAULT '{}',
-						created_at INTEGER NOT NULL,
-						last_login_at INTEGER NOT NULL
-					)
-				`),
-				db.prepare(`
-					CREATE TABLE IF NOT EXISTS MagicSessions (
-						token TEXT PRIMARY KEY,
-						user_id TEXT NOT NULL,
-						expires_at INTEGER NOT NULL,
-						created_at INTEGER NOT NULL
-					)
-				`),
-				db.prepare(`
-					CREATE TABLE IF NOT EXISTS MagicDecks (
+					CREATE TABLE IF NOT EXISTS magic_decks (
 						id TEXT PRIMARY KEY,
 						user_id TEXT NOT NULL,
 						name TEXT NOT NULL,
@@ -128,8 +95,9 @@ export async function ensureMagicSchema(db: D1Database | undefined): Promise<voi
 						updated_at INTEGER NOT NULL
 					)
 				`),
+				db.prepare(`CREATE INDEX IF NOT EXISTS idx_magic_decks_user ON magic_decks(user_id)`),
 				db.prepare(`
-					CREATE TABLE IF NOT EXISTS MagicLobbies (
+					CREATE TABLE IF NOT EXISTS magic_lobbies (
 						code TEXT PRIMARY KEY,
 						name TEXT NOT NULL,
 						host_user_id TEXT NOT NULL,
@@ -145,7 +113,7 @@ export async function ensureMagicSchema(db: D1Database | undefined): Promise<voi
 					)
 				`),
 				db.prepare(`
-					CREATE TABLE IF NOT EXISTS MagicChatMessages (
+					CREATE TABLE IF NOT EXISTS magic_chat_messages (
 						id TEXT PRIMARY KEY,
 						lobby_code TEXT NOT NULL,
 						user_id TEXT NOT NULL,
@@ -157,8 +125,9 @@ export async function ensureMagicSchema(db: D1Database | undefined): Promise<voi
 						created_at INTEGER NOT NULL
 					)
 				`),
+				db.prepare(`CREATE INDEX IF NOT EXISTS idx_magic_chat_lobby ON magic_chat_messages(lobby_code, created_at)`),
 				db.prepare(`
-					CREATE TABLE IF NOT EXISTS MagicCardImages (
+					CREATE TABLE IF NOT EXISTS magic_card_images (
 						key TEXT PRIMARY KEY,
 						image_url TEXT NOT NULL,
 						art_crop_url TEXT NOT NULL,
@@ -166,10 +135,9 @@ export async function ensureMagicSchema(db: D1Database | undefined): Promise<voi
 					)
 				`)
 			]);
-			// Migrate pre-pacing MagicLobbies tables that lack `bot_resume_at` (both D1 and node:sqlite).
 			try {
 				await db
-					.prepare('ALTER TABLE MagicLobbies ADD COLUMN bot_resume_at INTEGER DEFAULT NULL')
+					.prepare('ALTER TABLE magic_lobbies ADD COLUMN bot_resume_at INTEGER DEFAULT NULL')
 					.run();
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : String(err);
@@ -187,70 +155,48 @@ export async function ensureMagicSchema(db: D1Database | undefined): Promise<voi
 }
 
 export function extractSessionToken(request: Request): string | null {
-	const headerToken =
-		request.headers.get('x-magic-session') ||
-		(request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
-	if (headerToken) return headerToken;
+	const tok = extractUnifiedSessionToken(request);
+	return tok || null;
+}
 
-	const cookieHeader = request.headers.get('cookie') || '';
-	const match = cookieHeader.match(/(?:^|;\s*)magic_session=([^;]+)/);
-	if (match && match[1]) {
-		return decodeURIComponent(match[1]);
-	}
-	return null;
+function authUserToMagicUser(u: AuthUser): MagicUser {
+	const provider: MagicUser['provider'] =
+		u.provider === 'google' || u.provider === 'github' || u.provider === 'guest'
+			? u.provider
+			: 'dev';
+	return {
+		id: u.id,
+		provider,
+		providerId: u.id,
+		email: u.email,
+		username: u.username,
+		avatarUrl: u.avatarUrl,
+		isGuest: u.role === 'guest' || provider === 'guest',
+		stats: u.stats,
+		createdAt: u.createdAt,
+		lastLoginAt: u.lastLoginAt
+	};
 }
 
 export async function getAuthenticatedUser(
 	request: Request,
 	platform: App.Platform | undefined
 ): Promise<MagicUser | null> {
+	const authDb = getMagicAuthDb(platform);
+	if (authDb) {
+		const effectivePlatform = getAuthDb(platform)
+			? platform
+			: ({ ...(platform || {}), env: { ...((platform?.env as unknown as Record<string, unknown>) || {}), AUTH_DB: authDb } } as unknown as App.Platform);
+		const ctx = await resolveAuth(request, effectivePlatform);
+		if (!ctx) return null;
+		return authUserToMagicUser(ctx.user);
+	}
+
 	const token = extractSessionToken(request);
 	if (!token) return null;
-
-	const db = getD1(platform);
-	await ensureMagicSchema(db);
-	const now = Date.now();
-
-	if (db) {
-		const session = await db
-			.prepare('SELECT user_id, expires_at FROM MagicSessions WHERE token = ?')
-			.bind(token)
-			.first<{ user_id: string; expires_at: number }>();
-		if (!session || session.expires_at < now) return null;
-
-		const row = await db
-			.prepare('SELECT * FROM MagicUsers WHERE id = ?')
-			.bind(session.user_id)
-			.first<Record<string, any>>();
-		if (!row) return null;
-		return mapRowToUser(row);
-	}
-
 	const memSession = memoryStore.sessions.get(token);
-	if (!memSession || memSession.expiresAt < now) return null;
+	if (!memSession || memSession.expiresAt < Date.now()) return null;
 	return memoryStore.users.get(memSession.userId) || null;
-}
-
-function mapRowToUser(row: Record<string, any>): MagicUser {
-	let stats = { gamesPlayed: 0, wins: 0 };
-	try {
-		stats = { ...stats, ...JSON.parse(String(row.stats_json || '{}')) };
-	} catch {
-		// ignore
-	}
-	const provider = (row.provider as 'google' | 'github' | 'guest' | 'dev') || 'dev';
-	return {
-		id: String(row.id),
-		provider,
-		providerId: String(row.provider_id || ''),
-		email: String(row.email || ''),
-		username: String(row.username || 'Planeswalker'),
-		avatarUrl: String(row.avatar_url || ''),
-		isGuest: provider === 'guest',
-		stats,
-		createdAt: Number(row.created_at || Date.now()),
-		lastLoginAt: Number(row.last_login_at || Date.now())
-	};
 }
 
 export async function upsertUserAndCreateSession(
@@ -261,60 +207,67 @@ export async function upsertUserAndCreateSession(
 		email: string;
 		username: string;
 		avatarUrl: string;
-	}
+	},
+	userAgent = ''
 ): Promise<{ user: MagicUser; token: string }> {
-	const db = getD1(platform);
-	await ensureMagicSchema(db);
+	const authDb = getMagicAuthDb(platform);
 	const now = Date.now();
-	const userId = `usr_${params.provider}_${params.providerId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-	const token = `msess_${now}_${Math.random().toString(36).slice(2, 12)}_${Math.random().toString(36).slice(2, 12)}`;
-	const expiresAt = now + 1000 * 60 * 60 * 24 * 30; // 30 days
 
-	if (db) {
-		const existing = await db
-			.prepare('SELECT * FROM MagicUsers WHERE id = ?')
-			.bind(userId)
-			.first<Record<string, any>>();
-
-		if (existing) {
-			await db
-				.prepare(
-					'UPDATE MagicUsers SET username = ?, email = ?, avatar_url = ?, last_login_at = ? WHERE id = ?'
-				)
-				.bind(params.username, params.email, params.avatarUrl, now, userId)
-				.run();
-		} else {
-			await db
-				.prepare(
-					`INSERT INTO MagicUsers (id, provider, provider_id, email, username, avatar_url, stats_json, created_at, last_login_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-				)
-				.bind(
-					userId,
-					params.provider,
-					params.providerId,
-					params.email,
-					params.username,
-					params.avatarUrl,
-					JSON.stringify({ gamesPlayed: 0, wins: 0 }),
-					now,
-					now
-				)
-				.run();
+	if (authDb) {
+		await ensureAuthSchema(authDb);
+		if (params.provider === 'google' || params.provider === 'github') {
+			const res = await upsertOAuthIdentity(authDb, {
+				provider: params.provider,
+				providerId: params.providerId,
+				email: params.email,
+				username: params.username,
+				avatarUrl: params.avatarUrl,
+				userAgent
+			});
+			return { user: authUserToMagicUser(res.user), token: res.token };
 		}
 
-		await db
-			.prepare('INSERT INTO MagicSessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-			.bind(token, userId, expiresAt, now)
-			.run();
+		if (params.provider === 'guest') {
+			const res = await createGuestUserAndSession(authDb, params.username, userAgent);
+			return { user: authUserToMagicUser(res.user), token: res.token };
+		}
 
-		const row = await db
-			.prepare('SELECT * FROM MagicUsers WHERE id = ?')
-			.bind(userId)
-			.first<Record<string, any>>();
-		return { user: mapRowToUser(row!), token };
+		// Dev/test login stored cleanly in AUTH_DB
+		const slug = params.providerId.replace(/[^a-zA-Z0-9_-]/g, '') || 'dev';
+		const userId = `usr_dev_${slug}`;
+		await authDb
+			.prepare(
+				`INSERT INTO users (id, role, username, primary_email, avatar_url, stats_json, created_at, last_login_at)
+				 VALUES (?, 'user', ?, ?, ?, '{"gamesPlayed":0,"wins":0}', ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   username = excluded.username,
+				   primary_email = excluded.primary_email,
+				   avatar_url = excluded.avatar_url,
+				   last_login_at = excluded.last_login_at`
+			)
+			.bind(userId, params.username, params.email, params.avatarUrl, now, now)
+			.run();
+		const { token } = await createSession(authDb, userId, 'Dev Login', userAgent);
+		return {
+			user: {
+				id: userId,
+				provider: 'dev',
+				providerId: params.providerId,
+				email: params.email,
+				username: params.username,
+				avatarUrl: params.avatarUrl,
+				isGuest: false,
+				stats: { gamesPlayed: 0, wins: 0 },
+				createdAt: now,
+				lastLoginAt: now
+			},
+			token
+		};
 	}
 
+	const userId = `usr_${params.provider}_${params.providerId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+	const token = `pks_${now}_${Math.random().toString(36).slice(2, 12)}`;
+	const expiresAt = now + 1000 * 60 * 60 * 24 * 30;
 	const existingMem = memoryStore.users.get(userId);
 	const user: MagicUser = existingMem
 		? {
@@ -324,7 +277,7 @@ export async function upsertUserAndCreateSession(
 				avatarUrl: params.avatarUrl,
 				isGuest: params.provider === 'guest',
 				lastLoginAt: now
-		  }
+			}
 		: {
 				id: userId,
 				provider: params.provider,
@@ -336,7 +289,7 @@ export async function upsertUserAndCreateSession(
 				stats: { gamesPlayed: 0, wins: 0 },
 				createdAt: now,
 				lastLoginAt: now
-		  };
+			};
 	memoryStore.users.set(userId, user);
 	memoryStore.sessions.set(token, { token, userId, expiresAt, createdAt: now });
 	return { user, token };
@@ -346,10 +299,9 @@ export async function deleteSession(
 	platform: App.Platform | undefined,
 	token: string
 ): Promise<void> {
-	const db = getD1(platform);
-	await ensureMagicSchema(db);
-	if (db) {
-		await db.prepare('DELETE FROM MagicSessions WHERE token = ?').bind(token).run();
+	const authDb = getMagicAuthDb(platform);
+	if (authDb) {
+		await deleteAuthSession(authDb, token);
 	} else {
 		memoryStore.sessions.delete(token);
 	}
@@ -398,7 +350,7 @@ export async function listUserDecks(
 	await ensureMagicSchema(db);
 	if (db) {
 		const res = await db
-			.prepare('SELECT * FROM MagicDecks WHERE user_id = ? ORDER BY updated_at DESC')
+			.prepare('SELECT * FROM magic_decks WHERE user_id = ? ORDER BY updated_at DESC')
 			.bind(userId)
 			.all<Record<string, any>>();
 		return (res.results || []).map(mapRowToDeck);
@@ -416,7 +368,7 @@ export async function getDeckById(
 	await ensureMagicSchema(db);
 	if (db) {
 		const row = await db
-			.prepare('SELECT * FROM MagicDecks WHERE id = ?')
+			.prepare('SELECT * FROM magic_decks WHERE id = ?')
 			.bind(deckId)
 			.first<Record<string, any>>();
 		return row ? mapRowToDeck(row) : null;
@@ -433,7 +385,7 @@ export async function saveUserDeck(
 	if (db) {
 		await db
 			.prepare(
-				`INSERT INTO MagicDecks
+				`INSERT INTO magic_decks
 				 (id, user_id, name, description, commanders_json, cards_json, color_identity, card_count, is_legal, validation_errors_json, win_count, play_count, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(id) DO UPDATE SET
@@ -479,7 +431,7 @@ export async function deleteUserDeck(
 	await ensureMagicSchema(db);
 	if (db) {
 		await db
-			.prepare('DELETE FROM MagicDecks WHERE id = ? AND user_id = ?')
+			.prepare('DELETE FROM magic_decks WHERE id = ? AND user_id = ?')
 			.bind(deckId, userId)
 			.run();
 		return true;
@@ -543,7 +495,7 @@ export async function getLobbyByCode(
 	await ensureMagicSchema(db);
 	if (db) {
 		const row = await db
-			.prepare('SELECT * FROM MagicLobbies WHERE code = ?')
+			.prepare('SELECT * FROM magic_lobbies WHERE code = ?')
 			.bind(cleanCode)
 			.first<Record<string, any>>();
 		return row ? mapRowToLobby(row) : null;
@@ -559,8 +511,8 @@ export async function deleteLobby(
 	const db = getD1(platform);
 	await ensureMagicSchema(db);
 	if (db) {
-		await db.prepare('DELETE FROM MagicLobbies WHERE code = ?').bind(cleanCode).run();
-		await db.prepare('DELETE FROM MagicChatMessages WHERE lobby_code = ?').bind(cleanCode).run();
+		await db.prepare('DELETE FROM magic_lobbies WHERE code = ?').bind(cleanCode).run();
+		await db.prepare('DELETE FROM magic_chat_messages WHERE lobby_code = ?').bind(cleanCode).run();
 	} else {
 		memoryStore.lobbies.delete(cleanCode);
 		memoryStore.chats.delete(cleanCode);
@@ -573,7 +525,7 @@ export async function listUserActiveLobbies(
 ): Promise<MagicLobby[]> {
 	const db = getD1(platform);
 	await ensureMagicSchema(db);
-	const staleThreshold = Date.now() - 60 * 60 * 1000; // 60 minutes of inactivity
+	const staleThreshold = Date.now() - 60 * 60 * 1000;
 
 	const isLobbyAbandoned = (l: MagicLobby): boolean => {
 		const humans = l.seats.filter((s) => s.userId !== null && !s.isBot);
@@ -584,7 +536,7 @@ export async function listUserActiveLobbies(
 
 	if (db) {
 		const res = await db
-			.prepare('SELECT * FROM MagicLobbies ORDER BY updated_at DESC LIMIT 25')
+			.prepare('SELECT * FROM magic_lobbies ORDER BY updated_at DESC LIMIT 25')
 			.all<Record<string, any>>();
 		const all = (res.results || []).map(mapRowToLobby);
 		const valid: MagicLobby[] = [];
@@ -630,12 +582,11 @@ export async function saveLobby(
 ): Promise<SaveLobbyResult> {
 	const db = getD1(platform);
 	await ensureMagicSchema(db);
-	// Precon and token cards carry Scryfall API image links; store CDN links instead (cardImages.ts).
 	await resolveScryfallImageLinks(db, lobby);
 	const resumeAt = lobby.botResumeAt ?? null;
 	if (db) {
 		const hasCas = opts.expectedVersion !== undefined;
-		const sql = `INSERT INTO MagicLobbies
+		const sql = `INSERT INTO magic_lobbies
 			 (code, name, host_user_id, status, is_private, rules_json, seats_json, game_state_json, version, bot_resume_at, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(code) DO UPDATE SET
@@ -648,7 +599,7 @@ export async function saveLobby(
 			   game_state_json = excluded.game_state_json,
 			   version = excluded.version,
 			   bot_resume_at = excluded.bot_resume_at,
-			   updated_at = excluded.updated_at${hasCas ? ' WHERE MagicLobbies.version = ?' : ''}`;
+			   updated_at = excluded.updated_at${hasCas ? ' WHERE magic_lobbies.version = ?' : ''}`;
 		const baseArgs: unknown[] = [
 			lobby.code,
 			lobby.name,
@@ -693,7 +644,7 @@ export async function addChatMessage(
 	if (db) {
 		await db
 			.prepare(
-				`INSERT INTO MagicChatMessages (id, lobby_code, user_id, username, avatar_url, seat_idx, kind, message, created_at)
+				`INSERT INTO magic_chat_messages (id, lobby_code, user_id, username, avatar_url, seat_idx, kind, message, created_at)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 			)
 			.bind(
@@ -727,7 +678,7 @@ export async function getLobbyChatMessages(
 	if (db) {
 		const res = await db
 			.prepare(
-				'SELECT * FROM MagicChatMessages WHERE lobby_code = ? ORDER BY created_at DESC LIMIT ?'
+				'SELECT * FROM magic_chat_messages WHERE lobby_code = ? ORDER BY created_at DESC LIMIT ?'
 			)
 			.bind(lobbyCode.toUpperCase(), limit)
 			.all<Record<string, any>>();

@@ -8,6 +8,13 @@ import {
 	jsonResponse,
 	upsertUserAndCreateSession
 } from '../../../../lib/magic/db.ts';
+import {
+	buildSessionCookies,
+	clearSessionCookies,
+	isHttpsRequest,
+	parseCookies,
+	sanitizeNextPath
+} from '../../../../lib/server/cf.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -16,14 +23,22 @@ export const OPTIONS: RequestHandler = async () => {
 };
 
 /**
- * Sends the browser back to the lobby page with the failure and the provider's reason (e.g.
- * `incorrect_client_credentials`), and logs both for `wrangler tail`. Never includes secrets.
+ * Sends the browser back to the originating app with the failure and provider reason.
+ * Never includes secrets.
  */
-function oauthFailed(error: string, reason?: string, description?: string): Response {
-	console.error(`[magic-auth] ${error}: ${reason || 'no reason given'}${description ? ` (${description})` : ''}`);
+function oauthFailed(
+	error: string,
+	reason?: string,
+	description?: string,
+	nextPath = '/magic'
+): Response {
+	console.error(
+		`[auth] ${error}: ${reason || 'no reason given'}${description ? ` (${description})` : ''}`
+	);
 	const params = new URLSearchParams({ error });
 	if (reason) params.set('reason', reason.slice(0, 80));
-	return new Response(null, { status: 302, headers: { Location: `/magic?${params}` } });
+	const sep = nextPath.includes('?') ? '&' : '?';
+	return new Response(null, { status: 302, headers: { Location: `${nextPath}${sep}${params}` } });
 }
 
 export const GET: RequestHandler = async ({ url, request, platform }) => {
@@ -47,15 +62,23 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
 		const state = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 		const redirectUri = `${url.origin}/magic/api/auth?action=callback&provider=${provider}`;
+		const next = sanitizeNextPath(url.searchParams.get('next'), '/magic');
+		const secure = isHttpsRequest(request) ? '; Secure' : '';
+
+		const headers = new Headers();
+		headers.append(
+			'Set-Cookie',
+			`magic_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secure}`
+		);
+		headers.append(
+			'Set-Cookie',
+			`peckhamr_oauth_next=${encodeURIComponent(next)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secure}`
+		);
 
 		if (provider === 'google') {
 			if (!googleClientId) {
-				return new Response(null, {
-					status: 302,
-					headers: {
-						Location: `/magic?oauth_setup=google`
-					}
-				});
+				headers.set('Location', `/magic?oauth_setup=google`);
+				return new Response(null, { status: 302, headers });
 			}
 			const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
 			authUrl.searchParams.set('client_id', googleClientId);
@@ -63,49 +86,38 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			authUrl.searchParams.set('response_type', 'code');
 			authUrl.searchParams.set('scope', 'openid email profile');
 			authUrl.searchParams.set('state', state);
-
-			return new Response(null, {
-				status: 302,
-				headers: {
-					Location: authUrl.toString(),
-					'Set-Cookie': `magic_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`
-				}
-			});
+			headers.set('Location', authUrl.toString());
+			return new Response(null, { status: 302, headers });
 		} else {
 			if (!githubClientId) {
-				return new Response(null, {
-					status: 302,
-					headers: {
-						Location: `/magic?oauth_setup=github`
-					}
-				});
+				headers.set('Location', `/magic?oauth_setup=github`);
+				return new Response(null, { status: 302, headers });
 			}
 			const authUrl = new URL('https://github.com/login/oauth/authorize');
 			authUrl.searchParams.set('client_id', githubClientId);
 			authUrl.searchParams.set('redirect_uri', redirectUri);
 			authUrl.searchParams.set('scope', 'read:user user:email');
 			authUrl.searchParams.set('state', state);
-
-			return new Response(null, {
-				status: 302,
-				headers: {
-					Location: authUrl.toString(),
-					'Set-Cookie': `magic_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`
-				}
-			});
+			headers.set('Location', authUrl.toString());
+			return new Response(null, { status: 302, headers });
 		}
 	}
 
 	if (action === 'callback') {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
+		const cookies = parseCookies(request);
+		const nextPath = sanitizeNextPath(cookies.peckhamr_oauth_next, '/magic');
 		const code = url.searchParams.get('code') || '';
 		if (!code) {
-			return new Response(null, { status: 302, headers: { Location: '/magic?error=missing_code' } });
+			return oauthFailed('missing_code', undefined, undefined, nextPath);
 		}
 
 		const redirectUri = `${url.origin}/magic/api/auth?action=callback&provider=${provider}`;
+		const ua = request.headers.get('user-agent') || '';
+		const secure = isHttpsRequest(request) ? '; Secure' : '';
 
 		try {
+			let token = '';
 			if (provider === 'google') {
 				const googleSecret = getEnvVar(platform, 'GOOGLE_CLIENT_SECRET');
 				const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -125,7 +137,12 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 					error_description?: string;
 				};
 				if (!tokenData.access_token) {
-					return oauthFailed('google_token_failed', tokenData.error, tokenData.error_description);
+					return oauthFailed(
+						'google_token_failed',
+						tokenData.error,
+						tokenData.error_description,
+						nextPath
+					);
 				}
 
 				const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -138,21 +155,18 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 					picture?: string;
 				};
 
-				const { token } = await upsertUserAndCreateSession(platform, {
-					provider: 'google',
-					providerId: profile.sub || profile.email || 'google_user',
-					email: profile.email || '',
-					username: profile.name || profile.email?.split('@')[0] || 'Planeswalker',
-					avatarUrl: profile.picture || ''
-				});
-
-				return new Response(null, {
-					status: 302,
-					headers: {
-						Location: `/magic?session_token=${encodeURIComponent(token)}`,
-						'Set-Cookie': `magic_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
-					}
-				});
+				const res = await upsertUserAndCreateSession(
+					platform,
+					{
+						provider: 'google',
+						providerId: profile.sub || profile.email || 'google_user',
+						email: profile.email || '',
+						username: profile.name || profile.email?.split('@')[0] || 'Planeswalker',
+						avatarUrl: profile.picture || ''
+					},
+					ua
+				);
+				token = res.token;
 			} else {
 				const githubSecret = getEnvVar(platform, 'GITHUB_CLIENT_SECRET');
 				const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
@@ -160,7 +174,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 					headers: {
 						'Content-Type': 'application/json',
 						Accept: 'application/json',
-						'User-Agent': 'PeckhamrMagicCommander/1.0'
+						'User-Agent': 'PeckhamrAuth/2.0'
 					},
 					body: JSON.stringify({
 						client_id: githubClientId,
@@ -175,13 +189,18 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 					error_description?: string;
 				};
 				if (!tokenData.access_token) {
-					return oauthFailed('github_token_failed', tokenData.error, tokenData.error_description);
+					return oauthFailed(
+						'github_token_failed',
+						tokenData.error,
+						tokenData.error_description,
+						nextPath
+					);
 				}
 
 				const userRes = await fetch('https://api.github.com/user', {
 					headers: {
 						Authorization: `Bearer ${tokenData.access_token}`,
-						'User-Agent': 'PeckhamrMagicCommander/1.0'
+						'User-Agent': 'PeckhamrAuth/2.0'
 					}
 				});
 				const ghUser = (await userRes.json()) as {
@@ -192,24 +211,38 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 					avatar_url?: string;
 				};
 
-				const { token } = await upsertUserAndCreateSession(platform, {
-					provider: 'github',
-					providerId: String(ghUser.id || ghUser.login || 'gh_user'),
-					email: ghUser.email || '',
-					username: ghUser.name || ghUser.login || 'Planeswalker',
-					avatarUrl: ghUser.avatar_url || ''
-				});
-
-				return new Response(null, {
-					status: 302,
-					headers: {
-						Location: `/magic?session_token=${encodeURIComponent(token)}`,
-						'Set-Cookie': `magic_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
-					}
-				});
+				const res = await upsertUserAndCreateSession(
+					platform,
+					{
+						provider: 'github',
+						providerId: String(ghUser.id || ghUser.login || 'gh_user'),
+						email: ghUser.email || '',
+						username: ghUser.name || ghUser.login || 'Planeswalker',
+						avatarUrl: ghUser.avatar_url || ''
+					},
+					ua
+				);
+				token = res.token;
 			}
+
+			const dest =
+				nextPath === '/magic' ? `/magic?session_token=${encodeURIComponent(token)}` : nextPath;
+			const headers = new Headers({ Location: dest });
+			for (const c of buildSessionCookies(token, request)) {
+				headers.append('Set-Cookie', c);
+			}
+			headers.append(
+				'Set-Cookie',
+				`peckhamr_oauth_next=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`
+			);
+			return new Response(null, { status: 302, headers });
 		} catch (err) {
-			return oauthFailed('oauth_exception', err instanceof Error ? err.message : String(err));
+			return oauthFailed(
+				'oauth_exception',
+				err instanceof Error ? err.message : String(err),
+				undefined,
+				nextPath
+			);
 		}
 	}
 
@@ -219,6 +252,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 export const POST: RequestHandler = async ({ request, platform }) => {
 	const body = (await request.json()) as Record<string, any>;
 	const action = String(body.action || '');
+	const ua = request.headers.get('user-agent') || '';
 
 	if (action === 'guest_login') {
 		const username = String(body.username || '').trim().slice(0, 32);
@@ -232,21 +266,27 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			body.guestId ||
 				`${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 		);
-		const { user, token } = await upsertUserAndCreateSession(platform, {
-			provider: 'guest',
-			providerId,
-			email: '',
-			username,
-			avatarUrl: ''
-		});
-
-		return jsonResponse(
-			{ ok: true, user, token },
-			200,
+		const { user, token } = await upsertUserAndCreateSession(
+			platform,
 			{
-				'Set-Cookie': `magic_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
-			}
+				provider: 'guest',
+				providerId,
+				email: '',
+				username,
+				avatarUrl: ''
+			},
+			ua
 		);
+
+		const headers = new Headers({
+			'Content-Type': 'application/json',
+			'Cache-Control': 'no-store',
+			...CORS_HEADERS
+		});
+		for (const c of buildSessionCookies(token, request)) {
+			headers.append('Set-Cookie', c);
+		}
+		return new Response(JSON.stringify({ ok: true, user, token }), { status: 200, headers });
 	}
 
 	if (action === 'dev_login') {
@@ -261,21 +301,27 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		);
 		const avatarUrl = String(body.avatarUrl || '');
 
-		const { user, token } = await upsertUserAndCreateSession(platform, {
-			provider,
-			providerId,
-			email,
-			username,
-			avatarUrl
-		});
-
-		return jsonResponse(
-			{ ok: true, user, token },
-			200,
+		const { user, token } = await upsertUserAndCreateSession(
+			platform,
 			{
-				'Set-Cookie': `magic_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
-			}
+				provider,
+				providerId,
+				email,
+				username,
+				avatarUrl
+			},
+			ua
 		);
+
+		const headers = new Headers({
+			'Content-Type': 'application/json',
+			'Cache-Control': 'no-store',
+			...CORS_HEADERS
+		});
+		for (const c of buildSessionCookies(token, request)) {
+			headers.append('Set-Cookie', c);
+		}
+		return new Response(JSON.stringify({ ok: true, user, token }), { status: 200, headers });
 	}
 
 	if (action === 'logout') {
@@ -283,13 +329,15 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (token) {
 			await deleteSession(platform, token);
 		}
-		return jsonResponse(
-			{ ok: true },
-			200,
-			{
-				'Set-Cookie': 'magic_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
-			}
-		);
+		const headers = new Headers({
+			'Content-Type': 'application/json',
+			'Cache-Control': 'no-store',
+			...CORS_HEADERS
+		});
+		for (const c of clearSessionCookies(request)) {
+			headers.append('Set-Cookie', c);
+		}
+		return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 	}
 
 	return jsonResponse({ ok: false, error: `Unknown auth POST action: ${action}` }, 400);

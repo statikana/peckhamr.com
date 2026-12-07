@@ -13,6 +13,7 @@
 	import NotesSidebar, { type SyncStatusInfo } from '../../lib/notes/NotesSidebar.svelte';
 	import NotesLibraryView from '../../lib/notes/NotesLibraryView.svelte';
 	import VaultSyncModal, { type RecentEditRow } from '../../lib/notes/VaultSyncModal.svelte';
+	import NoteUploadModal from '../../lib/notes/NoteUploadModal.svelte';
 
 	type NoteSummary = NoteSummaryItem;
 
@@ -86,9 +87,10 @@
 	let sortMode = $state<NoteSortMode>('smart');
 	let starredPaths = $state<string[]>([]);
 
-	// Bidirectional Vault Sync-Back state
+	// Bidirectional Vault Sync-Back & Handwritten Upload state
 	let syncKey = $state('');
 	let syncUnlocked = $state(false);
+	let uploadModalOpen = $state(false);
 	let syncStatus = $state<SyncStatusInfo | null>(null);
 	let recentEdits = $state<RecentEditRow[]>([]);
 	let modalMode = $state<'closed' | 'sync' | 'new' | 'move'>('closed');
@@ -358,12 +360,16 @@
 		}
 	}
 
+	function notesAuthHeaders(keyOverride?: string): Record<string, string> {
+		const k = (keyOverride ?? syncKey).trim();
+		return k ? { 'X-Notes-Sync-Key': k } : {};
+	}
+
 	async function fetchRecentEdits(keyOverride?: string) {
-		const key = (keyOverride ?? syncKey).trim();
-		if (!key) return;
+		if (!syncUnlocked && !(keyOverride ?? syncKey).trim()) return;
 		try {
 			const res = await fetch(appUrl('notes', '/api?action=recent_edits'), {
-				headers: { 'X-Notes-Sync-Key': key }
+				headers: notesAuthHeaders(keyOverride)
 			});
 			const data = (await res.json()) as {
 				ok?: boolean;
@@ -473,7 +479,7 @@
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
-					'X-Notes-Sync-Key': syncKey
+					...notesAuthHeaders()
 				},
 				body: JSON.stringify({
 					action: 'web_save_note',
@@ -535,7 +541,7 @@
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
-					'X-Notes-Sync-Key': syncKey
+					...notesAuthHeaders()
 				},
 				body: JSON.stringify({
 					action: 'web_save_note',
@@ -588,7 +594,7 @@
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
-					'X-Notes-Sync-Key': syncKey
+					...notesAuthHeaders()
 				},
 				body: JSON.stringify({
 					action: 'web_move_note',
@@ -640,7 +646,7 @@
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
-					'X-Notes-Sync-Key': syncKey
+					...notesAuthHeaders()
 				},
 				body: JSON.stringify({ action: 'web_delete_note', path: target })
 			});
@@ -1591,15 +1597,22 @@
 	async function fetchTree() {
 		loadingTree = true;
 		try {
-			const res = await fetch(appUrl('notes', '/api?action=tree'));
+			const res = await fetch(appUrl('notes', '/api?action=tree'), {
+				headers: notesAuthHeaders()
+			});
 			const data = (await res.json()) as {
 				ok?: boolean;
+				is_owner?: boolean;
 				notes?: NoteSummary[];
 				sync_status?: SyncStatusInfo;
 			};
 			if (data.ok && Array.isArray(data.notes)) {
 				notesList = data.notes;
 				if (data.sync_status) syncStatus = data.sync_status;
+				if (data.is_owner) {
+					syncUnlocked = true;
+					void fetchRecentEdits();
+				}
 				if (!selectedPath && notesList.length > 0) {
 					const urlNote = new URLSearchParams(window.location.search).get('note');
 					const initial =
@@ -1747,6 +1760,9 @@
 			if (params.get('view') === 'library') {
 				showLibrary = true;
 			}
+			if (params.get('upload') === '1') {
+				uploadModalOpen = true;
+			}
 		}
 	});
 
@@ -1846,6 +1862,14 @@
 				}}
 			>
 				library
+			</button>
+			<button
+				class="tool-btn"
+				class:active={uploadModalOpen}
+				onclick={() => (uploadModalOpen = true)}
+				title="Upload handwritten note photos, scans, or voice hints to Obsidian"
+			>
+				+ scan
 			</button>
 			<button
 				class="tool-btn"
@@ -2565,6 +2589,20 @@
 		}}
 		onCreateNote={createNewVaultNote}
 		onMoveNote={moveVaultNote}
+	/>
+
+	<NoteUploadModal
+		open={uploadModalOpen}
+		isOwner={syncUnlocked}
+		{syncKey}
+		onClose={() => (uploadModalOpen = false)}
+		onOpenRoutedNote={(p) => {
+			const clean = p.replace(/^classes\//, '');
+			void selectNote(clean);
+		}}
+		onAuthenticated={async () => {
+			await fetchTree();
+		}}
 	/>
 </div>
 

@@ -13,13 +13,14 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
     "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
-    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/media/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/sqliteD1.test.ts",
+    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/media/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts",
     "gen": "wrangler types"
   },
   "devDependencies": {
     "@sveltejs/adapter-cloudflare": "^8.0.1",
     "@sveltejs/kit": "^3.1.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@types/qrcode": "^1.5.6",
     "esbuild": "^0.28.2",
     "svelte": "^5.57.2",
     "svelte-check": "^4.7.7",
@@ -31,7 +32,8 @@
     "@types/node": "^26.6.5",
     "better-auth": "^1.7.10",
     "dompurify": "^3.4.17",
-    "pdfjs-dist": "^6.5.438"
+    "pdfjs-dist": "^6.5.438",
+    "qrcode": "^1.5.4"
   },
   "allowScripts": {
     "esbuild": true,

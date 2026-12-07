@@ -125,15 +125,31 @@
 
 				{#if !syncUnlocked}
 					<p class="modal-desc">
-						Enter your <code>NOTES_SYNC_KEY</code> (from <code>~/Documents/auto/.env</code>) to unlock
-						editing, creating, and organizing notes with automatic sync back to
+						Sign in with any of your linked Google/GitHub accounts (shared with Cosmo Drive), or
+						enter <code>NOTES_SYNC_KEY</code> to unlock editing and scan uploads synced back to
 						<code>/home/ryan/obsidian/umich</code>.
 					</p>
+					<div class="field-row" style="margin-bottom: 0.65rem;">
+						<a
+							class="modal-primary-btn"
+							style="text-decoration:none;text-align:center;flex:1;"
+							href="/api/auth?action=login&provider=google&select=1&next=/notes"
+						>
+							Continue with Google
+						</a>
+						<a
+							class="modal-btn"
+							style="text-decoration:none;text-align:center;"
+							href="/api/auth?action=login&provider=github&next=/notes"
+						>
+							GitHub
+						</a>
+					</div>
 					<div class="field-row">
 						<input
 							type="password"
 							class="modal-input"
-							placeholder="nsk_..."
+							placeholder="or paste NOTES_SYNC_KEY / pk_..."
 							bind:value={keyInput}
 							onkeydown={(e) => e.key === 'Enter' && keyInput.trim() && onUnlock(keyInput.trim())}
 						/>

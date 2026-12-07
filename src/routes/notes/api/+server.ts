@@ -1,67 +1,27 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { env as cfEnv } from 'cloudflare:workers';
 import {
 	extractFrontmatterMeta,
 	inferCourseFromPath,
 	isAllowedClassNotePath,
 	normalizeNotePath
 } from '../../../lib/notes/organization.ts';
+import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
+import {
+	API_CORS_HEADERS,
+	getDriveBucket,
+	getNotesDb,
+	randomHex,
+	sha256Hex
+} from '../../../lib/server/cf.ts';
 
 export const trailingSlash = 'ignore';
 
-function getD1(platform: App.Platform | undefined): D1Database | undefined {
-	return platform?.env?.cosmo_users || (cfEnv as unknown as Env)?.cosmo_users;
-}
-
-function getSyncToken(platform: App.Platform | undefined): string {
-	const fromPlatform = (platform?.env as Record<string, string> | undefined)?.NOTES_SYNC_KEY;
-	const fromCf = (cfEnv as unknown as Record<string, string> | undefined)?.NOTES_SYNC_KEY;
-	const fromProcess =
-		typeof process !== 'undefined' && process.env ? process.env.NOTES_SYNC_KEY : undefined;
-	return (fromPlatform || fromCf || fromProcess || '').trim();
-}
-
-function timingSafeEqualStr(a: string, b: string): boolean {
-	if (!a || !b || a.length !== b.length) return false;
-	let diff = 0;
-	for (let i = 0; i < a.length; i++) {
-		diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-	}
-	return diff === 0;
-}
-
-function verifyWriteAuth(request: Request, platform: App.Platform | undefined): Response | null {
-	const expectedKey = getSyncToken(platform);
-	if (!expectedKey) {
-		return jsonResponse(
-			{ ok: false, error: 'NOTES_SYNC_KEY is not configured on the server.' },
-			503
-		);
-	}
-	const headerKey = (
-		request.headers.get('x-notes-sync-key') ||
-		(request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
-	).trim();
-	if (!headerKey || !timingSafeEqualStr(headerKey, expectedKey)) {
-		return jsonResponse(
-			{ ok: false, error: 'Forbidden: Valid X-Notes-Sync-Key required for vault write operations.' },
-			403
-		);
-	}
-	return null;
-}
-
-async function sha256Hex(text: string): Promise<string> {
-	const bytes = new TextEncoder().encode(text);
-	const digest = await crypto.subtle.digest('SHA-256', bytes);
-	return Array.from(new Uint8Array(digest))
-		.map((b) => b.toString(16).padStart(2, '0'))
-		.join('');
-}
-
 function makeEditId(): string {
-	const rand = Math.random().toString(36).slice(2, 10);
-	return `edit_${Date.now()}_${rand}`;
+	return `edit_${Date.now()}_${randomHex(4)}`;
+}
+
+function makeUploadId(): string {
+	return `nup_${Date.now()}_${randomHex(4)}`;
 }
 
 function parseTagsJson(raw: unknown): string[] {
@@ -81,11 +41,7 @@ function parseTagsJson(raw: unknown): string[] {
 	return [];
 }
 
-const CORS_HEADERS: Record<string, string> = {
-	'Access-Control-Allow-Origin': '*',
-	'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-	'Access-Control-Allow-Headers': 'Content-Type, X-Notes-Sync-Key, Authorization'
-};
+const CORS_HEADERS = API_CORS_HEADERS;
 
 function jsonResponse(data: unknown, status = 200, cacheControl = 'no-store'): Response {
 	return new Response(JSON.stringify(data), {
@@ -98,10 +54,13 @@ function jsonResponse(data: unknown, status = 200, cacheControl = 'no-store'): R
 	});
 }
 
+const initializedNotesDbs = new WeakSet<object>();
+
 async function ensureNotesSchema(db: D1Database): Promise<void> {
+	if (initializedNotesDbs.has(db)) return;
 	await db.batch([
 		db.prepare(`
-			CREATE TABLE IF NOT EXISTS PublicNotes (
+			CREATE TABLE IF NOT EXISTS notes (
 				path TEXT PRIMARY KEY,
 				course TEXT NOT NULL,
 				title TEXT NOT NULL,
@@ -113,26 +72,19 @@ async function ensureNotesSchema(db: D1Database): Promise<void> {
 				tags_json TEXT DEFAULT '[]'
 			)
 		`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS idx_notes_course ON notes(course, path)`),
 		db.prepare(`
-			CREATE TABLE IF NOT EXISTS PublicNoteAssets (
+			CREATE TABLE IF NOT EXISTS note_assets (
 				path TEXT PRIMARY KEY,
 				mime_type TEXT NOT NULL,
 				sha256 TEXT NOT NULL,
 				size_bytes INTEGER DEFAULT 0,
-				chunk_count INTEGER DEFAULT 1,
+				r2_key TEXT NOT NULL,
 				updated_at INTEGER NOT NULL
 			)
 		`),
 		db.prepare(`
-			CREATE TABLE IF NOT EXISTS PublicNoteAssetChunks (
-				asset_path TEXT NOT NULL,
-				chunk_idx INTEGER NOT NULL,
-				data_b64 TEXT NOT NULL,
-				PRIMARY KEY (asset_path, chunk_idx)
-			)
-		`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS PublicNoteEdits (
+			CREATE TABLE IF NOT EXISTS note_edits (
 				id TEXT PRIMARY KEY,
 				op TEXT NOT NULL,
 				path TEXT NOT NULL,
@@ -148,31 +100,41 @@ async function ensureNotesSchema(db: D1Database): Promise<void> {
 				applied_at INTEGER DEFAULT 0
 			)
 		`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS idx_note_edits_status ON note_edits(status, created_at)`),
 		db.prepare(`
-			CREATE TABLE IF NOT EXISTS PublicNotesMeta (
+			CREATE TABLE IF NOT EXISTS note_uploads (
+				id TEXT PRIMARY KEY,
+				filename TEXT NOT NULL,
+				mime_type TEXT NOT NULL,
+				r2_key TEXT NOT NULL,
+				voice_r2_key TEXT DEFAULT '',
+				course_hint TEXT DEFAULT 'auto',
+				auto_route INTEGER DEFAULT 1,
+				note_text TEXT DEFAULT '',
+				size_bytes INTEGER DEFAULT 0,
+				status TEXT NOT NULL DEFAULT 'queued',
+				routed_to TEXT DEFAULT '',
+				badge TEXT DEFAULT '',
+				summary TEXT DEFAULT '',
+				created_at INTEGER NOT NULL,
+				synced_at INTEGER DEFAULT 0
+			)
+		`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS idx_note_uploads_status ON note_uploads(status, created_at)`),
+		db.prepare(`
+			CREATE TABLE IF NOT EXISTS notes_meta (
 				key TEXT PRIMARY KEY,
 				value TEXT NOT NULL,
 				updated_at INTEGER NOT NULL
 			)
 		`)
 	]);
-
-	// Idempotent migrations for pre-existing PublicNotes tables in production D1
-	for (const ddl of [
-		"ALTER TABLE PublicNotes ADD COLUMN doc_date TEXT DEFAULT ''",
-		"ALTER TABLE PublicNotes ADD COLUMN tags_json TEXT DEFAULT '[]'"
-	]) {
-		try {
-			await db.prepare(ddl).run();
-		} catch {
-			// Column already exists
-		}
-	}
+	initializedNotesDbs.add(db);
 }
 
 async function getMetaMap(db: D1Database): Promise<Record<string, string>> {
 	const res = await db
-		.prepare('SELECT key, value FROM PublicNotesMeta')
+		.prepare('SELECT key, value FROM notes_meta')
 		.all<{ key: string; value: string }>();
 	const map: Record<string, string> = {};
 	for (const r of res.results || []) map[r.key] = r.value;
@@ -182,7 +144,7 @@ async function getMetaMap(db: D1Database): Promise<Record<string, string>> {
 async function setMetaKey(db: D1Database, key: string, value: string, now: number): Promise<void> {
 	await db
 		.prepare(
-			`INSERT INTO PublicNotesMeta (key, value, updated_at) VALUES (?, ?, ?)
+			`INSERT INTO notes_meta (key, value, updated_at) VALUES (?, ?, ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
 		)
 		.bind(key, value, now)
@@ -191,7 +153,14 @@ async function setMetaKey(db: D1Database, key: string, value: string, now: numbe
 
 async function countPendingEdits(db: D1Database): Promise<number> {
 	const row = await db
-		.prepare("SELECT COUNT(*) AS cnt FROM PublicNoteEdits WHERE status = 'pending'")
+		.prepare("SELECT COUNT(*) AS cnt FROM note_edits WHERE status = 'pending'")
+		.first<{ cnt: number }>();
+	return Number(row?.cnt || 0);
+}
+
+async function countPendingUploads(db: D1Database): Promise<number> {
+	const row = await db
+		.prepare("SELECT COUNT(*) AS cnt FROM note_uploads WHERE status = 'queued'")
 		.first<{ cnt: number }>();
 	return Number(row?.cnt || 0);
 }
@@ -218,24 +187,22 @@ export const OPTIONS: RequestHandler = async () => {
 };
 
 /**
- * PUBLIC READ-ONLY ROLE + AUTHENTICATED SYNC-BACK READS:
- * Anyone can browse the class tree, read markdown notes, search notes, and load slide/scan assets.
- * Reading pending/recent write-back edits requires X-Notes-Sync-Key.
+ * PUBLIC READ-ONLY CLASS NOTES + OWNER-AUTHENTICATED VAULT SYNC & HANDWRITTEN NOTE INBOX.
  */
 export const GET: RequestHandler = async ({ url, request, platform }) => {
-	const db = getD1(platform);
+	const db = getNotesDb(platform);
 	if (!db) {
-		return jsonResponse({ ok: false, error: 'D1 database binding not available' }, 500);
+		return jsonResponse({ ok: false, error: 'NOTES_DB binding not available' }, 500);
 	}
 
 	await ensureNotesSchema(db);
 	const action = url.searchParams.get('action') || 'tree';
 
 	if (action === 'tree') {
-		const [notesRes, meta, pendingCount] = await Promise.all([
+		const [notesRes, meta, pendingCount, pendingUploads, auth] = await Promise.all([
 			db
 				.prepare(
-					'SELECT path, course, title, sha256, size_bytes, updated_at, doc_date, tags_json FROM PublicNotes ORDER BY course ASC, path ASC'
+					'SELECT path, course, title, sha256, size_bytes, updated_at, doc_date, tags_json FROM notes ORDER BY course ASC, path ASC'
 				)
 				.all<{
 					path: string;
@@ -248,7 +215,9 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 					tags_json?: string;
 				}>(),
 			getMetaMap(db),
-			countPendingEdits(db)
+			countPendingEdits(db),
+			countPendingUploads(db),
+			resolveAuth(request, platform)
 		]);
 		const notes = (notesRes.results || [])
 			.filter((r) => isAllowedClassNotePath(r.path, r.course))
@@ -264,23 +233,27 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			}));
 		return jsonResponse({
 			ok: true,
-			role: 'read-only',
+			role: auth?.isOwner ? 'owner' : 'read-only',
+			is_owner: Boolean(auth?.isOwner),
+			user: auth?.isOwner ? auth.user : null,
 			notes,
 			sync_status: {
 				last_vault_sync_at: Number(meta.last_vault_sync_at || 0),
 				last_vault_hostname: meta.last_vault_hostname || '',
 				last_git_sync_at: Number(meta.last_git_sync_at || 0),
 				last_git_commit: meta.last_git_commit || '',
-				pending_edits_count: pendingCount
+				pending_edits_count: pendingCount,
+				pending_uploads_count: pendingUploads
 			}
 		});
 	}
 
 	if (action === 'manifest') {
-		const [notesRes, assetsRes, pendingCount] = await Promise.all([
-			db.prepare('SELECT path, sha256 FROM PublicNotes').all<{ path: string; sha256: string }>(),
-			db.prepare('SELECT path, sha256 FROM PublicNoteAssets').all<{ path: string; sha256: string }>(),
-			countPendingEdits(db)
+		const [notesRes, assetsRes, pendingCount, pendingUploads] = await Promise.all([
+			db.prepare('SELECT path, sha256 FROM notes').all<{ path: string; sha256: string }>(),
+			db.prepare('SELECT path, sha256 FROM note_assets').all<{ path: string; sha256: string }>(),
+			countPendingEdits(db),
+			countPendingUploads(db)
 		]);
 		const notesMap: Record<string, string> = {};
 		const assetsMap: Record<string, string> = {};
@@ -290,30 +263,32 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			ok: true,
 			notes: notesMap,
 			assets: assetsMap,
-			pending_edits_count: pendingCount
+			pending_edits_count: pendingCount,
+			pending_uploads_count: pendingUploads
 		});
 	}
 
 	if (action === 'pending_edits') {
-		const authErr = verifyWriteAuth(request, platform);
-		if (authErr) return authErr;
+		const guard = await requireOwner(request, platform);
+		if (!guard.ok) return guard.response;
 		const res = await db
-			.prepare("SELECT * FROM PublicNoteEdits WHERE status = 'pending' ORDER BY created_at ASC LIMIT 50")
+			.prepare("SELECT * FROM note_edits WHERE status = 'pending' ORDER BY created_at ASC LIMIT 50")
 			.all();
 		return jsonResponse({ ok: true, edits: res.results || [] });
 	}
 
 	if (action === 'recent_edits') {
-		const authErr = verifyWriteAuth(request, platform);
-		if (authErr) return authErr;
-		const [editsRes, meta, pendingCount] = await Promise.all([
+		const guard = await requireOwner(request, platform);
+		if (!guard.ok) return guard.response;
+		const [editsRes, meta, pendingCount, pendingUploads] = await Promise.all([
 			db
 				.prepare(
-					'SELECT id, op, path, old_path, course, title, status, detail, created_at, applied_at FROM PublicNoteEdits ORDER BY created_at DESC LIMIT 25'
+					'SELECT id, op, path, old_path, course, title, status, detail, created_at, applied_at FROM note_edits ORDER BY created_at DESC LIMIT 25'
 				)
 				.all(),
 			getMetaMap(db),
-			countPendingEdits(db)
+			countPendingEdits(db),
+			countPendingUploads(db)
 		]);
 		return jsonResponse({
 			ok: true,
@@ -323,7 +298,91 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				last_vault_hostname: meta.last_vault_hostname || '',
 				last_git_sync_at: Number(meta.last_git_sync_at || 0),
 				last_git_commit: meta.last_git_commit || '',
-				pending_edits_count: pendingCount
+				pending_edits_count: pendingCount,
+				pending_uploads_count: pendingUploads
+			}
+		});
+	}
+
+	// ---- Merged Handwritten Note Upload Inbox reads ----
+	if (action === 'uploads') {
+		const guard = await requireOwner(request, platform);
+		if (!guard.ok) return guard.response;
+		const res = await db
+			.prepare('SELECT * FROM note_uploads ORDER BY created_at DESC LIMIT 30')
+			.all<Record<string, unknown>>();
+		const uploads = (res.results || []).map((r) => ({
+			id: r.id,
+			filename: r.filename,
+			mime_type: r.mime_type,
+			course_hint: r.course_hint,
+			auto_route: r.auto_route,
+			note_text: r.note_text,
+			has_voice: Boolean(r.voice_r2_key),
+			size_bytes: r.size_bytes,
+			status: r.status,
+			routed_to: r.routed_to,
+			badge: r.badge,
+			summary: r.summary,
+			created_at: r.created_at,
+			synced_at: r.synced_at
+		}));
+		return jsonResponse({ ok: true, uploads });
+	}
+
+	if (action === 'pending_uploads') {
+		const guard = await requireOwner(request, platform);
+		if (!guard.ok) return guard.response;
+		const res = await db
+			.prepare("SELECT * FROM note_uploads WHERE status = 'queued' ORDER BY created_at ASC LIMIT 20")
+			.all<Record<string, unknown>>();
+		const pending = (res.results || []).map((r) => ({
+			id: r.id,
+			filename: r.filename,
+			mime_type: r.mime_type,
+			course_hint: r.course_hint,
+			auto_route: r.auto_route,
+			note_text: r.note_text,
+			has_voice: Boolean(r.voice_r2_key),
+			size_bytes: r.size_bytes,
+			status: r.status,
+			created_at: r.created_at
+		}));
+		return jsonResponse({ ok: true, pending });
+	}
+
+	if (action === 'download_upload') {
+		const guard = await requireOwner(request, platform);
+		if (!guard.ok) return guard.response;
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
+
+		const id = (url.searchParams.get('id') || '').trim();
+		const part = url.searchParams.get('part') === 'voice' ? 'voice' : 'file';
+		const row = await db
+			.prepare('SELECT * FROM note_uploads WHERE id = ?')
+			.bind(id)
+			.first<{ filename: string; mime_type: string; r2_key: string; voice_r2_key: string }>();
+		if (!row) return jsonResponse({ ok: false, error: 'Note upload not found' }, 404);
+
+		const r2Key = part === 'voice' ? row.voice_r2_key : row.r2_key;
+		if (!r2Key) return jsonResponse({ ok: false, error: 'Requested upload blob not present' }, 404);
+
+		const obj = await bucket.get(r2Key);
+		if (!obj) return jsonResponse({ ok: false, error: 'Blob not found in R2 storage' }, 404);
+
+		const contentType =
+			part === 'voice'
+				? obj.httpMetadata?.contentType || 'audio/webm'
+				: row.mime_type || obj.httpMetadata?.contentType || 'application/octet-stream';
+		const fname = part === 'voice' ? `${id}_voice.webm` : row.filename;
+		return new Response(obj.body, {
+			status: 200,
+			headers: {
+				'Content-Type': contentType,
+				'Content-Disposition': `inline; filename="${encodeURIComponent(fname)}"`,
+				'Cache-Control': 'private, max-age=3600',
+				...CORS_HEADERS
 			}
 		});
 	}
@@ -334,7 +393,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			return jsonResponse({ ok: false, error: 'Note not found' }, 404);
 		}
 		const note = await db
-			.prepare('SELECT * FROM PublicNotes WHERE path = ?')
+			.prepare('SELECT * FROM notes WHERE path = ?')
 			.bind(reqPath)
 			.first<Record<string, unknown>>();
 		if (!note || !isAllowedClassNotePath(String(note.path || ''), String(note.course || ''))) {
@@ -410,7 +469,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		}
 
 		const allRes = await db
-			.prepare('SELECT path, course, title, content, updated_at FROM PublicNotes')
+			.prepare('SELECT path, course, title, content, updated_at FROM notes')
 			.all<{ path: string; course: string; title: string; content: string; updated_at: number }>();
 		const rows = (allRes.results || []).filter((r) => isAllowedClassNotePath(r.path, r.course));
 
@@ -725,21 +784,21 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			return jsonResponse({ ok: false, error: 'Missing asset path' }, 400);
 		}
 		const meta = await db
-			.prepare('SELECT * FROM PublicNoteAssets WHERE path = ?')
+			.prepare('SELECT path, mime_type, sha256, r2_key FROM note_assets WHERE path = ?')
 			.bind(reqPath)
-			.first<{ path: string; mime_type: string; sha256: string }>();
+			.first<{ path: string; mime_type: string; sha256: string; r2_key: string }>();
 		if (!meta) {
 			return jsonResponse({ ok: false, error: `Asset not found: ${reqPath}` }, 404);
 		}
-		const chunksRes = await db
-			.prepare(
-				'SELECT chunk_idx, data_b64 FROM PublicNoteAssetChunks WHERE asset_path = ? ORDER BY chunk_idx ASC'
-			)
-			.bind(reqPath)
-			.all<{ chunk_idx: number; data_b64: string }>();
-		const fullB64 = (chunksRes.results || []).map((c) => c.data_b64).join('');
-		const bytes = base64ToUint8Array(fullB64);
-		return new Response(bytes, {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) {
+			return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
+		}
+		const obj = await bucket.get(meta.r2_key);
+		if (!obj) {
+			return jsonResponse({ ok: false, error: `Asset blob missing: ${reqPath}` }, 404);
+		}
+		return new Response(obj.body, {
 			status: 200,
 			headers: {
 				'Content-Type': meta.mime_type || 'image/webp',
@@ -754,37 +813,204 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 };
 
 /**
- * PUBLISHER & AUTHENTICATED WEB WRITE-BACK ROLE:
- * Protected by X-Notes-Sync-Key / Bearer token (Cloudflare Worker secret NOTES_SYNC_KEY).
- * Public callers cannot mutate notes or queue vault writes.
+ * PUBLISHER, WEB WRITE-BACK & HANDWRITTEN NOTE UPLOAD INBOX:
+ * Protected by unified Owner auth (Google/GitHub session, Paired Device, NOTES_SYNC_KEY, or pk_ token).
  */
 export const POST: RequestHandler = async ({ request, platform }) => {
-	const db = getD1(platform);
+	const db = getNotesDb(platform);
 	if (!db) {
-		return jsonResponse({ ok: false, error: 'D1 database binding not available' }, 500);
+		return jsonResponse({ ok: false, error: 'NOTES_DB binding not available' }, 500);
 	}
 
-	const authErr = verifyWriteAuth(request, platform);
-	if (authErr) return authErr;
+	const guard = await requireOwner(request, platform);
+	if (!guard.ok) return guard.response;
 
 	await ensureNotesSchema(db);
-	const body = (await request.json()) as Record<string, any>;
-	const action = String(body.action || '');
 	const now = Date.now();
+	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 
-	if (action === 'verify_key') {
-		const [meta, pendingCount] = await Promise.all([getMetaMap(db), countPendingEdits(db)]);
+	// Support multipart/form-data or raw binary upload directly to Note Upload Inbox (from iOS Shortcuts or /notes UI)
+	if (contentType.includes('multipart/form-data')) {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
+		const form = await request.formData();
+		const file = form.get('file');
+		if (!(file instanceof File)) {
+			return jsonResponse({ ok: false, error: 'Missing file in form data' }, 400);
+		}
+		const voice = form.get('voice');
+		const courseHint = String(form.get('course_hint') || 'auto');
+		const autoRoute = String(form.get('auto_route') ?? '1') === '0' ? 0 : 1;
+		const noteText = String(form.get('note_text') || '');
+		const id = makeUploadId();
+		const filename = file.name || `note_${now}.jpg`;
+		const mimeType = file.type || 'image/jpeg';
+		const r2Key = `note-uploads/${id}/file`;
+
+		const buf = await file.arrayBuffer();
+		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mimeType } });
+
+		let voiceR2Key = '';
+		if (voice instanceof File && voice.size > 0) {
+			voiceR2Key = `note-uploads/${id}/voice`;
+			await bucket.put(voiceR2Key, await voice.arrayBuffer(), {
+				httpMetadata: { contentType: voice.type || 'audio/webm' }
+			});
+		}
+
+		await db
+			.prepare(
+				`INSERT INTO note_uploads
+				 (id, filename, mime_type, r2_key, voice_r2_key, course_hint, auto_route, note_text, size_bytes, status, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
+			)
+			.bind(id, filename, mimeType, r2Key, voiceR2Key, courseHint, autoRoute, noteText, buf.byteLength, now)
+			.run();
+
 		return jsonResponse({
 			ok: true,
-			role: 'writer',
+			id,
+			filename,
+			size_bytes: buf.byteLength,
+			has_voice: Boolean(voiceR2Key),
+			status: 'queued'
+		});
+	}
+
+	if (!contentType.includes('application/json')) {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
+		const rawFname = request.headers.get('x-filename') || `note_${now}.jpg`;
+		const filename = decodeURIComponent(rawFname);
+		const courseHint = request.headers.get('x-course') || 'auto';
+		const autoRoute = request.headers.get('x-auto-route') === '0' ? 0 : 1;
+		const noteText = decodeURIComponent(request.headers.get('x-note-text') || '');
+		const mimeType = contentType.split(';')[0].trim() || 'image/jpeg';
+		const id = makeUploadId();
+		const r2Key = `note-uploads/${id}/file`;
+		const buf = await request.arrayBuffer();
+		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mimeType } });
+
+		await db
+			.prepare(
+				`INSERT INTO note_uploads
+				 (id, filename, mime_type, r2_key, voice_r2_key, course_hint, auto_route, note_text, size_bytes, status, created_at)
+				 VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, 'queued', ?)`
+			)
+			.bind(id, filename, mimeType, r2Key, courseHint, autoRoute, noteText, buf.byteLength, now)
+			.run();
+
+		return jsonResponse({ ok: true, id, filename, size_bytes: buf.byteLength, status: 'queued' });
+	}
+
+	const body = (await request.json()) as Record<string, any>;
+	const action = String(body.action || '');
+
+	if (action === 'verify_key') {
+		const [meta, pendingCount, pendingUploads] = await Promise.all([
+			getMetaMap(db),
+			countPendingEdits(db),
+			countPendingUploads(db)
+		]);
+		return jsonResponse({
+			ok: true,
+			role: 'owner',
+			user: guard.auth.user,
 			sync_status: {
 				last_vault_sync_at: Number(meta.last_vault_sync_at || 0),
 				last_vault_hostname: meta.last_vault_hostname || '',
 				last_git_sync_at: Number(meta.last_git_sync_at || 0),
 				last_git_commit: meta.last_git_commit || '',
-				pending_edits_count: pendingCount
+				pending_edits_count: pendingCount,
+				pending_uploads_count: pendingUploads
 			}
 		});
+	}
+
+	// ---- Merged Handwritten Note Upload Inbox mutations ----
+	if (action === 'upload_note') {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
+		const filename = String(body.filename || `note_${now}.jpg`);
+		const mimeType = String(body.mime_type || 'image/jpeg');
+		const courseHint = String(body.course_hint || 'auto');
+		const autoRoute = body.auto_route === false || body.auto_route === 0 ? 0 : 1;
+		const noteText = String(body.note_text || '');
+		let b64 = String(body.data_b64 || '');
+		const commaIdx = b64.indexOf(',');
+		if (b64.startsWith('data:') && commaIdx !== -1) b64 = b64.slice(commaIdx + 1);
+		if (!b64) return jsonResponse({ ok: false, error: 'Missing file data' }, 400);
+
+		const bytes = base64ToUint8Array(b64);
+		const id = makeUploadId();
+		const r2Key = `note-uploads/${id}/file`;
+		await bucket.put(r2Key, bytes, { httpMetadata: { contentType: mimeType } });
+
+		let voiceR2Key = '';
+		let voiceB64 = String(body.voice_b64 || '');
+		if (voiceB64) {
+			const vc = voiceB64.indexOf(',');
+			if (voiceB64.startsWith('data:') && vc !== -1) voiceB64 = voiceB64.slice(vc + 1);
+			const vBytes = base64ToUint8Array(voiceB64);
+			voiceR2Key = `note-uploads/${id}/voice`;
+			await bucket.put(voiceR2Key, vBytes, {
+				httpMetadata: { contentType: String(body.voice_mime || 'audio/webm') }
+			});
+		}
+
+		await db
+			.prepare(
+				`INSERT INTO note_uploads
+				 (id, filename, mime_type, r2_key, voice_r2_key, course_hint, auto_route, note_text, size_bytes, status, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
+			)
+			.bind(id, filename, mimeType, r2Key, voiceR2Key, courseHint, autoRoute, noteText, bytes.byteLength, now)
+			.run();
+
+		return jsonResponse({
+			ok: true,
+			id,
+			filename,
+			size_bytes: bytes.byteLength,
+			has_voice: Boolean(voiceR2Key),
+			status: 'queued'
+		});
+	}
+
+	if (action === 'ack_upload') {
+		const id = String(body.id || '').trim();
+		const status = String(body.status || 'synced').trim();
+		const routedTo = String(body.routed_to || '');
+		const badge = String(body.badge || '');
+		const summary = String(body.summary || '');
+		if (!id) return jsonResponse({ ok: false, error: 'Missing upload id' }, 400);
+		await db
+			.prepare(
+				`UPDATE note_uploads
+				 SET status = ?, synced_at = ?,
+				     routed_to = COALESCE(NULLIF(?, ''), routed_to),
+				     badge = COALESCE(NULLIF(?, ''), badge),
+				     summary = COALESCE(NULLIF(?, ''), summary)
+				 WHERE id = ?`
+			)
+			.bind(status, now, routedTo, badge, summary, id)
+			.run();
+		return jsonResponse({ ok: true, id, status });
+	}
+
+	if (action === 'delete_upload') {
+		const id = String(body.id || '').trim();
+		const row = await db
+			.prepare('SELECT r2_key, voice_r2_key FROM note_uploads WHERE id = ?')
+			.bind(id)
+			.first<{ r2_key: string; voice_r2_key: string }>();
+		const bucket = getDriveBucket(platform);
+		if (bucket && row) {
+			if (row.r2_key) await bucket.delete(row.r2_key).catch(() => {});
+			if (row.voice_r2_key) await bucket.delete(row.voice_r2_key).catch(() => {});
+		}
+		await db.prepare('DELETE FROM note_uploads WHERE id = ?').bind(id).run();
+		return jsonResponse({ ok: true, deleted: id });
 	}
 
 	if (action === 'upsert_note') {
@@ -805,7 +1031,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		await db
 			.prepare(
-				`INSERT INTO PublicNotes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
+				`INSERT INTO notes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(path) DO UPDATE SET
 				   course = excluded.course,
@@ -846,7 +1072,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await db.batch([
 			db
 				.prepare(
-					`INSERT INTO PublicNotes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
+					`INSERT INTO notes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 					 ON CONFLICT(path) DO UPDATE SET
 					   course = excluded.course,
@@ -861,7 +1087,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				.bind(path, course, title, content, newSha, sizeBytes, now, docDate, tagsJson),
 			db
 				.prepare(
-					`INSERT INTO PublicNoteEdits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
+					`INSERT INTO note_edits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
 					 VALUES (?, 'upsert', ?, '', ?, ?, ?, ?, ?, 'pending', '', ?, 0)`
 				)
 				.bind(editId, path, course, title, content, baseSha, newSha, now)
@@ -896,14 +1122,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			return jsonResponse({ ok: false, error: 'Destination path is unchanged' }, 400);
 		}
 		const existing = await db
-			.prepare('SELECT * FROM PublicNotes WHERE path = ?')
+			.prepare('SELECT * FROM notes WHERE path = ?')
 			.bind(oldPath)
 			.first<Record<string, unknown>>();
 		if (!existing) {
 			return jsonResponse({ ok: false, error: `Source note not found: ${oldPath}` }, 404);
 		}
 		const collision = await db
-			.prepare('SELECT path FROM PublicNotes WHERE path = ?')
+			.prepare('SELECT path FROM notes WHERE path = ?')
 			.bind(newPath)
 			.first<{ path: string }>();
 		if (collision && !body.overwrite) {
@@ -923,10 +1149,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const editId = makeEditId();
 
 		await db.batch([
-			db.prepare('DELETE FROM PublicNotes WHERE path = ?').bind(oldPath),
+			db.prepare('DELETE FROM notes WHERE path = ?').bind(oldPath),
 			db
 				.prepare(
-					`INSERT INTO PublicNotes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
+					`INSERT INTO notes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 					 ON CONFLICT(path) DO UPDATE SET
 					   course = excluded.course,
@@ -941,7 +1167,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				.bind(newPath, course, title, content, newSha, sizeBytes, now, docDate, tagsJson),
 			db
 				.prepare(
-					`INSERT INTO PublicNoteEdits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
+					`INSERT INTO note_edits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
 					 VALUES (?, 'move', ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, 0)`
 				)
 				.bind(editId, newPath, oldPath, course, title, content, baseSha, newSha, now)
@@ -974,16 +1200,16 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			return jsonResponse({ ok: false, error: 'Invalid note path' }, 400);
 		}
 		const existing = await db
-			.prepare('SELECT course, title, sha256 FROM PublicNotes WHERE path = ?')
+			.prepare('SELECT course, title, sha256 FROM notes WHERE path = ?')
 			.bind(path)
 			.first<{ course: string; title: string; sha256: string }>();
 		const editId = makeEditId();
 
 		await db.batch([
-			db.prepare('DELETE FROM PublicNotes WHERE path = ?').bind(path),
+			db.prepare('DELETE FROM notes WHERE path = ?').bind(path),
 			db
 				.prepare(
-					`INSERT INTO PublicNoteEdits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
+					`INSERT INTO note_edits (id, op, path, old_path, course, title, content, base_sha256, new_sha256, status, detail, created_at, applied_at)
 					 VALUES (?, 'delete', ?, '', ?, ?, '', ?, '', 'pending', '', ?, 0)`
 				)
 				.bind(
@@ -1008,7 +1234,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			return jsonResponse({ ok: false, error: 'Valid id and status (applied|conflict|failed) required' }, 400);
 		}
 		await db
-			.prepare('UPDATE PublicNoteEdits SET status = ?, detail = ?, applied_at = ? WHERE id = ?')
+			.prepare('UPDATE note_edits SET status = ?, detail = ?, applied_at = ? WHERE id = ?')
 			.bind(status, detail, now, id)
 			.run();
 		return jsonResponse({ ok: true, id, status });
@@ -1029,6 +1255,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	if (action === 'upsert_asset') {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
 		const path = sanitizeClassPath(String(body.path || ''));
 		const mimeType = String(body.mime_type || 'image/webp');
 		const sha256 = String(body.sha256 || '');
@@ -1037,75 +1265,60 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (b64.startsWith('data:') && commaIdx !== -1) {
 			b64 = b64.slice(commaIdx + 1);
 		}
-		const sizeBytes = Number(body.size_bytes || Math.floor((b64.length * 3) / 4));
 		if (!path || !b64) {
 			return jsonResponse({ ok: false, error: 'Missing asset path or data_b64' }, 400);
 		}
+		const bytes = base64ToUint8Array(b64);
+		const r2Key = `notes-assets/${path}`;
+		await bucket.put(r2Key, bytes, { httpMetadata: { contentType: mimeType } });
 
-		const chunkSize = 380_000;
-		const chunks: string[] = [];
-		for (let i = 0; i < b64.length; i += chunkSize) {
-			chunks.push(b64.slice(i, i + chunkSize));
-		}
+		await db
+			.prepare(
+				`INSERT INTO note_assets (path, mime_type, sha256, size_bytes, r2_key, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(path) DO UPDATE SET
+				   mime_type = excluded.mime_type,
+				   sha256 = excluded.sha256,
+				   size_bytes = excluded.size_bytes,
+				   r2_key = excluded.r2_key,
+				   updated_at = excluded.updated_at`
+			)
+			.bind(path, mimeType, sha256, bytes.byteLength, r2Key, now)
+			.run();
 
-		const stmts: D1PreparedStatement[] = [
-			db.prepare('DELETE FROM PublicNoteAssetChunks WHERE asset_path = ?').bind(path),
-			db
-				.prepare(
-					`INSERT INTO PublicNoteAssets (path, mime_type, sha256, size_bytes, chunk_count, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?)
-					 ON CONFLICT(path) DO UPDATE SET
-					   mime_type = excluded.mime_type,
-					   sha256 = excluded.sha256,
-					   size_bytes = excluded.size_bytes,
-					   chunk_count = excluded.chunk_count,
-					   updated_at = excluded.updated_at`
-				)
-				.bind(path, mimeType, sha256, sizeBytes, chunks.length, now)
-		];
-
-		for (let idx = 0; idx < chunks.length; idx++) {
-			stmts.push(
-				db
-					.prepare('INSERT INTO PublicNoteAssetChunks (asset_path, chunk_idx, data_b64) VALUES (?, ?, ?)')
-					.bind(path, idx, chunks[idx])
-			);
-		}
-
-		await db.batch(stmts);
-		return jsonResponse({ ok: true, path, chunks: chunks.length, sha256 });
+		return jsonResponse({ ok: true, path, size_bytes: bytes.byteLength, sha256 });
 	}
 
 	if (action === 'delete_note') {
 		const path = sanitizeClassPath(String(body.path || ''));
-		await db.prepare('DELETE FROM PublicNotes WHERE path = ?').bind(path).run();
+		await db.prepare('DELETE FROM notes WHERE path = ?').bind(path).run();
 		return jsonResponse({ ok: true, deleted: path });
 	}
 
 	if (action === 'prune') {
 		const validNotePaths = new Set<string>(body.valid_notes || []);
 		const validAssetPaths = new Set<string>(body.valid_assets || []);
-		// Never prune a note that has a pending web->vault write waiting to be pulled
 		const pendingRes = await db
-			.prepare("SELECT path FROM PublicNoteEdits WHERE status = 'pending'")
+			.prepare("SELECT path FROM note_edits WHERE status = 'pending'")
 			.all<{ path: string }>();
 		for (const p of pendingRes.results || []) {
 			validNotePaths.add(p.path);
 		}
-		const existingNotes = await db.prepare('SELECT path FROM PublicNotes').all<{ path: string }>();
+		const existingNotes = await db.prepare('SELECT path FROM notes').all<{ path: string }>();
 		for (const r of existingNotes.results || []) {
 			if (!validNotePaths.has(r.path)) {
-				await db.prepare('DELETE FROM PublicNotes WHERE path = ?').bind(r.path).run();
+				await db.prepare('DELETE FROM notes WHERE path = ?').bind(r.path).run();
 			}
 		}
 		if (body.prune_assets !== false && Array.isArray(body.valid_assets)) {
-			const existingAssets = await db.prepare('SELECT path FROM PublicNoteAssets').all<{ path: string }>();
+			const bucket = getDriveBucket(platform);
+			const existingAssets = await db
+				.prepare('SELECT path, r2_key FROM note_assets')
+				.all<{ path: string; r2_key: string }>();
 			for (const r of existingAssets.results || []) {
 				if (!validAssetPaths.has(r.path)) {
-					await db.batch([
-						db.prepare('DELETE FROM PublicNoteAssetChunks WHERE asset_path = ?').bind(r.path),
-						db.prepare('DELETE FROM PublicNoteAssets WHERE path = ?').bind(r.path)
-					]);
+					if (bucket && r.r2_key) await bucket.delete(r.r2_key).catch(() => {});
+					await db.prepare('DELETE FROM note_assets WHERE path = ?').bind(r.path).run();
 				}
 			}
 		}

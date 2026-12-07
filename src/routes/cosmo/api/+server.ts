@@ -1,71 +1,98 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { env as cfEnv } from 'cloudflare:workers';
+import { requireOwner } from '../../../lib/server/auth.ts';
+import {
+	API_CORS_HEADERS,
+	getDriveBucket,
+	getDriveDb,
+	jsonResponse,
+	randomHex,
+	sha256Hex
+} from '../../../lib/server/cf.ts';
 
 export const trailingSlash = 'ignore';
 
-function getD1(platform: App.Platform | undefined): D1Database | undefined {
-	return platform?.env?.cosmo_users || (cfEnv as unknown as Env)?.cosmo_users;
-}
+const initializedDriveDbs = new WeakSet<object>();
 
-const CORS_HEADERS: Record<string, string> = {
-	'Access-Control-Allow-Origin': '*',
-	'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-	'Access-Control-Allow-Headers': 'Content-Type, X-Filename, X-Course, X-Category, X-Auto-Route, X-Auth-Key'
-};
-
-function jsonResponse(data: unknown, status = 200): Response {
-	return new Response(JSON.stringify(data), {
-		status,
-		headers: {
-			'Content-Type': 'application/json',
-			'Cache-Control': 'no-store',
-			...CORS_HEADERS
-		}
-	});
-}
-
-async function ensureSchema(db: D1Database): Promise<void> {
+async function ensureDriveSchema(db: D1Database): Promise<void> {
+	if (initializedDriveDbs.has(db)) return;
 	await db.batch([
 		db.prepare(`
-			CREATE TABLE IF NOT EXISTS CosmoDeviceState (
+			CREATE TABLE IF NOT EXISTS drive_folders (
+				id TEXT PRIMARY KEY,
+				parent_id TEXT NOT NULL DEFAULT '',
+				owner_id TEXT NOT NULL,
+				name TEXT NOT NULL,
+				color TEXT DEFAULT '',
+				starred INTEGER NOT NULL DEFAULT 0,
+				trashed_at INTEGER NOT NULL DEFAULT 0,
+				created_at INTEGER NOT NULL,
+				updated_at INTEGER NOT NULL
+			)
+		`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_folders_parent ON drive_folders(owner_id, parent_id, trashed_at)`),
+		db.prepare(`
+			CREATE TABLE IF NOT EXISTS drive_files (
+				id TEXT PRIMARY KEY,
+				folder_id TEXT NOT NULL DEFAULT '',
+				owner_id TEXT NOT NULL,
+				name TEXT NOT NULL,
+				mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+				size_bytes INTEGER NOT NULL DEFAULT 0,
+				r2_key TEXT NOT NULL,
+				sha256 TEXT DEFAULT '',
+				starred INTEGER NOT NULL DEFAULT 0,
+				description TEXT DEFAULT '',
+				source_device TEXT DEFAULT 'web',
+				trashed_at INTEGER NOT NULL DEFAULT 0,
+				created_at INTEGER NOT NULL,
+				updated_at INTEGER NOT NULL
+			)
+		`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_files_folder ON drive_files(owner_id, folder_id, trashed_at)`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_files_updated ON drive_files(owner_id, trashed_at, updated_at)`),
+		db.prepare(`
+			CREATE TABLE IF NOT EXISTS drive_shares (
+				token TEXT PRIMARY KEY,
+				target_type TEXT NOT NULL,
+				target_id TEXT NOT NULL,
+				owner_id TEXT NOT NULL,
+				label TEXT DEFAULT '',
+				expires_at INTEGER NOT NULL DEFAULT 0,
+				download_count INTEGER NOT NULL DEFAULT 0,
+				created_at INTEGER NOT NULL
+			)
+		`),
+		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_shares_target ON drive_shares(target_type, target_id)`),
+		db.prepare(`
+			CREATE TABLE IF NOT EXISTS device_state (
 				key TEXT PRIMARY KEY,
-				value TEXT,
-				updated_at INTEGER
+				value TEXT NOT NULL DEFAULT '',
+				updated_at INTEGER NOT NULL
 			)
 		`),
 		db.prepare(`
-			CREATE TABLE IF NOT EXISTS CosmoDrops (
+			CREATE TABLE IF NOT EXISTS media_jobs (
 				id TEXT PRIMARY KEY,
 				filename TEXT NOT NULL,
 				mime_type TEXT NOT NULL,
-				category TEXT DEFAULT 'note_photo',
-				course_hint TEXT DEFAULT 'auto',
-				auto_route INTEGER DEFAULT 1,
-				note_text TEXT DEFAULT '',
-				size_bytes INTEGER DEFAULT 0,
-				chunk_count INTEGER DEFAULT 0,
-				status TEXT DEFAULT 'queued',
-				routed_to TEXT DEFAULT '',
-				badge TEXT DEFAULT '',
-				summary TEXT DEFAULT '',
+				options_json TEXT DEFAULT '{}',
+				input_r2_key TEXT NOT NULL,
+				output_r2_key TEXT DEFAULT '',
+				output_filename TEXT DEFAULT '',
+				output_mime TEXT DEFAULT '',
+				status TEXT NOT NULL DEFAULT 'queued',
+				summary_json TEXT DEFAULT '{}',
 				created_at INTEGER NOT NULL,
-				synced_at INTEGER DEFAULT 0
-			)
-		`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS CosmoChunks (
-				drop_id TEXT NOT NULL,
-				chunk_idx INTEGER NOT NULL,
-				data_b64 TEXT NOT NULL,
-				PRIMARY KEY (drop_id, chunk_idx)
+				updated_at INTEGER NOT NULL
 			)
 		`)
 	]);
+	initializedDriveDbs.add(db);
 }
 
 async function getDeviceState(db: D1Database): Promise<Record<string, string>> {
 	const { results } = await db
-		.prepare('SELECT key, value, updated_at FROM CosmoDeviceState')
+		.prepare('SELECT key, value, updated_at FROM device_state')
 		.all<{ key: string; value: string; updated_at: number }>();
 	const map: Record<string, string> = {};
 	for (const r of results || []) {
@@ -78,152 +105,695 @@ async function getDeviceState(db: D1Database): Promise<Record<string, string>> {
 async function setDeviceKey(db: D1Database, key: string, value: string, now: number): Promise<void> {
 	await db
 		.prepare(
-			'INSERT INTO CosmoDeviceState (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+			`INSERT INTO device_state (key, value, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
 		)
 		.bind(key, value, now)
 		.run();
 }
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-	const bytes = new Uint8Array(buffer);
-	const chunkSize = 0x8000;
-	let binary = '';
-	for (let i = 0; i < bytes.length; i += chunkSize) {
-		binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-	}
-	return btoa(binary);
+function buildDeviceSummary(dev: Record<string, string>, now: number, includeClipboard: boolean) {
+	const lastHb = Number(dev.last_heartbeat || 0);
+	const base = {
+		online: now - lastHb < 45_000,
+		last_heartbeat: lastHb,
+		tunnel_url: dev.tunnel_url || '',
+		gpu_status: dev.gpu_status || 'RTX A2000 8GB',
+		hostname: dev.hostname || 'ryan-nixos'
+	};
+	if (!includeClipboard) return base;
+	return {
+		...base,
+		shared_clipboard: dev.shared_clipboard || '',
+		clipboard_source: dev.clipboard_source || '',
+		clipboard_updated_at: Number(dev.shared_clipboard_updated_at || 0)
+	};
 }
 
-function base64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
-	const bin = atob(b64);
-	const out = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i++) {
-		out[i] = bin.charCodeAt(i);
+function sanitizeName(raw: string, fallback = 'Untitled'): string {
+	const clean = raw
+		.replace(/[\x00-\x1f/\\]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.slice(0, 180);
+	return clean || fallback;
+}
+
+function parseRangeHeader(rangeHeader: string | null, totalSize: number): { offset: number; length: number; end: number } | null {
+	if (!rangeHeader || totalSize <= 0) return null;
+	const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+	if (!m) return null;
+	let start = m[1] ? Number(m[1]) : 0;
+	let end = m[2] ? Number(m[2]) : totalSize - 1;
+	if (!m[1] && m[2]) {
+		const suffix = Number(m[2]);
+		start = Math.max(0, totalSize - suffix);
+		end = totalSize - 1;
 	}
-	return out;
+	if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
+		return null;
+	}
+	end = Math.min(end, totalSize - 1);
+	return { offset: start, length: end - start + 1, end };
+}
+
+async function streamR2File(
+	bucket: R2Bucket,
+	r2Key: string,
+	filename: string,
+	mimeType: string,
+	request: Request,
+	asAttachment: boolean
+): Promise<Response> {
+	const head = await bucket.head(r2Key);
+	if (!head) {
+		return jsonResponse({ ok: false, error: 'File object missing in storage' }, 404);
+	}
+	const totalSize = head.size;
+	const range = parseRangeHeader(request.headers.get('range'), totalSize);
+
+	const obj = range
+		? await bucket.get(r2Key, { range: { offset: range.offset, length: range.length } })
+		: await bucket.get(r2Key);
+
+	if (!obj) {
+		return jsonResponse({ ok: false, error: 'File object missing in storage' }, 404);
+	}
+
+	const disp = asAttachment ? 'attachment' : 'inline';
+	const encoded = encodeURIComponent(filename);
+	const headers = new Headers({
+		'Content-Type': mimeType || obj.httpMetadata?.contentType || 'application/octet-stream',
+		'Content-Disposition': `${disp}; filename="${filename.replace(/"/g, '')}"; filename*=UTF-8''${encoded}`,
+		'Accept-Ranges': 'bytes',
+		'Cache-Control': 'private, max-age=300',
+		ETag: obj.httpEtag,
+		...API_CORS_HEADERS
+	});
+
+	if (range) {
+		headers.set('Content-Range', `bytes ${range.offset}-${range.end}/${totalSize}`);
+		headers.set('Content-Length', String(range.length));
+		return new Response(obj.body, { status: 206, headers });
+	}
+
+	headers.set('Content-Length', String(totalSize));
+	return new Response(obj.body, { status: 200, headers });
+}
+
+async function buildBreadcrumbs(
+	db: D1Database,
+	ownerId: string,
+	folderId: string
+): Promise<Array<{ id: string; name: string }>> {
+	const crumbs: Array<{ id: string; name: string }> = [];
+	let cur = folderId;
+	const seen = new Set<string>();
+	while (cur && !seen.has(cur) && crumbs.length < 16) {
+		seen.add(cur);
+		const row = await db
+			.prepare('SELECT id, parent_id, name FROM drive_folders WHERE id = ? AND owner_id = ?')
+			.bind(cur, ownerId)
+			.first<{ id: string; parent_id: string; name: string }>();
+		if (!row) break;
+		crumbs.unshift({ id: row.id, name: row.name });
+		cur = row.parent_id;
+	}
+	return crumbs;
+}
+
+async function isFolderDescendant(
+	db: D1Database,
+	ownerId: string,
+	folderId: string,
+	possibleAncestorId: string
+): Promise<boolean> {
+	if (!folderId || !possibleAncestorId) return false;
+	if (folderId === possibleAncestorId) return true;
+	let cur = folderId;
+	const seen = new Set<string>();
+	while (cur && !seen.has(cur)) {
+		seen.add(cur);
+		const row = await db
+			.prepare('SELECT parent_id FROM drive_folders WHERE id = ? AND owner_id = ?')
+			.bind(cur, ownerId)
+			.first<{ parent_id: string }>();
+		if (!row || !row.parent_id) return false;
+		if (row.parent_id === possibleAncestorId) return true;
+		cur = row.parent_id;
+	}
+	return false;
+}
+
+async function collectFolderTreeIds(
+	db: D1Database,
+	ownerId: string,
+	rootFolderId: string
+): Promise<string[]> {
+	const ids = [rootFolderId];
+	let frontier = [rootFolderId];
+	while (frontier.length > 0 && ids.length < 200) {
+		const next: string[] = [];
+		for (const pid of frontier) {
+			const res = await db
+				.prepare('SELECT id FROM drive_folders WHERE owner_id = ? AND parent_id = ?')
+				.bind(ownerId, pid)
+				.all<{ id: string }>();
+			for (const r of res.results || []) {
+				if (!ids.includes(r.id)) {
+					ids.push(r.id);
+					next.push(r.id);
+				}
+			}
+		}
+		frontier = next;
+	}
+	return ids;
+}
+
+async function ensureNamedFolder(
+	db: D1Database,
+	ownerId: string,
+	name: string,
+	parentId = ''
+): Promise<string> {
+	const existing = await db
+		.prepare(
+			'SELECT id FROM drive_folders WHERE owner_id = ? AND parent_id = ? AND LOWER(name) = LOWER(?) AND trashed_at = 0 LIMIT 1'
+		)
+		.bind(ownerId, parentId, name)
+		.first<{ id: string }>();
+	if (existing) return existing.id;
+	const now = Date.now();
+	const id = `fld_${now.toString(36)}_${randomHex(4)}`;
+	await db
+		.prepare(
+			`INSERT INTO drive_folders (id, parent_id, owner_id, name, color, starred, trashed_at, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, '', 0, 0, ?, ?)`
+		)
+		.bind(id, parentId, ownerId, name, now, now)
+		.run();
+	return id;
 }
 
 export const OPTIONS: RequestHandler = async () => {
-	return new Response(null, { status: 204, headers: CORS_HEADERS });
+	return new Response(null, { status: 204, headers: API_CORS_HEADERS });
 };
 
-export const GET: RequestHandler = async ({ url, platform }) => {
-	const db = getD1(platform);
+export const GET: RequestHandler = async ({ url, request, platform }) => {
+	const db = getDriveDb(platform);
 	if (!db) {
-		return jsonResponse({ ok: false, error: 'D1 database binding cosmo_users not available' }, 500);
+		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
 	}
+	await ensureDriveSchema(db);
 
-	await ensureSchema(db);
-	const action = url.searchParams.get('action') || 'state';
+	const action = url.searchParams.get('action') || 'list';
 	const now = Date.now();
 
-	if (action === 'download') {
-		const id = url.searchParams.get('id') || '';
-		const format = url.searchParams.get('format') || 'binary';
-		const drop = await db
-			.prepare('SELECT * FROM CosmoDrops WHERE id = ?')
-			.bind(id)
-			.first<Record<string, unknown>>();
-		if (!drop) {
-			return jsonResponse({ ok: false, error: 'Drop not found' }, 404);
-		}
-		const chunksRes = await db
-			.prepare('SELECT chunk_idx, data_b64 FROM CosmoChunks WHERE drop_id = ? ORDER BY chunk_idx ASC')
-			.bind(id)
-			.all<{ chunk_idx: number; data_b64: string }>();
-		const fullB64 = (chunksRes.results || []).map((c) => c.data_b64).join('');
-
-		if (format === 'json') {
-			return jsonResponse({ ok: true, drop, data_b64: fullB64 });
-		}
-
-		const bytes = base64ToUint8Array(fullB64);
-		return new Response(bytes, {
-			status: 200,
-			headers: {
-				'Content-Type': String(drop.mime_type || 'application/octet-stream'),
-				'Content-Disposition': `inline; filename="${encodeURIComponent(String(drop.filename || 'file'))}"`,
-				'Cache-Control': 'private, max-age=3600',
-				...CORS_HEADERS
-			}
-		});
-	}
-
-	const dev = await getDeviceState(db);
-	const lastHb = Number(dev.last_heartbeat || 0);
-	const isOnline = now - lastHb < 45_000;
-
-	if (action === 'pending') {
-		const pending = await db
-			.prepare("SELECT * FROM CosmoDrops WHERE status = 'queued' ORDER BY created_at ASC LIMIT 20")
-			.all();
+	// ---- Public non-sensitive PC availability check (used by /media status pill) ----
+	if (action === 'device_status' || action === 'state') {
+		const dev = await getDeviceState(db);
 		return jsonResponse({
 			ok: true,
-			pending: pending.results || [],
-			shared_clipboard: dev.shared_clipboard || '',
-			clipboard_source: dev.clipboard_source || '',
-			clipboard_updated_at: Number(dev.shared_clipboard_updated_at || 0)
+			now,
+			device: buildDeviceSummary(dev, now, false)
 		});
 	}
 
-	const dropsRes = await db
-		.prepare('SELECT * FROM CosmoDrops ORDER BY created_at DESC LIMIT 30')
-		.all();
+	// ---- Public 1-click Share Link lookup (/cosmo/s/<token>) ----
+	if (action === 'share_info') {
+		const token = (url.searchParams.get('token') || '').trim();
+		const share = await db
+			.prepare('SELECT * FROM drive_shares WHERE token = ?')
+			.bind(token)
+			.first<Record<string, unknown>>();
+		if (!share) return jsonResponse({ ok: false, error: 'Share link not found' }, 404);
+		const expiresAt = Number(share.expires_at || 0);
+		if (expiresAt > 0 && expiresAt < now) {
+			return jsonResponse({ ok: false, error: 'This share link has expired' }, 410);
+		}
+
+		const targetType = String(share.target_type);
+		const targetId = String(share.target_id);
+		if (targetType === 'file') {
+			const file = await db
+				.prepare(
+					'SELECT id, name, mime_type, size_bytes, description, created_at, updated_at FROM drive_files WHERE id = ? AND trashed_at = 0'
+				)
+				.bind(targetId)
+				.first<Record<string, unknown>>();
+			if (!file) return jsonResponse({ ok: false, error: 'Shared file is no longer available' }, 404);
+			return jsonResponse({
+				ok: true,
+				share: {
+					token,
+					target_type: 'file',
+					label: share.label || '',
+					expires_at: expiresAt,
+					download_count: Number(share.download_count || 0),
+					created_at: Number(share.created_at || 0)
+				},
+				file
+			});
+		}
+
+		const folder = await db
+			.prepare('SELECT id, name, created_at, updated_at FROM drive_folders WHERE id = ? AND trashed_at = 0')
+			.bind(targetId)
+			.first<Record<string, unknown>>();
+		if (!folder) return jsonResponse({ ok: false, error: 'Shared folder is no longer available' }, 404);
+
+		const filesRes = await db
+			.prepare(
+				'SELECT id, name, mime_type, size_bytes, description, created_at, updated_at FROM drive_files WHERE folder_id = ? AND trashed_at = 0 ORDER BY name ASC'
+			)
+			.bind(targetId)
+			.all();
+
+		return jsonResponse({
+			ok: true,
+			share: {
+				token,
+				target_type: 'folder',
+				label: share.label || '',
+				expires_at: expiresAt,
+				download_count: Number(share.download_count || 0),
+				created_at: Number(share.created_at || 0)
+			},
+			folder,
+			files: filesRes.results || []
+		});
+	}
+
+	// ---- Public Share Link binary stream ----
+	if (action === 'share_download') {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const token = (url.searchParams.get('token') || '').trim();
+		const asAttach = url.searchParams.get('download') === '1';
+		const share = await db
+			.prepare('SELECT * FROM drive_shares WHERE token = ?')
+			.bind(token)
+			.first<Record<string, unknown>>();
+		if (!share) return jsonResponse({ ok: false, error: 'Share link not found' }, 404);
+		const expiresAt = Number(share.expires_at || 0);
+		if (expiresAt > 0 && expiresAt < now) {
+			return jsonResponse({ ok: false, error: 'This share link has expired' }, 410);
+		}
+
+		let fileRow: { id: string; name: string; mime_type: string; r2_key: string } | null = null;
+		if (share.target_type === 'file') {
+			fileRow = await db
+				.prepare('SELECT id, name, mime_type, r2_key FROM drive_files WHERE id = ? AND trashed_at = 0')
+				.bind(String(share.target_id))
+				.first();
+		} else {
+			const fileId = (url.searchParams.get('file_id') || '').trim();
+			if (!fileId) return jsonResponse({ ok: false, error: 'file_id required for folder share' }, 400);
+			fileRow = await db
+				.prepare(
+					'SELECT id, name, mime_type, r2_key FROM drive_files WHERE id = ? AND folder_id = ? AND trashed_at = 0'
+				)
+				.bind(fileId, String(share.target_id))
+				.first();
+		}
+		if (!fileRow) return jsonResponse({ ok: false, error: 'Shared file not found' }, 404);
+
+		db.prepare('UPDATE drive_shares SET download_count = download_count + 1 WHERE token = ?')
+			.bind(token)
+			.run()
+			.catch(() => {});
+
+		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
+	}
+
+	// ---- Public /media GPU job poll & download (scoped by unguessable job ID) ----
+	if (action === 'media_job') {
+		const id = (url.searchParams.get('id') || '').trim();
+		const job = await db
+			.prepare(
+				'SELECT id, filename, mime_type, output_filename, output_mime, status, summary_json, created_at, updated_at FROM media_jobs WHERE id = ?'
+			)
+			.bind(id)
+			.first<Record<string, unknown>>();
+		if (!job) return jsonResponse({ ok: false, error: 'Media job not found' }, 404);
+		return jsonResponse({ ok: true, job });
+	}
+
+	if (action === 'media_download') {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const id = (url.searchParams.get('id') || '').trim();
+		const part = url.searchParams.get('part') === 'input' ? 'input' : 'output';
+		if (part === 'input') {
+			const guard = await requireOwner(request, platform);
+			if (!guard.ok) return guard.response;
+		}
+		const job = await db
+			.prepare('SELECT filename, mime_type, input_r2_key, output_r2_key, output_filename, output_mime FROM media_jobs WHERE id = ?')
+			.bind(id)
+			.first<{
+				filename: string;
+				mime_type: string;
+				input_r2_key: string;
+				output_r2_key: string;
+				output_filename: string;
+				output_mime: string;
+			}>();
+		if (!job) return jsonResponse({ ok: false, error: 'Media job not found' }, 404);
+		const key = part === 'input' ? job.input_r2_key : job.output_r2_key;
+		const fname = part === 'input' ? job.filename : job.output_filename || `converted_${job.filename}`;
+		const mime = part === 'input' ? job.mime_type : job.output_mime || 'application/octet-stream';
+		if (!key) return jsonResponse({ ok: false, error: 'Media output not ready' }, 404);
+		return await streamR2File(bucket, key, fname, mime, request, url.searchParams.get('download') === '1');
+	}
+
+	// ============ ALL PRIVATE DRIVE OPERATIONS REQUIRE OWNER AUTH ============
+	const guard = await requireOwner(request, platform);
+	if (!guard.ok) return guard.response;
+	const ownerId = guard.auth.user.id;
+
+	if (action === 'download') {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const id = (url.searchParams.get('id') || '').trim();
+		const asAttach = url.searchParams.get('download') === '1';
+		const fileRow = await db
+			.prepare('SELECT id, name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ?')
+			.bind(id, ownerId)
+			.first<{ id: string; name: string; mime_type: string; r2_key: string }>();
+		if (!fileRow) return jsonResponse({ ok: false, error: 'File not found' }, 404);
+		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
+	}
+
+	if (action === 'shares') {
+		const res = await db
+			.prepare('SELECT * FROM drive_shares WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100')
+			.bind(ownerId)
+			.all();
+		return jsonResponse({ ok: true, shares: res.results || [] });
+	}
+
+	if (action === 'media_pending') {
+		const res = await db
+			.prepare("SELECT * FROM media_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10")
+			.all();
+		return jsonResponse({ ok: true, jobs: res.results || [] });
+	}
+
+	// Default action: 'list' (My Drive, Recent, Starred, Trash, or Search)
+	const view = url.searchParams.get('view') || 'drive';
+	const folderId = (url.searchParams.get('folder_id') || '').trim();
+	const q = (url.searchParams.get('q') || '').trim();
+	const sort = url.searchParams.get('sort') || 'updated';
+
+	const orderSql =
+		sort === 'name'
+			? 'LOWER(name) ASC'
+			: sort === 'size'
+				? 'size_bytes DESC, updated_at DESC'
+				: 'updated_at DESC';
+
+	let folders: Record<string, unknown>[] = [];
+	let files: Record<string, unknown>[] = [];
+	let breadcrumbs: Array<{ id: string; name: string }> = [];
+
+	if (q) {
+		const like = `%${q.toLowerCase()}%`;
+		const [fRes, fiRes] = await Promise.all([
+			db
+				.prepare(
+					`SELECT * FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 AND LOWER(name) LIKE ? ORDER BY LOWER(name) ASC LIMIT 60`
+				)
+				.bind(ownerId, like)
+				.all<Record<string, unknown>>(),
+			db
+				.prepare(
+					`SELECT * FROM drive_files WHERE owner_id = ? AND trashed_at = 0 AND (LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(mime_type) LIKE ?) ORDER BY ${orderSql} LIMIT 120`
+				)
+				.bind(ownerId, like, like, like)
+				.all<Record<string, unknown>>()
+		]);
+		folders = fRes.results || [];
+		files = fiRes.results || [];
+	} else if (view === 'recent') {
+		const fiRes = await db
+			.prepare(
+				'SELECT * FROM drive_files WHERE owner_id = ? AND trashed_at = 0 ORDER BY updated_at DESC LIMIT 80'
+			)
+			.bind(ownerId)
+			.all<Record<string, unknown>>();
+		files = fiRes.results || [];
+	} else if (view === 'starred') {
+		const [fRes, fiRes] = await Promise.all([
+			db
+				.prepare(
+					'SELECT * FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 AND starred = 1 ORDER BY LOWER(name) ASC'
+				)
+				.bind(ownerId)
+				.all<Record<string, unknown>>(),
+			db
+				.prepare(
+					`SELECT * FROM drive_files WHERE owner_id = ? AND trashed_at = 0 AND starred = 1 ORDER BY ${orderSql}`
+				)
+				.bind(ownerId)
+				.all<Record<string, unknown>>()
+		]);
+		folders = fRes.results || [];
+		files = fiRes.results || [];
+	} else if (view === 'trash') {
+		const [fRes, fiRes] = await Promise.all([
+			db
+				.prepare(
+					'SELECT * FROM drive_folders WHERE owner_id = ? AND trashed_at > 0 ORDER BY trashed_at DESC'
+				)
+				.bind(ownerId)
+				.all<Record<string, unknown>>(),
+			db
+				.prepare(
+					'SELECT * FROM drive_files WHERE owner_id = ? AND trashed_at > 0 ORDER BY trashed_at DESC'
+				)
+				.bind(ownerId)
+				.all<Record<string, unknown>>()
+		]);
+		folders = fRes.results || [];
+		files = fiRes.results || [];
+	} else {
+		breadcrumbs = folderId ? await buildBreadcrumbs(db, ownerId, folderId) : [];
+		const [fRes, fiRes] = await Promise.all([
+			db
+				.prepare(
+					'SELECT * FROM drive_folders WHERE owner_id = ? AND parent_id = ? AND trashed_at = 0 ORDER BY LOWER(name) ASC'
+				)
+				.bind(ownerId, folderId)
+				.all<Record<string, unknown>>(),
+			db
+				.prepare(
+					`SELECT * FROM drive_files WHERE owner_id = ? AND folder_id = ? AND trashed_at = 0 ORDER BY ${orderSql}`
+				)
+				.bind(ownerId, folderId)
+				.all<Record<string, unknown>>()
+		]);
+		folders = fRes.results || [];
+		files = fiRes.results || [];
+	}
+
+	const [allFoldersRes, shareRes, statsRow, trashRow, dev] = await Promise.all([
+		db
+			.prepare(
+				'SELECT id, parent_id, name, color FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 ORDER BY LOWER(name) ASC'
+			)
+			.bind(ownerId)
+			.all<{ id: string; parent_id: string; name: string; color: string }>(),
+		db
+			.prepare('SELECT token, target_type, target_id, expires_at FROM drive_shares WHERE owner_id = ?')
+			.bind(ownerId)
+			.all<{ token: string; target_type: string; target_id: string; expires_at: number }>(),
+		db
+			.prepare(
+				'SELECT COALESCE(SUM(size_bytes), 0) AS used_bytes, COUNT(*) AS file_count FROM drive_files WHERE owner_id = ? AND trashed_at = 0'
+			)
+			.bind(ownerId)
+			.first<{ used_bytes: number; file_count: number }>(),
+		db
+			.prepare('SELECT COUNT(*) AS cnt FROM drive_files WHERE owner_id = ? AND trashed_at > 0')
+			.bind(ownerId)
+			.first<{ cnt: number }>(),
+		getDeviceState(db)
+	]);
+
+	const activeShareByTarget = new Map<string, string>();
+	for (const s of shareRes.results || []) {
+		if (s.expires_at === 0 || s.expires_at > now) {
+			activeShareByTarget.set(`${s.target_type}:${s.target_id}`, s.token);
+		}
+	}
+
+	const enrichedFolders = folders.map((f) => ({
+		...f,
+		share_token: activeShareByTarget.get(`folder:${f.id}`) || ''
+	}));
+	const enrichedFiles = files.map((f) => ({
+		...f,
+		share_token: activeShareByTarget.get(`file:${f.id}`) || ''
+	}));
 
 	return jsonResponse({
 		ok: true,
 		now,
-		device: {
-			online: isOnline,
-			last_heartbeat: lastHb,
-			tunnel_url: dev.tunnel_url || '',
-			gpu_status: dev.gpu_status || 'RTX A2000 8GB Ready',
-			hostname: dev.hostname || 'ryan-nixos',
-			shared_clipboard: dev.shared_clipboard || '',
-			clipboard_source: dev.clipboard_source || '',
-			clipboard_updated_at: Number(dev.shared_clipboard_updated_at || 0)
+		view,
+		folder_id: folderId,
+		breadcrumbs,
+		folders: enrichedFolders,
+		files: enrichedFiles,
+		all_folders: allFoldersRes.results || [],
+		storage: {
+			used_bytes: Number(statsRow?.used_bytes || 0),
+			file_count: Number(statsRow?.file_count || 0),
+			folder_count: (allFoldersRes.results || []).length,
+			trash_count: Number(trashRow?.cnt || 0),
+			quota_bytes: 10 * 1024 * 1024 * 1024 // 10 GB R2 free tier reference
 		},
-		drops: dropsRes.results || []
+		device: buildDeviceSummary(dev, now, true)
 	});
 };
 
 export const POST: RequestHandler = async ({ request, platform }) => {
-	const db = getD1(platform);
+	const db = getDriveDb(platform);
 	if (!db) {
-		return jsonResponse({ ok: false, error: 'D1 database binding cosmo_users not available' }, 500);
+		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
 	}
-
-	await ensureSchema(db);
+	await ensureDriveSchema(db);
 	const now = Date.now();
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 
-	// Support raw binary POST (e.g. from iOS Shortcuts or direct fetch)
-	if (!contentType.includes('application/json')) {
-		const rawFname = request.headers.get('x-filename') || `upload_${now}.jpg`;
-		const filename = decodeURIComponent(rawFname);
-		const courseHint = request.headers.get('x-course') || 'auto';
-		const category = request.headers.get('x-category') || 'note_photo';
-		const autoRoute = request.headers.get('x-auto-route') === '0' ? 0 : 1;
-		const mimeType = contentType.split(';')[0].trim() || 'image/jpeg';
-
+	// Allow /media PC-GPU queue uploads when PC is online (keeps /media GPU toggle working cleanly)
+	if (request.headers.get('x-media-job') === '1') {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const fname = sanitizeName(decodeURIComponent(request.headers.get('x-filename') || `media_${now}.bin`));
+		const mime = contentType.split(';')[0].trim() || 'application/octet-stream';
+		const optionsJson = decodeURIComponent(request.headers.get('x-media-options') || '{}');
+		const id = `mjob_${now.toString(36)}_${randomHex(5)}`;
+		const r2Key = `media-jobs/${id}/in`;
 		const buf = await request.arrayBuffer();
-		const b64 = arrayBufferToBase64(buf);
-		return await storeDrop(db, {
-			filename,
-			mimeType,
-			category,
-			courseHint,
-			autoRoute,
-			noteText: '',
-			b64,
-			sizeBytes: buf.byteLength,
-			now
-		});
+		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mime } });
+		await db
+			.prepare(
+				`INSERT INTO media_jobs (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`
+			)
+			.bind(id, fname, mime, optionsJson, r2Key, now, now)
+			.run();
+		return jsonResponse({ ok: true, id, status: 'queued' });
+	}
+
+	// ============ ALL PRIVATE DRIVE MUTATIONS REQUIRE OWNER AUTH ============
+	const guard = await requireOwner(request, platform);
+	if (!guard.ok) return guard.response;
+	const ownerId = guard.auth.user.id;
+
+	// ---- Direct multipart/form-data file upload into R2 ----
+	if (contentType.includes('multipart/form-data')) {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const form = await request.formData();
+
+		// Media job output upload from ryan-nixos daemon
+		if (String(form.get('action') || '') === 'media_upload_output') {
+			const jobId = String(form.get('job_id') || '').trim();
+			const outFile = form.get('file');
+			const summaryJson = String(form.get('summary_json') || '{}');
+			if (!jobId || !(outFile instanceof File)) {
+				return jsonResponse({ ok: false, error: 'job_id and file required' }, 400);
+			}
+			const outKey = `media-jobs/${jobId}/out`;
+			await bucket.put(outKey, await outFile.arrayBuffer(), {
+				httpMetadata: { contentType: outFile.type || 'application/octet-stream' }
+			});
+			await db
+				.prepare(
+					`UPDATE media_jobs
+					 SET output_r2_key = ?, output_filename = ?, output_mime = ?, status = 'converted', summary_json = ?, updated_at = ?
+					 WHERE id = ?`
+				)
+				.bind(outKey, outFile.name, outFile.type || 'application/octet-stream', summaryJson, now, jobId)
+				.run();
+			return jsonResponse({ ok: true, id: jobId, status: 'converted' });
+		}
+
+		const files = form.getAll('file').filter((f): f is File => f instanceof File);
+		if (files.length === 0) {
+			return jsonResponse({ ok: false, error: 'No files provided in form upload' }, 400);
+		}
+		let folderId = String(form.get('folder_id') || '').trim();
+		const folderName = String(form.get('folder_name') || '').trim();
+		const sourceDevice = String(form.get('source_device') || 'web').slice(0, 40);
+		const description = String(form.get('description') || '').slice(0, 500);
+
+		if (!folderId && folderName) {
+			folderId = await ensureNamedFolder(db, ownerId, sanitizeName(folderName));
+		}
+
+		const created: Array<Record<string, unknown>> = [];
+		for (const f of files) {
+			const id = `fil_${now.toString(36)}_${randomHex(5)}`;
+			const cleanName = sanitizeName(f.name, `file_${now}`);
+			const mime = f.type || 'application/octet-stream';
+			const r2Key = `drive/${ownerId}/${id}`;
+			const buf = await f.arrayBuffer();
+			const hash = buf.byteLength <= 15 * 1024 * 1024 ? await sha256Hex(buf) : '';
+			await bucket.put(r2Key, buf, { httpMetadata: { contentType: mime } });
+			await db
+				.prepare(
+					`INSERT INTO drive_files
+					 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?)`
+				)
+				.bind(id, folderId, ownerId, cleanName, mime, buf.byteLength, r2Key, hash, description, sourceDevice, now, now)
+				.run();
+			created.push({ id, name: cleanName, mime_type: mime, size_bytes: buf.byteLength, folder_id: folderId });
+		}
+		return jsonResponse({ ok: true, files: created, id: created[0]?.id });
+	}
+
+	// ---- Direct raw binary stream upload into R2 (supports large files & CLI / Hyprland shortcuts) ----
+	if (!contentType.includes('application/json')) {
+		const bucket = getDriveBucket(platform);
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const rawName = decodeURIComponent(request.headers.get('x-filename') || `upload_${now}.bin`);
+		const cleanName = sanitizeName(rawName, `upload_${now}.bin`);
+		let folderId = (request.headers.get('x-folder-id') || '').trim();
+		const folderName = decodeURIComponent(request.headers.get('x-folder-name') || '').trim();
+		const description = decodeURIComponent(request.headers.get('x-note-text') || '').slice(0, 500);
+		const sourceDevice = (request.headers.get('x-source-device') || 'cli').slice(0, 40);
+		const mime = contentType.split(';')[0].trim() || 'application/octet-stream';
+
+		if (!folderId && folderName) {
+			folderId = await ensureNamedFolder(db, ownerId, sanitizeName(folderName));
+		}
+
+		const id = `fil_${now.toString(36)}_${randomHex(5)}`;
+		const r2Key = `drive/${ownerId}/${id}`;
+		const buf = await request.arrayBuffer();
+		const hash = buf.byteLength <= 15 * 1024 * 1024 ? await sha256Hex(buf) : '';
+		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mime } });
+		await db
+			.prepare(
+				`INSERT INTO drive_files
+				 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?)`
+			)
+			.bind(id, folderId, ownerId, cleanName, mime, buf.byteLength, r2Key, hash, description, sourceDevice, now, now)
+			.run();
+
+		return jsonResponse({ ok: true, id, name: cleanName, size_bytes: buf.byteLength, folder_id: folderId });
 	}
 
 	const body = (await request.json()) as Record<string, any>;
-	const action = String(body.action || 'upload');
+	const action = String(body.action || '');
 
+	// ---- Laptop heartbeat + shared clipboard ----
 	if (action === 'heartbeat') {
 		if (typeof body.tunnel_url === 'string') {
 			await setDeviceKey(db, 'tunnel_url', body.tunnel_url, now);
@@ -236,15 +806,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 		await setDeviceKey(db, 'last_heartbeat', String(now), now);
 
-		const dev = await getDeviceState(db);
-		const pending = await db
-			.prepare("SELECT * FROM CosmoDrops WHERE status = 'queued' ORDER BY created_at ASC LIMIT 20")
-			.all();
-
+		const [dev, pendingMedia] = await Promise.all([
+			getDeviceState(db),
+			db.prepare("SELECT * FROM media_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()
+		]);
 		return jsonResponse({
 			ok: true,
 			now,
-			pending: pending.results || [],
+			pending_media_jobs: pendingMedia.results || [],
 			shared_clipboard: dev.shared_clipboard || '',
 			clipboard_source: dev.clipboard_source || '',
 			clipboard_updated_at: Number(dev.shared_clipboard_updated_at || 0)
@@ -253,140 +822,228 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	if (action === 'clipboard') {
 		const text = String(body.text || '');
-		const source = String(body.source || 'phone');
+		const source = String(body.source || 'web_device').slice(0, 40);
 		await setDeviceKey(db, 'shared_clipboard', text, now);
 		await setDeviceKey(db, 'clipboard_source', source, now);
 		return jsonResponse({ ok: true, shared_clipboard: text, clipboard_source: source, updated_at: now });
 	}
 
-	if (action === 'ack') {
-		const id = String(body.id || '');
-		const status = String(body.status || 'synced');
-		const routedTo = String(body.routed_to || '');
-		const badge = String(body.badge || '');
-		const summary = String(body.summary || '');
+	if (action === 'media_ack') {
+		const id = String(body.id || '').trim();
+		const status = String(body.status || 'error');
+		const summaryJson = typeof body.summary === 'string' ? body.summary : JSON.stringify(body.summary || {});
 		await db
-			.prepare(
-				'UPDATE CosmoDrops SET status = ?, synced_at = ?, routed_to = COALESCE(NULLIF(?, \'\'), routed_to), badge = COALESCE(NULLIF(?, \'\'), badge), summary = COALESCE(NULLIF(?, \'\'), summary) WHERE id = ?'
-			)
-			.bind(status, now, routedTo, badge, summary, id)
+			.prepare('UPDATE media_jobs SET status = ?, summary_json = ?, updated_at = ? WHERE id = ?')
+			.bind(status, summaryJson, now, id)
 			.run();
-
-		if (body.clear_chunks) {
-			await db.prepare('DELETE FROM CosmoChunks WHERE drop_id = ?').bind(id).run();
-		}
 		return jsonResponse({ ok: true, id, status });
 	}
 
-	if (action === 'delete') {
-		const id = String(body.id || '');
-		await db.batch([
-			db.prepare('DELETE FROM CosmoChunks WHERE drop_id = ?').bind(id),
-			db.prepare('DELETE FROM CosmoDrops WHERE id = ?').bind(id)
-		]);
+	// ---- Folder & File Operations ----
+	if (action === 'create_folder') {
+		const name = sanitizeName(String(body.name || ''), 'New Folder');
+		const parentId = String(body.parent_id || '').trim();
+		const color = String(body.color || '').slice(0, 20);
+		const id = `fld_${now.toString(36)}_${randomHex(4)}`;
+		await db
+			.prepare(
+				`INSERT INTO drive_folders (id, parent_id, owner_id, name, color, starred, trashed_at, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)`
+			)
+			.bind(id, parentId, ownerId, name, color, now, now)
+			.run();
+		return jsonResponse({ ok: true, folder: { id, parent_id: parentId, name, color, starred: 0, created_at: now, updated_at: now } });
+	}
+
+	if (action === 'rename') {
+		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
+		const id = String(body.id || '').trim();
+		const name = sanitizeName(String(body.name || ''));
+		if (!id) return jsonResponse({ ok: false, error: 'Missing id' }, 400);
+		if (targetType === 'folder') {
+			await db
+				.prepare('UPDATE drive_folders SET name = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+				.bind(name, now, id, ownerId)
+				.run();
+		} else {
+			await db
+				.prepare('UPDATE drive_files SET name = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+				.bind(name, now, id, ownerId)
+				.run();
+		}
+		return jsonResponse({ ok: true, id, name });
+	}
+
+	if (action === 'move') {
+		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
+		const id = String(body.id || '').trim();
+		const targetFolderId = String(body.target_folder_id ?? '').trim();
+		if (!id) return jsonResponse({ ok: false, error: 'Missing id' }, 400);
+		if (targetType === 'folder') {
+			if (targetFolderId && (await isFolderDescendant(db, ownerId, targetFolderId, id))) {
+				return jsonResponse({ ok: false, error: 'Cannot move a folder into itself or its subfolder' }, 400);
+			}
+			await db
+				.prepare('UPDATE drive_folders SET parent_id = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+				.bind(targetFolderId, now, id, ownerId)
+				.run();
+		} else {
+			await db
+				.prepare('UPDATE drive_files SET folder_id = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+				.bind(targetFolderId, now, id, ownerId)
+				.run();
+		}
+		return jsonResponse({ ok: true, id, target_folder_id: targetFolderId });
+	}
+
+	if (action === 'star') {
+		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
+		const id = String(body.id || '').trim();
+		const starred = body.starred ? 1 : 0;
+		const tbl = targetType === 'folder' ? 'drive_folders' : 'drive_files';
+		await db
+			.prepare(`UPDATE ${tbl} SET starred = ?, updated_at = ? WHERE id = ? AND owner_id = ?`)
+			.bind(starred, now, id, ownerId)
+			.run();
+		return jsonResponse({ ok: true, id, starred });
+	}
+
+	if (action === 'trash') {
+		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
+		const id = String(body.id || '').trim();
+		if (targetType === 'folder') {
+			const ids = await collectFolderTreeIds(db, ownerId, id);
+			const stmts: D1PreparedStatement[] = [];
+			for (const fid of ids) {
+				stmts.push(
+					db.prepare('UPDATE drive_folders SET trashed_at = ? WHERE id = ? AND owner_id = ?').bind(now, fid, ownerId),
+					db.prepare('UPDATE drive_files SET trashed_at = ? WHERE folder_id = ? AND owner_id = ?').bind(now, fid, ownerId)
+				);
+			}
+			await db.batch(stmts);
+		} else {
+			await db
+				.prepare('UPDATE drive_files SET trashed_at = ? WHERE id = ? AND owner_id = ?')
+				.bind(now, id, ownerId)
+				.run();
+		}
+		return jsonResponse({ ok: true, id, trashed_at: now });
+	}
+
+	if (action === 'restore') {
+		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
+		const id = String(body.id || '').trim();
+		if (targetType === 'folder') {
+			const ids = await collectFolderTreeIds(db, ownerId, id);
+			const stmts: D1PreparedStatement[] = [
+				db.prepare('UPDATE drive_folders SET trashed_at = 0, parent_id = CASE WHEN parent_id IN (SELECT id FROM drive_folders WHERE trashed_at > 0) THEN "" ELSE parent_id END WHERE id = ? AND owner_id = ?').bind(id, ownerId)
+			];
+			for (const fid of ids) {
+				stmts.push(
+					db.prepare('UPDATE drive_folders SET trashed_at = 0 WHERE id = ? AND owner_id = ?').bind(fid, ownerId),
+					db.prepare('UPDATE drive_files SET trashed_at = 0 WHERE folder_id = ? AND owner_id = ?').bind(fid, ownerId)
+				);
+			}
+			await db.batch(stmts);
+		} else {
+			await db
+				.prepare('UPDATE drive_files SET trashed_at = 0 WHERE id = ? AND owner_id = ?')
+				.bind(id, ownerId)
+				.run();
+		}
+		return jsonResponse({ ok: true, id });
+	}
+
+	if (action === 'delete_forever') {
+		const bucket = getDriveBucket(platform);
+		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
+		const id = String(body.id || '').trim();
+		if (targetType === 'folder') {
+			const ids = await collectFolderTreeIds(db, ownerId, id);
+			for (const fid of ids) {
+				const fRes = await db
+					.prepare('SELECT id, r2_key FROM drive_files WHERE folder_id = ? AND owner_id = ?')
+					.bind(fid, ownerId)
+					.all<{ id: string; r2_key: string }>();
+				for (const f of fRes.results || []) {
+					if (bucket && f.r2_key) await bucket.delete(f.r2_key).catch(() => {});
+					await db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(f.id).run();
+				}
+				await db.batch([
+					db.prepare('DELETE FROM drive_files WHERE folder_id = ? AND owner_id = ?').bind(fid, ownerId),
+					db.prepare("DELETE FROM drive_shares WHERE target_type = 'folder' AND target_id = ?").bind(fid),
+					db.prepare('DELETE FROM drive_folders WHERE id = ? AND owner_id = ?').bind(fid, ownerId)
+				]);
+			}
+		} else {
+			const row = await db
+				.prepare('SELECT r2_key FROM drive_files WHERE id = ? AND owner_id = ?')
+				.bind(id, ownerId)
+				.first<{ r2_key: string }>();
+			if (bucket && row?.r2_key) await bucket.delete(row.r2_key).catch(() => {});
+			await db.batch([
+				db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(id),
+				db.prepare('DELETE FROM drive_files WHERE id = ? AND owner_id = ?').bind(id, ownerId)
+			]);
+		}
 		return jsonResponse({ ok: true, deleted: id });
 	}
 
-	// Default action: 'upload'
-	const filename = String(body.filename || `note_${now}.jpg`);
-	const mimeType = String(body.mime_type || 'image/jpeg');
-	const category = String(body.category || 'note_photo');
-	const courseHint = String(body.course_hint || 'auto');
-	const autoRoute = body.auto_route === false || body.auto_route === 0 ? 0 : 1;
-	const noteText = String(body.note_text || '');
-	let b64 = String(body.data_b64 || '');
-	const commaIdx = b64.indexOf(',');
-	if (b64.startsWith('data:') && commaIdx !== -1) {
-		b64 = b64.slice(commaIdx + 1);
-	}
-	const sizeBytes = Number(body.size_bytes || Math.floor((b64.length * 3) / 4));
-
-	return await storeDrop(db, {
-		filename,
-		mimeType,
-		category,
-		courseHint,
-		autoRoute,
-		noteText,
-		b64,
-		sizeBytes,
-		now
-	});
-};
-
-async function storeDrop(
-	db: D1Database,
-	opts: {
-		filename: string;
-		mimeType: string;
-		category: string;
-		courseHint: string;
-		autoRoute: number;
-		noteText: string;
-		b64: string;
-		sizeBytes: number;
-		now: number;
-	}
-): Promise<Response> {
-	const id = `drop_${opts.now}_${Math.random().toString(36).slice(2, 8)}`;
-	const chunkSize = 380_000; // ~380KB base64 per D1 statement (well under D1 1MB statement limit)
-	const chunks: string[] = [];
-	for (let i = 0; i < opts.b64.length; i += chunkSize) {
-		chunks.push(opts.b64.slice(i, i + chunkSize));
-	}
-
-	const stmts: D1PreparedStatement[] = [
-		db
-			.prepare(
-				`INSERT INTO CosmoDrops
-				(id, filename, mime_type, category, course_hint, auto_route, note_text, size_bytes, chunk_count, status, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
-			)
-			.bind(
-				id,
-				opts.filename,
-				opts.mimeType,
-				opts.category,
-				opts.courseHint,
-				opts.autoRoute,
-				opts.noteText,
-				opts.sizeBytes,
-				chunks.length,
-				opts.now
-			)
-	];
-
-	for (let idx = 0; idx < chunks.length; idx++) {
-		stmts.push(
-			db
-				.prepare('INSERT INTO CosmoChunks (drop_id, chunk_idx, data_b64) VALUES (?, ?, ?)')
-				.bind(id, idx, chunks[idx])
-		);
-	}
-
-	await db.batch(stmts);
-
-	// Keep D1 tidy: prune drops older than the newest 25
-	try {
-		const oldRes = await db
-			.prepare('SELECT id FROM CosmoDrops ORDER BY created_at DESC LIMIT -1 OFFSET 25')
-			.all<{ id: string }>();
-		for (const row of oldRes.results || []) {
-			await db.batch([
-				db.prepare('DELETE FROM CosmoChunks WHERE drop_id = ?').bind(row.id),
-				db.prepare('DELETE FROM CosmoDrops WHERE id = ?').bind(row.id)
-			]);
+	if (action === 'empty_trash') {
+		const bucket = getDriveBucket(platform);
+		const trashedFiles = await db
+			.prepare('SELECT id, r2_key FROM drive_files WHERE owner_id = ? AND trashed_at > 0')
+			.bind(ownerId)
+			.all<{ id: string; r2_key: string }>();
+		for (const f of trashedFiles.results || []) {
+			if (bucket && f.r2_key) await bucket.delete(f.r2_key).catch(() => {});
+			await db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(f.id).run();
 		}
-	} catch {
-		// ignore cleanup errors
+		await db.batch([
+			db.prepare('DELETE FROM drive_files WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
+			db.prepare('DELETE FROM drive_folders WHERE owner_id = ? AND trashed_at > 0').bind(ownerId)
+		]);
+		return jsonResponse({ ok: true, emptied: (trashedFiles.results || []).length });
 	}
 
-	return jsonResponse({
-		ok: true,
-		id,
-		filename: opts.filename,
-		size_bytes: opts.sizeBytes,
-		chunk_count: chunks.length,
-		status: 'queued'
-	});
-}
+	// ---- 1-Click Share Links ----
+	if (action === 'create_share') {
+		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
+		const targetId = String(body.target_id || '').trim();
+		const expiresHours = Number(body.expires_in_hours || 0);
+		const label = String(body.label || '').slice(0, 100);
+		if (!targetId) return jsonResponse({ ok: false, error: 'Missing target_id' }, 400);
+
+		// Return existing active share if one already exists with same target and no custom expiry requested
+		if (!body.force_new && expiresHours === 0) {
+			const existing = await db
+				.prepare(
+					'SELECT token, expires_at FROM drive_shares WHERE owner_id = ? AND target_type = ? AND target_id = ? AND (expires_at = 0 OR expires_at > ?) LIMIT 1'
+				)
+				.bind(ownerId, targetType, targetId, now)
+				.first<{ token: string; expires_at: number }>();
+			if (existing) {
+				return jsonResponse({ ok: true, token: existing.token, expires_at: existing.expires_at });
+			}
+		}
+
+		const token = randomHex(10);
+		const expiresAt = expiresHours > 0 ? now + Math.round(expiresHours * 3600 * 1000) : 0;
+		await db
+			.prepare(
+				`INSERT INTO drive_shares (token, target_type, target_id, owner_id, label, expires_at, download_count, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
+			)
+			.bind(token, targetType, targetId, ownerId, label, expiresAt, now)
+			.run();
+		return jsonResponse({ ok: true, token, expires_at: expiresAt });
+	}
+
+	if (action === 'revoke_share') {
+		const token = String(body.token || '').trim();
+		await db.prepare('DELETE FROM drive_shares WHERE token = ? AND owner_id = ?').bind(token, ownerId).run();
+		return jsonResponse({ ok: true, revoked: token });
+	}
+
+	return jsonResponse({ ok: false, error: `Unknown drive POST action: ${action}` }, 400);
+};

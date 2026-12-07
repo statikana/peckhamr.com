@@ -18,17 +18,38 @@ routes = [
 main = ".svelte-kit/cloudflare/_worker.js"
 
 [assets]
-binding = "ASSETS"  # name used to refer to the assets
-directory = ".svelte-kit/cloudflare"  # build assets to be served
+binding = "ASSETS"
+directory = ".svelte-kit/cloudflare"
 
-# D1 Database: SQLite
-# Stores user and password information
+# Domain-separated Cloudflare D1 databases
 [[d1_databases]]
-binding = "cosmo_users"  # referred to by worker
-database_name = "cosmo_users"  # referred to by JS
-database_id = "ca0da580-dd9a-4885-86f6-8c20bc14db1f"
+binding = "AUTH_DB"
+database_name = "peckhamr_auth"
+database_id = "49ee71ad-f21a-43c4-ac63-93251f7bb3a3"
+
+[[d1_databases]]
+binding = "DRIVE_DB"
+database_name = "peckhamr_drive"
+database_id = "8c282eb2-5b20-4abd-9c8d-6e3494ab673b"
+
+[[d1_databases]]
+binding = "NOTES_DB"
+database_name = "peckhamr_notes"
+database_id = "d29712c7-7178-45ed-9b95-47f67b96d8fb"
+
+[[d1_databases]]
+binding = "MAGIC_DB"
+database_name = "peckhamr_magic"
+database_id = "7ed27e50-58b1-4059-b266-90079d95853f"
+
+# Cloudflare R2 object storage for Cosmo Drive, Note Uploads, Note Assets & Media Jobs
+[[r2_buckets]]
+binding = "DRIVE_BUCKET"
+bucket_name = "cosmo-drive"
 
 [vars]
 MAGIC_MODE = "cloudflare"
 # MAGIC_BACKEND_URL = "https://magic-backend.peckhamr.com"
-# Set MAGIC_PROXY_SECRET via `wrangler secret put MAGIC_PROXY_SECRET` (never in git)
+# Secrets (managed via `wrangler secret put`, never in git):
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
+#   NOTES_SYNC_KEY, MAGIC_PROXY_SECRET, EBAY_VERIFICATION_TOKEN

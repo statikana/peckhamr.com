@@ -180,7 +180,7 @@ async function readD1(db: D1Database, keys: string[], out: Map<string, CardImage
 		const chunk = keys.slice(i, i + 50);
 		const rows = await db
 			.prepare(
-				`SELECT key, image_url, art_crop_url, updated_at FROM MagicCardImages WHERE key IN (${chunk.map(() => '?').join(',')})`
+				`SELECT key, image_url, art_crop_url, updated_at FROM magic_card_images WHERE key IN (${chunk.map(() => '?').join(',')})`
 			)
 			.bind(...chunk)
 			.all<{ key: string; image_url: string; art_crop_url: string; updated_at: number }>();
@@ -196,7 +196,7 @@ async function writeD1(db: D1Database, entries: Array<[string, CardImages]>): Pr
 		entries.map(([key, img]) =>
 			db
 				.prepare(
-					`INSERT OR REPLACE INTO MagicCardImages (key, image_url, art_crop_url, updated_at) VALUES (?, ?, ?, ?)`
+					`INSERT OR REPLACE INTO magic_card_images (key, image_url, art_crop_url, updated_at) VALUES (?, ?, ?, ?)`
 				)
 				.bind(key, img.normal, img.artCrop, img.updatedAt)
 		)

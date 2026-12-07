@@ -354,7 +354,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		const db = createSqliteD1(':memory:');
 		try {
 			const cfRes = await cloudflareHealthzGet({
-				platform: { env: { cosmo_users: db } }
+				platform: { env: { MAGIC_DB: db, AUTH_DB: db } }
 			} as any);
 			assert.equal(cfRes.status, 200);
 			const cfJson = (await cfRes.json()) as {

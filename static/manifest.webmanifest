@@ -49,8 +49,8 @@
 			"icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
 		},
 		{
-			"name": "Cosmo Drop",
-			"short_name": "Cosmo",
+			"name": "Cosmo Drive",
+			"short_name": "Drive",
 			"url": "/cosmo",
 			"icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
 		}

@@ -256,7 +256,7 @@
 
 			// 2. Check Cosmo D1 device state
 			try {
-				const res = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
+				const res = await fetch(appUrl('cosmo', '/api?action=device_status'), { cache: 'no-store' });
 				if (res.ok) {
 					const data = (await res.json()) as { ok?: boolean; device?: typeof device };
 					if (data.ok && data.device) {
@@ -1497,67 +1497,60 @@
 			} catch {}
 		}
 
-		// 2. Fallback: Queue via /cosmo/api D1 bridge and wait for ryan-nixos poller
+		// 2. Fallback: Queue via R2-backed /cosmo/api media_jobs bridge and wait for ryan-nixos poller
 		if (device.online) {
-			statusMsg = 'queuing via cosmo bridge...';
+			statusMsg = 'queuing for PC GPU...';
 			const buf = await file.arrayBuffer();
-			const bytes = new Uint8Array(buf);
-			let bin = '';
-			const chunk = 0x8000;
-			for (let i = 0; i < bytes.length; i += chunk) {
-				bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-			}
-			const b64 = btoa(bin);
 			const upRes = await fetch(appUrl('cosmo', '/api'), {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					action: 'upload',
-					filename: file.name,
-					mime_type: file.type || 'application/octet-stream',
-					category: 'media_convert',
-					course_hint: 'none',
-					auto_route: 0,
-					note_text: JSON.stringify(options),
-					data_b64: b64,
-					size_bytes: file.size
-				})
+				headers: {
+					'Content-Type': file.type || 'application/octet-stream',
+					'X-Media-Job': '1',
+					'X-Filename': encodeURIComponent(file.name),
+					'X-Media-Options': encodeURIComponent(JSON.stringify(options))
+				},
+				body: buf
 			});
 			const upData = (await upRes.json()) as { ok?: boolean; error?: string; id?: string };
 			if (!upData.ok || !upData.id) throw new Error(upData.error || 'queue failed');
-			const dropId = upData.id;
+			const jobId = upData.id;
 
 			for (let attempt = 0; attempt < 45; attempt++) {
 				await new Promise((r) => setTimeout(r, 2000));
-				const stRes = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
-				const stData = (await stRes.json()) as { drops?: any[] };
-				const found = (stData.drops || []).find((d: any) => d.id === dropId);
+				const stRes = await fetch(
+					appUrl('cosmo', `/api?action=media_job&id=${encodeURIComponent(jobId)}`),
+					{ cache: 'no-store' }
+				);
+				const stData = (await stRes.json()) as { ok?: boolean; job?: any };
+				const found = stData.job;
 				if (found && found.status === 'converted') {
 					let meta: any = {};
 					try {
-						meta = JSON.parse(found.summary || '{}');
+						meta = JSON.parse(found.summary_json || '{}');
 					} catch {}
-					const outId = meta.out_drop_id || found.routed_to;
 					if (meta.transcript) activeTranscript = meta.transcript;
 					if (meta.srt) activeSrt = meta.srt;
 					if (meta.vtt) activeVtt = meta.vtt;
 					if (meta.guitar_tab) activeGuitarTab = meta.guitar_tab;
 					return {
-						id: dropId,
+						id: jobId,
 						inputName: file.name,
-						outputName: meta.output_filename || found.badge || `converted_${file.name}`,
+						outputName: found.output_filename || meta.output_filename || `converted_${file.name}`,
 						mediaType: activeTab,
 						origSize: file.size,
 						outSize: meta.output_size_bytes || 0,
 						dimensions: meta.output_dimensions,
-						downloadUrl: appUrl('cosmo', `/api?action=download&id=${encodeURIComponent(outId)}`),
+						downloadUrl: appUrl('cosmo', `/api?action=media_download&id=${encodeURIComponent(jobId)}&part=output`),
 						transcript: meta.transcript,
 						srt: meta.srt,
 						vtt: meta.vtt,
 						guitarTab: meta.guitar_tab,
 						elapsedSec: meta.elapsed_sec,
-						engine: 'cosmo-bridge (gpu)'
+						engine: 'ryan-nixos (gpu)'
 					};
+				}
+				if (found && found.status === 'error') {
+					throw new Error('PC GPU conversion failed');
 				}
 			}
 			throw new Error('conversion timed out waiting for daemon');

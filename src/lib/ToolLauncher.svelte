@@ -50,9 +50,9 @@
 			id: 'notes',
 			label: 'Class Notes',
 			path: '/notes',
-			hint: 'Markdown/LaTeX study archive & search',
+			hint: 'Markdown/LaTeX notes, vault editor & scan upload',
 			category: 'Tools',
-			keywords: 'notes markdown latex study lectures ai search',
+			keywords: 'notes markdown latex study lectures ai search upload scan obsidian',
 			href: appUrl('notes', '/')
 		},
 		{
@@ -75,11 +75,11 @@
 		},
 		{
 			id: 'cosmo',
-			label: 'Cosmo Bridge',
+			label: 'Cosmo Drive',
 			path: '/cosmo',
-			hint: 'Personal cloud drops & shared clipboard',
+			hint: 'Personal cloud drive (R2), folders & share links',
 			category: 'Tools',
-			keywords: 'cosmo clipboard drop upload sync device',
+			keywords: 'cosmo drive cloud files folders share storage clipboard sync',
 			href: appUrl('cosmo', '/')
 		},
 		{

@@ -18,11 +18,12 @@ import {
 	upsertUserAndCreateSession
 } from '../magic/db.ts';
 import { DEFAULT_LOBBY_RULES, type MagicDeck, type MagicLobby } from '../magic/types.ts';
+import { ensureAuthSchema } from './auth.ts';
 import { createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
 
 function makePlatform(db: D1Database): App.Platform {
 	return {
-		env: { cosmo_users: db } as unknown as Env
+		env: { MAGIC_DB: db, AUTH_DB: db } as unknown as Env
 	} as App.Platform;
 }
 
@@ -44,7 +45,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 		db.close();
 	});
 
-	it('ensureMagicSchema creates all 6 Magic tables and is idempotent', async () => {
+	it('ensureMagicSchema creates all 4 domain Magic tables (snake_case) and is idempotent', async () => {
 		await ensureMagicSchema(db);
 		await ensureMagicSchema(db);
 
@@ -53,54 +54,47 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			.all<{ name: string }>();
 		assert.deepEqual(
 			rows.results.map((r) => r.name),
-			[
-				'MagicCardImages',
-				'MagicChatMessages',
-				'MagicDecks',
-				'MagicLobbies',
-				'MagicSessions',
-				'MagicUsers'
-			]
+			['magic_card_images', 'magic_chat_messages', 'magic_decks', 'magic_lobbies']
 		);
 	});
 
 	it('first() returns null (not undefined) when no row matches', async () => {
-		await ensureMagicSchema(db);
+		await ensureAuthSchema(db);
 
 		const missingRow = await db
-			.prepare('SELECT * FROM MagicUsers WHERE id = ?')
+			.prepare('SELECT * FROM users WHERE id = ?')
 			.bind('usr_does_not_exist')
 			.first();
 		assert.strictEqual(missingRow, null);
 
 		const missingCol = await db
-			.prepare('SELECT username FROM MagicUsers WHERE id = ?')
+			.prepare('SELECT username FROM users WHERE id = ?')
 			.bind('usr_does_not_exist')
 			.first<string>('username');
 		assert.strictEqual(missingCol, null);
 	});
 
 	it('batch() rolls back all statements inside the transaction on failure', async () => {
-		await ensureMagicSchema(db);
+		await ensureAuthSchema(db);
 
 		await assert.rejects(async () => {
 			await db.batch([
 				db
 					.prepare(
-						'INSERT INTO MagicSessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
+						'INSERT INTO sessions (token, user_id, device_label, user_agent, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
 					)
-					.bind('tok_1', 'usr_1', 999999, 1000),
+					.bind('tok_1', 'usr_1', 'Test', '', 1000, 1000, 999999),
 				// Duplicate PRIMARY KEY token forces statement #2 to fail and roll back #1
 				db
 					.prepare(
-						'INSERT INTO MagicSessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
+						'INSERT INTO sessions (token, user_id, device_label, user_agent, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
 					)
-					.bind('tok_1', 'usr_2', 999999, 1000)
+					.bind('tok_1', 'usr_2', 'Test', '', 1000, 1000, 999999)
 			]);
 		});
 
 		const survivor = await db
-			.prepare('SELECT * FROM MagicSessions WHERE token = ?')
+			.prepare('SELECT * FROM sessions WHERE token = ?')
 			.bind('tok_1')
 			.first();
 		assert.strictEqual(survivor, null);
@@ -117,7 +111,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 		assert.equal(created.user.id, 'usr_google_g-12345');
 		assert.equal(created.user.username, 'Jace');
 		assert.equal(created.user.isGuest, false);
-		assert.ok(created.token.startsWith('msess_'));
+		assert.ok(created.token.startsWith('pks_'));
 
 		// Cookie auth
 		const cookieReq = new Request('https://magic.peckhamr.com/api/auth?action=me', {
@@ -355,12 +349,12 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 		assert.equal(payload2.imageUrl, 'https://cards.scryfall.io/normal/front/s/o/sol-ring.jpg');
 	});
 
-	it('migrates an old-shape MagicLobbies table (adds bot_resume_at, defaults botSpeed to normal) and supports CAS saveLobby({ expectedVersion })', async () => {
-		// Create a pre-pacing MagicLobbies table WITHOUT `bot_resume_at` and seed an old lobby lacking `botSpeed`
+	it('migrates an old-shape magic_lobbies table (adds bot_resume_at, defaults botSpeed to normal) and supports CAS saveLobby({ expectedVersion })', async () => {
+		// Create a pre-pacing magic_lobbies table WITHOUT `bot_resume_at` and seed an old lobby lacking `botSpeed`
 		const legacyDb = createSqliteD1(':memory:');
 		try {
 			legacyDb.sqlite.exec(`
-				CREATE TABLE MagicLobbies (
+				CREATE TABLE magic_lobbies (
 					code TEXT PRIMARY KEY,
 					name TEXT NOT NULL,
 					host_user_id TEXT NOT NULL,
@@ -376,7 +370,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			`);
 			legacyDb.sqlite
 				.prepare(
-					`INSERT INTO MagicLobbies (code, name, host_user_id, status, is_private, rules_json, seats_json, game_state_json, version, created_at, updated_at)
+					`INSERT INTO magic_lobbies (code, name, host_user_id, status, is_private, rules_json, seats_json, game_state_json, version, created_at, updated_at)
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 				)
 				.run('LEGACY', 'Old Pod', 'usr_h', 'active', 1, '{"startingLife":40}', '[]', '', 3, 1000, 1000);

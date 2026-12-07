@@ -1,0 +1,821 @@
+import {
+	getAuthDb,
+	getEnvVar,
+	inferDeviceLabel,
+	jsonResponse,
+	parseCookies,
+	randomHex,
+	randomPairCode,
+	sha256Hex,
+	timingSafeEqualStr
+} from './cf.ts';
+
+export const OWNER_USER_ID = 'usr_owner_ryan';
+export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days sliding
+const SESSION_RENEW_THRESHOLD_MS = 60 * 24 * 60 * 60 * 1000; // renew if <60d left
+const PAIR_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+export interface AuthUser {
+	id: string;
+	role: 'owner' | 'user' | 'guest';
+	username: string;
+	email: string;
+	avatarUrl: string;
+	provider: string;
+	stats: { gamesPlayed: number; wins: number };
+	createdAt: number;
+	lastLoginAt: number;
+}
+
+export interface AuthContext {
+	user: AuthUser;
+	isOwner: boolean;
+	authMethod: 'session' | 'api_token' | 'master_key';
+	sessionToken?: string;
+}
+
+export interface LinkedIdentityRow {
+	provider: string;
+	provider_id: string;
+	email: string;
+	display_name: string;
+	avatar_url: string;
+	linked_at: number;
+}
+
+export interface ActiveSessionRow {
+	token_prefix: string;
+	id_hash: string;
+	device_label: string;
+	created_at: number;
+	last_seen_at: number;
+	expires_at: number;
+	is_current: boolean;
+}
+
+export interface ApiTokenRow {
+	id: string;
+	name: string;
+	prefix: string;
+	scopes: string;
+	created_at: number;
+	last_used_at: number;
+}
+
+const DEFAULT_OWNER_IDENTITIES: Array<{
+	provider: string;
+	providerId: string;
+	email: string;
+	displayName: string;
+}> = [
+	{
+		provider: 'google',
+		providerId: '105073032892360381649',
+		email: 'ryanoc1026@gmail.com',
+		displayName: 'Ryan (Gmail)'
+	},
+	{
+		provider: 'github',
+		providerId: '86629697',
+		email: '',
+		displayName: 'statikana (GitHub)'
+	},
+	{
+		provider: 'email_alias',
+		providerId: 'ryanoc1026@gmail.com',
+		email: 'ryanoc1026@gmail.com',
+		displayName: 'Primary Gmail'
+	},
+	{
+		provider: 'email_alias',
+		providerId: 'ryanoc102@gmail.com',
+		email: 'ryanoc102@gmail.com',
+		displayName: 'Secondary Gmail'
+	},
+	{
+		provider: 'email_alias',
+		providerId: 'peckhamr@umich.edu',
+		email: 'peckhamr@umich.edu',
+		displayName: 'UMich Google'
+	}
+];
+
+const initializedAuthDbs = new WeakSet<object>();
+const authInitPromises = new WeakMap<object, Promise<void>>();
+
+export async function ensureAuthSchema(db: D1Database | undefined): Promise<void> {
+	if (!db || initializedAuthDbs.has(db)) return;
+	const existing = authInitPromises.get(db);
+	if (existing) {
+		await existing;
+		return;
+	}
+
+	const p = (async () => {
+		const now = Date.now();
+		await db.batch([
+			db.prepare(`
+				CREATE TABLE IF NOT EXISTS users (
+					id TEXT PRIMARY KEY,
+					role TEXT NOT NULL DEFAULT 'user',
+					username TEXT NOT NULL,
+					primary_email TEXT DEFAULT '',
+					avatar_url TEXT DEFAULT '',
+					stats_json TEXT DEFAULT '{}',
+					created_at INTEGER NOT NULL,
+					last_login_at INTEGER NOT NULL
+				)
+			`),
+			db.prepare(`
+				CREATE TABLE IF NOT EXISTS user_identities (
+					provider TEXT NOT NULL,
+					provider_id TEXT NOT NULL,
+					email TEXT DEFAULT '',
+					user_id TEXT NOT NULL,
+					display_name TEXT DEFAULT '',
+					avatar_url TEXT DEFAULT '',
+					linked_at INTEGER NOT NULL,
+					PRIMARY KEY (provider, provider_id)
+				)
+			`),
+			db.prepare(`CREATE INDEX IF NOT EXISTS idx_identities_email ON user_identities(email)`),
+			db.prepare(`CREATE INDEX IF NOT EXISTS idx_identities_user ON user_identities(user_id)`),
+			db.prepare(`
+				CREATE TABLE IF NOT EXISTS sessions (
+					token TEXT PRIMARY KEY,
+					user_id TEXT NOT NULL,
+					device_label TEXT DEFAULT '',
+					user_agent TEXT DEFAULT '',
+					created_at INTEGER NOT NULL,
+					last_seen_at INTEGER NOT NULL,
+					expires_at INTEGER NOT NULL
+				)
+			`),
+			db.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
+			db.prepare(`
+				CREATE TABLE IF NOT EXISTS device_pair_codes (
+					code TEXT PRIMARY KEY,
+					poll_secret TEXT NOT NULL,
+					device_label TEXT DEFAULT '',
+					status TEXT NOT NULL DEFAULT 'pending',
+					approved_user_id TEXT DEFAULT '',
+					issued_session_token TEXT DEFAULT '',
+					created_at INTEGER NOT NULL,
+					expires_at INTEGER NOT NULL
+				)
+			`),
+			db.prepare(`
+				CREATE TABLE IF NOT EXISTS api_tokens (
+					id TEXT PRIMARY KEY,
+					user_id TEXT NOT NULL,
+					name TEXT NOT NULL,
+					token_hash TEXT NOT NULL UNIQUE,
+					prefix TEXT NOT NULL,
+					scopes TEXT NOT NULL DEFAULT 'drive,notes,device',
+					created_at INTEGER NOT NULL,
+					last_used_at INTEGER DEFAULT 0
+				)
+			`)
+		]);
+
+		// Seed canonical owner account and initial linked Google/GitHub identities (idempotent)
+		const seedStmts: D1PreparedStatement[] = [
+			db
+				.prepare(
+					`INSERT OR IGNORE INTO users
+					(id, role, username, primary_email, avatar_url, stats_json, created_at, last_login_at)
+					VALUES (?, 'owner', 'Ryan', 'ryanoc1026@gmail.com', '', '{"gamesPlayed":0,"wins":0}', ?, ?)`
+				)
+				.bind(OWNER_USER_ID, now, now)
+		];
+		for (const ident of DEFAULT_OWNER_IDENTITIES) {
+			seedStmts.push(
+				db
+					.prepare(
+						`INSERT OR IGNORE INTO user_identities
+						(provider, provider_id, email, user_id, display_name, avatar_url, linked_at)
+						VALUES (?, ?, ?, ?, ?, '', ?)`
+					)
+					.bind(ident.provider, ident.providerId, ident.email.toLowerCase(), OWNER_USER_ID, ident.displayName, now)
+			);
+		}
+		await db.batch(seedStmts);
+		initializedAuthDbs.add(db);
+	})().finally(() => {
+		authInitPromises.delete(db);
+	});
+
+	authInitPromises.set(db, p);
+	await p;
+}
+
+function rowToAuthUser(row: Record<string, unknown>, providerFallback = 'google'): AuthUser {
+	let stats = { gamesPlayed: 0, wins: 0 };
+	try {
+		const parsed = JSON.parse(String(row.stats_json || '{}'));
+		stats = {
+			gamesPlayed: Number(parsed?.gamesPlayed || 0),
+			wins: Number(parsed?.wins || 0)
+		};
+	} catch {
+		// ignore
+	}
+	const rawRole = String(row.role || 'user');
+	const role: AuthUser['role'] = rawRole === 'owner' ? 'owner' : rawRole === 'guest' ? 'guest' : 'user';
+	return {
+		id: String(row.id || ''),
+		role,
+		username: String(row.username || 'User'),
+		email: String(row.primary_email || row.email || ''),
+		avatarUrl: String(row.avatar_url || ''),
+		provider: String(row.provider || providerFallback),
+		stats,
+		createdAt: Number(row.created_at || 0),
+		lastLoginAt: Number(row.last_login_at || 0)
+	};
+}
+
+export function extractBearerOrHeaderKey(request: Request): string {
+	const authHdr = (request.headers.get('authorization') || '').trim();
+	const bearer = authHdr.toLowerCase().startsWith('bearer ') ? authHdr.slice(7).trim() : '';
+	return (
+		request.headers.get('x-auth-key') ||
+		request.headers.get('x-notes-sync-key') ||
+		bearer ||
+		''
+	).trim();
+}
+
+export function extractSessionToken(request: Request): string {
+	const cookies = parseCookies(request);
+	if (cookies.peckhamr_session) return cookies.peckhamr_session.trim();
+	if (cookies.magic_session) return cookies.magic_session.trim();
+	const magicHdr = (request.headers.get('x-magic-session') || '').trim();
+	if (magicHdr) return magicHdr;
+	const authHdr = (request.headers.get('authorization') || '').trim();
+	if (authHdr.toLowerCase().startsWith('bearer ')) {
+		return authHdr.slice(7).trim();
+	}
+	return '';
+}
+
+export async function getOwnerUser(db: D1Database | undefined): Promise<AuthUser> {
+	const now = Date.now();
+	if (db) {
+		await ensureAuthSchema(db);
+		const row = await db
+			.prepare('SELECT * FROM users WHERE id = ?')
+			.bind(OWNER_USER_ID)
+			.first<Record<string, unknown>>();
+		if (row) return rowToAuthUser(row, 'google');
+	}
+	return {
+		id: OWNER_USER_ID,
+		role: 'owner',
+		username: 'Ryan',
+		email: 'ryanoc1026@gmail.com',
+		avatarUrl: '',
+		provider: 'google',
+		stats: { gamesPlayed: 0, wins: 0 },
+		createdAt: now,
+		lastLoginAt: now
+	};
+}
+
+export async function resolveAuth(
+	request: Request,
+	platform: App.Platform | undefined
+): Promise<AuthContext | null> {
+	const db = getAuthDb(platform);
+	const masterKey = getEnvVar(platform, 'NOTES_SYNC_KEY').trim();
+	const headerKey = extractBearerOrHeaderKey(request);
+
+	// 1. Master sync / daemon key (NOTES_SYNC_KEY)
+	if (headerKey && masterKey && timingSafeEqualStr(headerKey, masterKey)) {
+		const owner = await getOwnerUser(db);
+		return {
+			user: owner,
+			isOwner: true,
+			authMethod: 'master_key'
+		};
+	}
+
+	if (!db) return null;
+	await ensureAuthSchema(db);
+	const now = Date.now();
+
+	// 2. Personal API token (pk_...)
+	if (headerKey && headerKey.startsWith('pk_')) {
+		const tokenHash = await sha256Hex(headerKey);
+		const row = await db
+			.prepare(
+				`SELECT t.id AS token_id, u.*
+				 FROM api_tokens t
+				 JOIN users u ON u.id = t.user_id
+				 WHERE t.token_hash = ?`
+			)
+			.bind(tokenHash)
+			.first<Record<string, unknown>>();
+		if (row) {
+			db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?')
+				.bind(now, String(row.token_id))
+				.run()
+				.catch(() => {});
+			const user = rowToAuthUser(row, 'api_token');
+			return {
+				user,
+				isOwner: user.role === 'owner',
+				authMethod: 'api_token'
+			};
+		}
+	}
+
+	// 3. Browser / Device session cookie or token
+	const sessionToken = extractSessionToken(request);
+	if (!sessionToken) return null;
+
+	const row = await db
+		.prepare(
+			`SELECT s.token AS sess_token, s.expires_at, u.*
+			 FROM sessions s
+			 JOIN users u ON u.id = s.user_id
+			 WHERE s.token = ? AND s.expires_at > ?`
+		)
+		.bind(sessionToken, now)
+		.first<Record<string, unknown>>();
+
+	if (!row) return null;
+
+	const expiresAt = Number(row.expires_at || 0);
+	// Sliding renewal for active devices
+	if (expiresAt - now < SESSION_RENEW_THRESHOLD_MS) {
+		db.prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token = ?')
+			.bind(now, now + SESSION_TTL_MS, sessionToken)
+			.run()
+			.catch(() => {});
+	}
+
+	const user = rowToAuthUser(row, 'google');
+	return {
+		user,
+		isOwner: user.role === 'owner',
+		authMethod: 'session',
+		sessionToken
+	};
+}
+
+export async function requireOwner(
+	request: Request,
+	platform: App.Platform | undefined
+): Promise<{ ok: true; auth: AuthContext } | { ok: false; response: Response }> {
+	const auth = await resolveAuth(request, platform);
+	if (!auth) {
+		return {
+			ok: false,
+			response: jsonResponse({ ok: false, error: 'Authentication required' }, 401)
+		};
+	}
+	if (!auth.isOwner) {
+		return {
+			ok: false,
+			response: jsonResponse(
+				{
+					ok: false,
+					error: `Access denied for ${auth.user.email || auth.user.username}. Link this email in Drive Settings from an already-signed-in device.`
+				},
+				403
+			)
+		};
+	}
+	return { ok: true, auth };
+}
+
+export async function createSession(
+	db: D1Database,
+	userId: string,
+	deviceLabel = '',
+	userAgent = ''
+): Promise<{ token: string; expiresAt: number }> {
+	await ensureAuthSchema(db);
+	const now = Date.now();
+	const token = `pks_${randomHex(24)}`;
+	const expiresAt = now + SESSION_TTL_MS;
+	const label = (deviceLabel || inferDeviceLabel(userAgent)).slice(0, 64);
+
+	await db
+		.prepare(
+			`INSERT INTO sessions (token, user_id, device_label, user_agent, created_at, last_seen_at, expires_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`
+		)
+		.bind(token, userId, label, userAgent.slice(0, 220), now, now, expiresAt)
+		.run();
+
+	return { token, expiresAt };
+}
+
+export async function deleteSession(db: D1Database | undefined, token: string): Promise<void> {
+	if (!db || !token) return;
+	await ensureAuthSchema(db);
+	await db.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+}
+
+export async function upsertOAuthIdentity(
+	db: D1Database,
+	params: {
+		provider: 'google' | 'github';
+		providerId: string;
+		email: string;
+		username: string;
+		avatarUrl: string;
+		deviceLabel?: string;
+		userAgent?: string;
+	}
+): Promise<{ user: AuthUser; token: string; expiresAt: number }> {
+	await ensureAuthSchema(db);
+	const now = Date.now();
+	const normEmail = (params.email || '').trim().toLowerCase();
+	const cleanProviderId = String(params.providerId || '').trim();
+
+	// 1. Check exact (provider, provider_id) match
+	let identity = await db
+		.prepare('SELECT user_id FROM user_identities WHERE provider = ? AND provider_id = ?')
+		.bind(params.provider, cleanProviderId)
+		.first<{ user_id: string }>();
+
+	// 2. If new OAuth sub, check if email is already linked (e.g. Ryan's multiple Google accounts!)
+	if (!identity && normEmail) {
+		identity = await db
+			.prepare('SELECT user_id FROM user_identities WHERE LOWER(email) = ? LIMIT 1')
+			.bind(normEmail)
+			.first<{ user_id: string }>();
+	}
+
+	let userId = identity?.user_id || '';
+	if (!userId) {
+		const slug = cleanProviderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || randomHex(8);
+		userId = `usr_${params.provider}_${slug}`;
+		await db
+			.prepare(
+				`INSERT OR IGNORE INTO users
+				 (id, role, username, primary_email, avatar_url, stats_json, created_at, last_login_at)
+				 VALUES (?, 'user', ?, ?, ?, '{"gamesPlayed":0,"wins":0}', ?, ?)`
+			)
+			.bind(
+				userId,
+				params.username || normEmail.split('@')[0] || 'User',
+				normEmail,
+				params.avatarUrl || '',
+				now,
+				now
+			)
+			.run();
+	} else {
+		await db
+			.prepare(
+				`UPDATE users
+				 SET last_login_at = ?,
+				     username = CASE WHEN role = 'owner' THEN username ELSE COALESCE(NULLIF(?, ''), username) END,
+				     avatar_url = COALESCE(NULLIF(?, ''), avatar_url),
+				     primary_email = CASE WHEN role = 'owner' AND primary_email != '' THEN primary_email ELSE COALESCE(NULLIF(?, ''), primary_email) END
+				 WHERE id = ?`
+			)
+			.bind(now, params.username || '', params.avatarUrl || '', normEmail, userId)
+			.run();
+	}
+
+	// Upsert the specific OAuth identity row pointing to userId
+	await db
+		.prepare(
+			`INSERT INTO user_identities (provider, provider_id, email, user_id, display_name, avatar_url, linked_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(provider, provider_id) DO UPDATE SET
+			   email = COALESCE(NULLIF(excluded.email, ''), user_identities.email),
+			   display_name = COALESCE(NULLIF(excluded.display_name, ''), user_identities.display_name),
+			   avatar_url = COALESCE(NULLIF(excluded.avatar_url, ''), user_identities.avatar_url)`
+		)
+		.bind(
+			params.provider,
+			cleanProviderId,
+			normEmail,
+			userId,
+			params.username || normEmail || cleanProviderId,
+			params.avatarUrl || '',
+			now
+		)
+		.run();
+
+	const userRow = await db
+		.prepare('SELECT * FROM users WHERE id = ?')
+		.bind(userId)
+		.first<Record<string, unknown>>();
+	const user = userRow
+		? rowToAuthUser(userRow, params.provider)
+		: await getOwnerUser(db);
+
+	const { token, expiresAt } = await createSession(
+		db,
+		user.id,
+		params.deviceLabel || '',
+		params.userAgent || ''
+	);
+
+	return { user, token, expiresAt };
+}
+
+export async function createGuestUserAndSession(
+	db: D1Database,
+	username: string,
+	userAgent = ''
+): Promise<{ user: AuthUser; token: string; expiresAt: number }> {
+	await ensureAuthSchema(db);
+	const now = Date.now();
+	const cleanName = username.trim().slice(0, 32) || 'Guest';
+	const id = `usr_guest_${now.toString(36)}_${randomHex(4)}`;
+	await db
+		.prepare(
+			`INSERT INTO users (id, role, username, primary_email, avatar_url, stats_json, created_at, last_login_at)
+			 VALUES (?, 'guest', ?, '', '', '{"gamesPlayed":0,"wins":0}', ?, ?)`
+		)
+		.bind(id, cleanName, now, now)
+		.run();
+
+	const { token, expiresAt } = await createSession(db, id, 'Guest Session', userAgent);
+	return {
+		user: {
+			id,
+			role: 'guest',
+			username: cleanName,
+			email: '',
+			avatarUrl: '',
+			provider: 'guest',
+			stats: { gamesPlayed: 0, wins: 0 },
+			createdAt: now,
+			lastLoginAt: now
+		},
+		token,
+		expiresAt
+	};
+}
+
+// ---- 6-Digit / QR Device Pairing ----
+
+export async function startDevicePair(
+	db: D1Database,
+	deviceLabel: string
+): Promise<{ code: string; pollSecret: string; expiresAt: number }> {
+	await ensureAuthSchema(db);
+	const now = Date.now();
+	// Prune stale codes opportunistically
+	await db.prepare('DELETE FROM device_pair_codes WHERE expires_at < ?').bind(now).run().catch(() => {});
+
+	const code = randomPairCode(6);
+	const pollSecret = randomHex(20);
+	const expiresAt = now + PAIR_TTL_MS;
+
+	await db
+		.prepare(
+			`INSERT INTO device_pair_codes
+			 (code, poll_secret, device_label, status, approved_user_id, issued_session_token, created_at, expires_at)
+			 VALUES (?, ?, ?, 'pending', '', '', ?, ?)`
+		)
+		.bind(code, pollSecret, deviceLabel.slice(0, 64), now, expiresAt)
+		.run();
+
+	return { code, pollSecret, expiresAt };
+}
+
+export async function approveDevicePair(
+	db: D1Database,
+	rawCode: string,
+	userId: string
+): Promise<{ ok: true; deviceLabel: string } | { ok: false; error: string }> {
+	await ensureAuthSchema(db);
+	const code = rawCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+	const now = Date.now();
+	const row = await db
+		.prepare('SELECT * FROM device_pair_codes WHERE code = ?')
+		.bind(code)
+		.first<Record<string, unknown>>();
+
+	if (!row) return { ok: false, error: 'Pairing code not found.' };
+	if (Number(row.expires_at || 0) < now) return { ok: false, error: 'Pairing code expired.' };
+	if (String(row.status) !== 'pending') {
+		return { ok: false, error: 'Pairing code was already used.' };
+	}
+
+	const deviceLabel = String(row.device_label || 'Paired Device');
+	const { token } = await createSession(db, userId, deviceLabel, 'Device Pair');
+	await db
+		.prepare(
+			`UPDATE device_pair_codes
+			 SET status = 'approved', approved_user_id = ?, issued_session_token = ?
+			 WHERE code = ?`
+		)
+		.bind(userId, token, code)
+		.run();
+
+	return { ok: true, deviceLabel };
+}
+
+export async function pollDevicePair(
+	db: D1Database,
+	rawCode: string,
+	pollSecret: string
+): Promise<
+	| { status: 'pending'; expiresAt: number }
+	| { status: 'expired' }
+	| { status: 'approved'; token: string; user: AuthUser }
+> {
+	await ensureAuthSchema(db);
+	const code = rawCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+	const now = Date.now();
+	const row = await db
+		.prepare('SELECT * FROM device_pair_codes WHERE code = ?')
+		.bind(code)
+		.first<Record<string, unknown>>();
+
+	if (!row || !timingSafeEqualStr(String(row.poll_secret || ''), pollSecret)) {
+		return { status: 'expired' };
+	}
+	if (Number(row.expires_at || 0) < now) {
+		return { status: 'expired' };
+	}
+	if (String(row.status) === 'approved' && row.issued_session_token) {
+		const token = String(row.issued_session_token);
+		const userId = String(row.approved_user_id || OWNER_USER_ID);
+		// Mark claimed & wipe token from pairing table so it can only be claimed once
+		await db
+			.prepare("UPDATE device_pair_codes SET status = 'claimed', issued_session_token = '' WHERE code = ?")
+			.bind(code)
+			.run();
+		const userRow = await db
+			.prepare('SELECT * FROM users WHERE id = ?')
+			.bind(userId)
+			.first<Record<string, unknown>>();
+		const user = userRow ? rowToAuthUser(userRow) : await getOwnerUser(db);
+		return { status: 'approved', token, user };
+	}
+	if (String(row.status) !== 'pending') {
+		return { status: 'expired' };
+	}
+	return { status: 'pending', expiresAt: Number(row.expires_at || 0) };
+}
+
+// ---- Linked Accounts, Sessions & Device API Tokens Management ----
+
+export async function listUserIdentities(db: D1Database, userId: string): Promise<LinkedIdentityRow[]> {
+	await ensureAuthSchema(db);
+	const { results } = await db
+		.prepare(
+			`SELECT provider, provider_id, email, display_name, avatar_url, linked_at
+			 FROM user_identities WHERE user_id = ? ORDER BY linked_at ASC`
+		)
+		.bind(userId)
+		.all<LinkedIdentityRow>();
+	return results || [];
+}
+
+export async function addEmailAlias(
+	db: D1Database,
+	userId: string,
+	rawEmail: string,
+	label = ''
+): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
+	await ensureAuthSchema(db);
+	const email = rawEmail.trim().toLowerCase();
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+		return { ok: false, error: 'Please enter a valid email address.' };
+	}
+	const now = Date.now();
+	// Reassign any existing identity with this email to userId so linking works even if user signed in previously
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO user_identities (provider, provider_id, email, user_id, display_name, avatar_url, linked_at)
+				 VALUES ('email_alias', ?, ?, ?, ?, '', ?)
+				 ON CONFLICT(provider, provider_id) DO UPDATE SET user_id = excluded.user_id, display_name = excluded.display_name`
+			)
+			.bind(email, email, userId, label.trim() || email, now),
+		db
+			.prepare('UPDATE user_identities SET user_id = ? WHERE LOWER(email) = ?')
+			.bind(userId, email)
+	]);
+	return { ok: true, email };
+}
+
+export async function removeUserIdentity(
+	db: D1Database,
+	userId: string,
+	provider: string,
+	providerId: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+	await ensureAuthSchema(db);
+	const all = await listUserIdentities(db, userId);
+	if (all.length <= 1) {
+		return { ok: false, error: 'Cannot remove your last remaining login identity.' };
+	}
+	await db
+		.prepare('DELETE FROM user_identities WHERE user_id = ? AND provider = ? AND provider_id = ?')
+		.bind(userId, provider, providerId)
+		.run();
+	return { ok: true };
+}
+
+export async function listUserSessions(
+	db: D1Database,
+	userId: string,
+	currentToken?: string
+): Promise<ActiveSessionRow[]> {
+	await ensureAuthSchema(db);
+	const now = Date.now();
+	const { results } = await db
+		.prepare(
+			`SELECT token, device_label, created_at, last_seen_at, expires_at
+			 FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC`
+		)
+		.bind(userId, now)
+		.all<{
+			token: string;
+			device_label: string;
+			created_at: number;
+			last_seen_at: number;
+			expires_at: number;
+		}>();
+
+	const rows: ActiveSessionRow[] = [];
+	for (const r of results || []) {
+		const idHash = (await sha256Hex(r.token)).slice(0, 16);
+		rows.push({
+			token_prefix: `${r.token.slice(0, 8)}...`,
+			id_hash: idHash,
+			device_label: r.device_label || 'Browser',
+			created_at: r.created_at,
+			last_seen_at: r.last_seen_at,
+			expires_at: r.expires_at,
+			is_current: Boolean(currentToken && timingSafeEqualStr(r.token, currentToken))
+		});
+	}
+	return rows;
+}
+
+export async function revokeSessionByHash(
+	db: D1Database,
+	userId: string,
+	idHash: string
+): Promise<boolean> {
+	await ensureAuthSchema(db);
+	const { results } = await db
+		.prepare('SELECT token FROM sessions WHERE user_id = ?')
+		.bind(userId)
+		.all<{ token: string }>();
+	for (const r of results || []) {
+		const h = (await sha256Hex(r.token)).slice(0, 16);
+		if (h === idHash) {
+			await db.prepare('DELETE FROM sessions WHERE token = ?').bind(r.token).run();
+			return true;
+		}
+	}
+	return false;
+}
+
+export async function listApiTokens(db: D1Database, userId: string): Promise<ApiTokenRow[]> {
+	await ensureAuthSchema(db);
+	const { results } = await db
+		.prepare(
+			`SELECT id, name, prefix, scopes, created_at, last_used_at
+			 FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC`
+		)
+		.bind(userId)
+		.all<ApiTokenRow>();
+	return results || [];
+}
+
+export async function createApiToken(
+	db: D1Database,
+	userId: string,
+	name: string,
+	scopes = 'drive,notes,device'
+): Promise<{ id: string; token: string; prefix: string; name: string }> {
+	await ensureAuthSchema(db);
+	const now = Date.now();
+	const id = `tok_${now.toString(36)}_${randomHex(4)}`;
+	const token = `pk_${randomHex(24)}`;
+	const prefix = token.slice(0, 10);
+	const tokenHash = await sha256Hex(token);
+	const cleanName = name.trim().slice(0, 48) || 'Device Token';
+
+	await db
+		.prepare(
+			`INSERT INTO api_tokens (id, user_id, name, token_hash, prefix, scopes, created_at, last_used_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, 0)`
+		)
+		.bind(id, userId, cleanName, tokenHash, prefix, scopes, now)
+		.run();
+
+	return { id, token, prefix, name: cleanName };
+}
+
+export async function revokeApiToken(db: D1Database, userId: string, id: string): Promise<void> {
+	await ensureAuthSchema(db);
+	await db.prepare('DELETE FROM api_tokens WHERE id = ? AND user_id = ?').bind(id, userId).run();
+}

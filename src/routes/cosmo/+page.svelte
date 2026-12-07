@@ -2,6 +2,45 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { appUrl } from '../../lib/apps';
+	import DriveAuthGate from '../../lib/cosmo/DriveAuthGate.svelte';
+	import AccountDevicesModal from '../../lib/cosmo/AccountDevicesModal.svelte';
+
+	interface DriveFolder {
+		id: string;
+		parent_id: string;
+		name: string;
+		color: string;
+		starred: number;
+		trashed_at: number;
+		created_at: number;
+		updated_at: number;
+		share_token?: string;
+	}
+
+	interface DriveFile {
+		id: string;
+		folder_id: string;
+		name: string;
+		mime_type: string;
+		size_bytes: number;
+		starred: number;
+		description: string;
+		source_device: string;
+		trashed_at: number;
+		created_at: number;
+		updated_at: number;
+		share_token?: string;
+	}
+
+	interface ShareRow {
+		token: string;
+		target_type: string;
+		target_id: string;
+		label: string;
+		expires_at: number;
+		download_count: number;
+		created_at: number;
+	}
 
 	interface DeviceInfo {
 		online: boolean;
@@ -9,53 +48,82 @@
 		tunnel_url: string;
 		gpu_status: string;
 		hostname: string;
-		shared_clipboard: string;
-		clipboard_source: string;
-		clipboard_updated_at: number;
+		shared_clipboard?: string;
+		clipboard_source?: string;
+		clipboard_updated_at?: number;
 	}
 
-	interface CosmoDrop {
-		id: string;
-		filename: string;
-		mime_type: string;
-		category: string;
-		course_hint: string;
-		auto_route: number;
-		note_text: string;
-		size_bytes: number;
-		status: string;
-		routed_to: string;
-		badge: string;
-		summary: string;
-		created_at: number;
-		synced_at: number;
-	}
+	let authChecked = $state(false);
+	let isOwner = $state(false);
+	let authUser = $state<{ id: string; username: string; email: string; avatarUrl: string } | null>(null);
+	let oauthConfigured = $state({ google: true, github: true });
 
+	let view = $state<'drive' | 'recent' | 'starred' | 'shares' | 'trash'>('drive');
+	let currentFolderId = $state('');
+	let breadcrumbs = $state<Array<{ id: string; name: string }>>([]);
+	let folders = $state<DriveFolder[]>([]);
+	let files = $state<DriveFile[]>([]);
+	let allFolders = $state<Array<{ id: string; parent_id: string; name: string }>>([]);
+	let sharesList = $state<ShareRow[]>([]);
+	let storage = $state({ used_bytes: 0, file_count: 0, folder_count: 0, trash_count: 0, quota_bytes: 10 * 1024 ** 3 });
 	let device = $state<DeviceInfo>({
 		online: false,
 		last_heartbeat: 0,
 		tunnel_url: '',
 		gpu_status: '',
 		hostname: 'ryan-nixos',
-		shared_clipboard: '',
-		clipboard_source: '',
-		clipboard_updated_at: 0
+		shared_clipboard: ''
 	});
 
-	let drops = $state<CosmoDrop[]>([]);
-	let courseHint = $state('auto');
-	let autoRoute = $state(true);
-	let noteCaption = $state('');
-	let voiceAudioB64 = $state('');
-	let isRecordingVoice = $state(false);
-	let voiceSeconds = $state(0);
-	let clipboardInput = $state('');
-	let clipboardDirty = $state(false);
+	let layout = $state<'grid' | 'list'>('grid');
+	let sortBy = $state<'updated' | 'name' | 'size'>('updated');
+	let searchQuery = $state('');
+	let loading = $state(false);
 	let uploading = $state(false);
-	let uploadProgress = $state('');
-	let statusMsg = $state('');
+	let uploadStatus = $state('');
 	let dragActive = $state(false);
+	let toast = $state('');
+	let toastKind = $state<'ok' | 'err' | 'info'>('info');
 	let theme = $state<'light' | 'dark'>('light');
+	let mobileNavOpen = $state(false);
+
+	// Clipboard
+	let clipboardText = $state('');
+	let clipboardDirty = $state(false);
+
+	// Modals
+	let accountsModalOpen = $state(false);
+	let accountsModalTab = $state<'pair' | 'accounts' | 'devices'>('pair');
+	let incomingPairCode = $state('');
+
+	let previewFile = $state<DriveFile | null>(null);
+	let previewText = $state('');
+	let previewLoading = $state(false);
+
+	let shareTarget = $state<{ type: 'file' | 'folder'; id: string; name: string; existingToken?: string } | null>(null);
+	let shareExpiryHours = $state(0);
+	let shareCreatedUrl = $state('');
+	let shareBusy = $state(false);
+
+	let moveTarget = $state<{ type: 'file' | 'folder'; id: string; name: string; currentParent: string } | null>(null);
+	let moveDestFolderId = $state('');
+
+	let renameTarget = $state<{ type: 'file' | 'folder'; id: string; name: string } | null>(null);
+	let renameInput = $state('');
+
+	let newFolderModalOpen = $state(false);
+	let newFolderName = $state('');
+
+	let fileInputEl = $state<HTMLInputElement | undefined>();
+	let searchDebounce: ReturnType<typeof setTimeout> | null = null;
+
+	function showToast(msg: string, kind: 'ok' | 'err' | 'info' = 'info') {
+		toast = msg;
+		toastKind = kind;
+		setTimeout(() => {
+			if (toast === msg) toast = '';
+		}, 3500);
+	}
 
 	function applyTheme(next: 'light' | 'dark') {
 		theme = next === 'dark' ? 'dark' : 'light';
@@ -65,809 +133,1953 @@
 		try {
 			localStorage.setItem('peckhamr-theme', theme);
 		} catch {}
+		window.dispatchEvent(new CustomEvent('peckhamr:theme-change', { detail: theme }));
 	}
 
 	function toggleTheme() {
 		applyTheme(theme === 'light' ? 'dark' : 'light');
 	}
 
-	let fileInputEl: HTMLInputElement | undefined = $state();
-	let cameraInputEl: HTMLInputElement | undefined = $state();
-	let mediaRecorder: MediaRecorder | null = null;
-	let speechRec: any = null;
-	let voiceTimer: any = null;
-	let voiceChunks: BlobPart[] = [];
-
-	async function toggleVoiceHint() {
-		if (isRecordingVoice) {
-			if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-				mediaRecorder.stop();
-			}
-			if (speechRec) {
-				try {
-					speechRec.stop();
-				} catch {}
-			}
-			if (voiceTimer) clearInterval(voiceTimer);
-			isRecordingVoice = false;
-			return;
-		}
-
+	async function checkAuth() {
 		try {
-			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-			voiceChunks = [];
-			voiceAudioB64 = '';
-			voiceSeconds = 0;
-
-			const opts: MediaRecorderOptions = { audioBitsPerSecond: 16000 };
-			mediaRecorder = new MediaRecorder(stream, opts);
-			mediaRecorder.ondataavailable = (e) => {
-				if (e.data && e.data.size > 0) voiceChunks.push(e.data);
-			};
-			mediaRecorder.onstop = async () => {
-				stream.getTracks().forEach((t) => t.stop());
-				if (voiceChunks.length > 0) {
-					const blob = new Blob(voiceChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
-					const buf = await blob.arrayBuffer();
-					const bytes = new Uint8Array(buf);
-					let bin = '';
-					const chunk = 0x8000;
-					for (let i = 0; i < bytes.length; i += chunk) {
-						bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-					}
-					voiceAudioB64 = btoa(bin);
-					statusMsg = `voice attached (${voiceSeconds}s)`;
-				}
-			};
-			mediaRecorder.start(250);
-			isRecordingVoice = true;
-			voiceTimer = setInterval(() => {
-				voiceSeconds += 1;
-				if (voiceSeconds >= 25 && isRecordingVoice) {
-					toggleVoiceHint();
-				}
-			}, 1000);
-
-			const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-			if (SR) {
-				try {
-					speechRec = new SR();
-					speechRec.continuous = true;
-					speechRec.interimResults = true;
-					speechRec.lang = 'en-US';
-					const baseText = noteCaption ? noteCaption + ' ' : '';
-					speechRec.onresult = (event: any) => {
-						let transcript = '';
-						for (let i = 0; i < event.results.length; i++) {
-							transcript += event.results[i][0].transcript;
-						}
-						if (transcript.trim()) {
-							noteCaption = (baseText + transcript.trim()).trim();
-						}
-					};
-					speechRec.start();
-				} catch {}
-			}
-		} catch (err: any) {
-			statusMsg = `mic error: ${err?.message || err}`;
-			isRecordingVoice = false;
+			const res = await fetch('/api/auth?action=me', { cache: 'no-store' });
+			const data = (await res.json()) as any;
+			isOwner = Boolean(data.isOwner);
+			authUser = data.user || null;
+			oauthConfigured = data.oauthConfigured || { google: true, github: true };
+		} catch {
+			isOwner = false;
+			authUser = null;
+		} finally {
+			authChecked = true;
 		}
 	}
 
-	async function fetchState() {
+	async function loadDrive(silent = false) {
+		if (!isOwner) return;
+		if (!silent) loading = true;
 		try {
-			const res = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
-			if (!res.ok) return;
-			const data = (await res.json()) as {
-				ok?: boolean;
-				device?: typeof device;
-				drops?: typeof drops;
-			};
+			if (view === 'shares') {
+				const res = await fetch('/cosmo/api?action=shares', { cache: 'no-store' });
+				const data = (await res.json()) as { ok?: boolean; shares?: ShareRow[] };
+				if (data.ok) sharesList = data.shares || [];
+				return;
+			}
+			const params = new URLSearchParams({
+				action: 'list',
+				view,
+				sort: sortBy
+			});
+			if (view === 'drive' && currentFolderId) params.set('folder_id', currentFolderId);
+			if (searchQuery.trim()) params.set('q', searchQuery.trim());
+
+			const res = await fetch(`/cosmo/api?${params}`, { cache: 'no-store' });
+			if (res.status === 401 || res.status === 403) {
+				isOwner = false;
+				return;
+			}
+			const data = (await res.json()) as any;
 			if (data.ok) {
-				if (data.device) device = data.device;
-				drops = data.drops || [];
-				if (!clipboardDirty && data.device?.shared_clipboard !== undefined) {
-					clipboardInput = data.device.shared_clipboard;
+				breadcrumbs = data.breadcrumbs || [];
+				folders = data.folders || [];
+				files = data.files || [];
+				allFolders = data.all_folders || [];
+				if (data.storage) storage = data.storage;
+				if (data.device) {
+					device = data.device;
+					if (!clipboardDirty && typeof data.device.shared_clipboard === 'string') {
+						clipboardText = data.device.shared_clipboard;
+					}
 				}
 			}
 		} catch {
-			// ignore
+			if (!silent) showToast('Failed to load drive', 'err');
+		} finally {
+			if (!silent) loading = false;
+		}
+	}
+
+	async function afterAuthChange() {
+		await checkAuth();
+		if (isOwner) {
+			await loadDrive();
 		}
 	}
 
 	onMount(() => {
 		try {
 			const saved = localStorage.getItem('peckhamr-theme');
-			applyTheme(saved === 'dark' ? 'dark' : 'light');
-		} catch {
-			applyTheme('light');
+			theme = saved === 'dark' ? 'dark' : 'light';
+		} catch {}
+		const urlPair = page.url.searchParams.get('pair');
+		if (urlPair) {
+			incomingPairCode = urlPair.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 		}
-		fetchState();
-		const timer = setInterval(fetchState, 3500);
-		return () => clearInterval(timer);
+		void (async () => {
+			await checkAuth();
+			if (isOwner) await loadDrive();
+		})();
+
+		const poll = setInterval(() => {
+			if (isOwner && !uploading) void loadDrive(true);
+		}, 12000);
+		return () => clearInterval(poll);
 	});
 
-	function formatBytes(bytes: number): string {
-		if (!bytes || bytes <= 0) return '0 B';
-		if (bytes < 1024) return `${bytes} B`;
-		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-		return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+	function switchView(nextView: typeof view) {
+		view = nextView;
+		searchQuery = '';
+		if (nextView === 'drive') currentFolderId = '';
+		mobileNavOpen = false;
+		void loadDrive();
 	}
 
-	function formatTimeAgo(ts: number): string {
-		if (!ts) return 'never';
-		const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-		if (diffSec < 10) return 'now';
-		if (diffSec < 60) return `${diffSec}s`;
-		if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
-		if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
-		return new Date(ts).toLocaleDateString();
+	function openFolder(folderId: string) {
+		view = 'drive';
+		searchQuery = '';
+		currentFolderId = folderId;
+		void loadDrive();
 	}
 
-	async function compressImageIfNeeded(
-		file: File
-	): Promise<{ b64: string; mime: string; size: number; name: string }> {
-		const isImage = file.type.startsWith('image/') && !file.type.includes('svg');
-		if (!isImage) {
-			const buf = await file.arrayBuffer();
-			const bytes = new Uint8Array(buf);
-			let bin = '';
-			const chunk = 0x8000;
-			for (let i = 0; i < bytes.length; i += chunk) {
-				bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-			}
-			return {
-				b64: btoa(bin),
-				mime: file.type || 'application/octet-stream',
-				size: buf.byteLength,
-				name: file.name
-			};
-		}
+	function onSearchInput() {
+		if (searchDebounce) clearTimeout(searchDebounce);
+		searchDebounce = setTimeout(() => void loadDrive(), 220);
+	}
 
-		return new Promise((resolve) => {
-			const url = URL.createObjectURL(file);
-			const img = new Image();
-			img.onload = () => {
-				URL.revokeObjectURL(url);
-				const maxDim = 2200;
-				let w = img.naturalWidth || img.width;
-				let h = img.naturalHeight || img.height;
-				if (w > maxDim || h > maxDim) {
-					const scale = maxDim / Math.max(w, h);
-					w = Math.round(w * scale);
-					h = Math.round(h * scale);
-				}
-				const canvas = document.createElement('canvas');
-				canvas.width = w;
-				canvas.height = h;
-				const ctx = canvas.getContext('2d');
-				if (ctx) {
-					ctx.drawImage(img, 0, 0, w, h);
-					const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-					const b64 = dataUrl.split(',')[1] || '';
-					const approxBytes = Math.floor((b64.length * 3) / 4);
-					const cleanName = file.name.replace(/\.(heic|heif|png|webp)$/i, '.jpg');
-					resolve({
-						b64,
-						mime: 'image/jpeg',
-						size: approxBytes,
-						name: cleanName
-					});
-				} else {
-					resolve({ b64: '', mime: file.type, size: file.size, name: file.name });
-				}
-			};
-			img.onerror = async () => {
-				URL.revokeObjectURL(url);
-				const buf = await file.arrayBuffer();
-				const bytes = new Uint8Array(buf);
-				let bin = '';
-				const chunk = 0x8000;
-				for (let i = 0; i < bytes.length; i += chunk) {
-					bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-				}
-				resolve({
-					b64: btoa(bin),
-					mime: file.type || 'image/jpeg',
-					size: buf.byteLength,
-					name: file.name
-				});
-			};
-			img.src = url;
+	async function approveIncomingPair() {
+		if (!incomingPairCode) return;
+		const res = await fetch('/api/auth', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'pair_approve', code: incomingPairCode })
 		});
+		const data = (await res.json()) as { ok?: boolean; error?: string; device_label?: string };
+		if (data.ok) {
+			showToast(`Approved ${data.device_label || 'device'}!`, 'ok');
+			incomingPairCode = '';
+			try {
+				const u = new URL(window.location.href);
+				u.searchParams.delete('pair');
+				window.history.replaceState({}, '', u.toString());
+			} catch {}
+		} else {
+			showToast(data.error || 'Pairing failed', 'err');
+		}
 	}
 
-	async function handleFiles(fileList: FileList | null) {
+	async function uploadFiles(fileList: FileList | File[] | null) {
 		if (!fileList || fileList.length === 0) return;
+		const list = Array.from(fileList);
 		uploading = true;
-		statusMsg = '';
-		const files = Array.from(fileList);
-
+		let uploadedCount = 0;
 		try {
-			for (let i = 0; i < files.length; i++) {
-				const f = files[i];
-				uploadProgress = `${i + 1}/${files.length}: ${f.name}`;
-				const prepared = await compressImageIfNeeded(f);
-
-				const combinedNotePayload = voiceAudioB64
-					? `${noteCaption.trim()}||voice_b64:${voiceAudioB64}`
-					: noteCaption.trim();
-
-				const res = await fetch(appUrl('cosmo', '/api'), {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						action: 'upload',
-						filename: prepared.name,
-						mime_type: prepared.mime,
-						category: prepared.mime.startsWith('image/') ? 'note_photo' : 'file',
-						course_hint: courseHint,
-						auto_route: autoRoute,
-						note_text: combinedNotePayload,
-						data_b64: prepared.b64,
-						size_bytes: prepared.size
-					})
-				});
-				const out = (await res.json()) as { ok?: boolean; error?: string };
-				if (!out.ok) throw new Error(out.error || 'upload failed');
+			for (let i = 0; i < list.length; i++) {
+				const f = list[i];
+				uploadStatus = `Uploading ${i + 1}/${list.length}: ${f.name}`;
+				const form = new FormData();
+				form.append('file', f, f.name);
+				if (view === 'drive' && currentFolderId) {
+					form.append('folder_id', currentFolderId);
+				}
+				form.append('source_device', 'web');
+				const res = await fetch('/cosmo/api', { method: 'POST', body: form });
+				const data = (await res.json()) as { ok?: boolean; error?: string };
+				if (!data.ok) throw new Error(data.error || `Failed to upload ${f.name}`);
+				uploadedCount++;
 			}
-
-			noteCaption = '';
-			voiceAudioB64 = '';
-			statusMsg = `uploaded ${files.length} file(s)`;
-			await fetchState();
-		} catch (err: any) {
-			statusMsg = `error: ${err?.message || err}`;
+			showToast(`Uploaded ${uploadedCount} file(s)`, 'ok');
+			if (view !== 'drive') view = 'drive';
+			await loadDrive();
+		} catch (e: any) {
+			showToast(e?.message || 'Upload failed', 'err');
 		} finally {
 			uploading = false;
-			uploadProgress = '';
+			uploadStatus = '';
 			if (fileInputEl) fileInputEl.value = '';
-			if (cameraInputEl) cameraInputEl.value = '';
 		}
 	}
 
-	async function sendClipboard() {
+	async function createFolder() {
+		const name = newFolderName.trim();
+		if (!name) return;
+		const res = await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				action: 'create_folder',
+				name,
+				parent_id: view === 'drive' ? currentFolderId : ''
+			})
+		});
+		const data = (await res.json()) as { ok?: boolean; error?: string };
+		if (data.ok) {
+			newFolderName = '';
+			newFolderModalOpen = false;
+			if (view !== 'drive') view = 'drive';
+			showToast(`Created folder "${name}"`, 'ok');
+			await loadDrive();
+		} else {
+			showToast(data.error || 'Could not create folder', 'err');
+		}
+	}
+
+	async function toggleStar(type: 'file' | 'folder', id: string, current: number) {
+		await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'star', target_type: type, id, starred: !current })
+		});
+		await loadDrive(true);
+	}
+
+	async function trashItem(type: 'file' | 'folder', id: string, name: string) {
+		await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'trash', target_type: type, id })
+		});
+		if (previewFile?.id === id) previewFile = null;
+		showToast(`Moved "${name}" to Trash`, 'info');
+		await loadDrive();
+	}
+
+	async function restoreItem(type: 'file' | 'folder', id: string) {
+		await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'restore', target_type: type, id })
+		});
+		showToast('Restored from Trash', 'ok');
+		await loadDrive();
+	}
+
+	async function deleteForever(type: 'file' | 'folder', id: string, name: string) {
+		if (!confirm(`Permanently delete "${name}"? This cannot be undone.`)) return;
+		await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'delete_forever', target_type: type, id })
+		});
+		showToast(`Deleted "${name}"`, 'ok');
+		await loadDrive();
+	}
+
+	async function emptyTrash() {
+		if (!confirm('Permanently delete all items in Trash?')) return;
+		await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'empty_trash' })
+		});
+		showToast('Trash emptied', 'ok');
+		await loadDrive();
+	}
+
+	function openRename(type: 'file' | 'folder', id: string, name: string) {
+		renameTarget = { type, id, name };
+		renameInput = name;
+	}
+
+	async function submitRename() {
+		if (!renameTarget || !renameInput.trim()) return;
+		const res = await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				action: 'rename',
+				target_type: renameTarget.type,
+				id: renameTarget.id,
+				name: renameInput.trim()
+			})
+		});
+		const data = (await res.json()) as { ok?: boolean; error?: string };
+		if (data.ok) {
+			if (previewFile && renameTarget.type === 'file' && previewFile.id === renameTarget.id) {
+				previewFile = { ...previewFile, name: renameInput.trim() };
+			}
+			renameTarget = null;
+			showToast('Renamed', 'ok');
+			await loadDrive();
+		} else {
+			showToast(data.error || 'Rename failed', 'err');
+		}
+	}
+
+	function openMove(type: 'file' | 'folder', id: string, name: string, currentParent: string) {
+		moveTarget = { type, id, name, currentParent };
+		moveDestFolderId = currentParent;
+	}
+
+	async function submitMove() {
+		if (!moveTarget) return;
+		const res = await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				action: 'move',
+				target_type: moveTarget.type,
+				id: moveTarget.id,
+				target_folder_id: moveDestFolderId
+			})
+		});
+		const data = (await res.json()) as { ok?: boolean; error?: string };
+		if (data.ok) {
+			moveTarget = null;
+			showToast('Moved', 'ok');
+			await loadDrive();
+		} else {
+			showToast(data.error || 'Move failed', 'err');
+		}
+	}
+
+	function openShare(type: 'file' | 'folder', id: string, name: string, existingToken?: string) {
+		shareTarget = { type, id, name, existingToken };
+		shareExpiryHours = 0;
+		shareCreatedUrl = existingToken ? `${window.location.origin}/cosmo/s/${existingToken}` : '';
+	}
+
+	async function createShareLink() {
+		if (!shareTarget) return;
+		shareBusy = true;
 		try {
-			const res = await fetch(appUrl('cosmo', '/api'), {
+			const res = await fetch('/cosmo/api', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					action: 'clipboard',
-					text: clipboardInput,
-					source: 'web_device'
+					action: 'create_share',
+					target_type: shareTarget.type,
+					target_id: shareTarget.id,
+					label: shareTarget.name,
+					expires_in_hours: shareExpiryHours,
+					force_new: shareExpiryHours > 0
 				})
 			});
-			const data = (await res.json()) as { ok?: boolean };
-			if (data.ok) {
-				clipboardDirty = false;
-				statusMsg = 'clipboard pushed';
-				await fetchState();
+			const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
+			if (data.ok && data.token) {
+				shareCreatedUrl = `${window.location.origin}/cosmo/s/${data.token}`;
+				shareTarget = { ...shareTarget, existingToken: data.token };
+				try {
+					await navigator.clipboard.writeText(shareCreatedUrl);
+					showToast('Share link copied to clipboard', 'ok');
+				} catch {
+					showToast('Share link created', 'ok');
+				}
+				await loadDrive(true);
+			} else {
+				showToast(data.error || 'Could not create share link', 'err');
 			}
-		} catch (err: any) {
-			statusMsg = `error: ${err?.message || err}`;
+		} finally {
+			shareBusy = false;
 		}
 	}
 
-	async function copySharedClipboard() {
-		try {
-			await navigator.clipboard.writeText(clipboardInput || '');
-			statusMsg = 'copied';
-		} catch {
-			statusMsg = 'copy failed';
-		}
-	}
-
-	async function deleteDrop(id: string) {
-		await fetch(appUrl('cosmo', '/api'), {
+	async function revokeShare(token: string) {
+		await fetch('/cosmo/api', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'delete', id })
+			body: JSON.stringify({ action: 'revoke_share', token })
 		});
-		await fetchState();
+		if (shareTarget?.existingToken === token) {
+			shareCreatedUrl = '';
+			shareTarget = { ...shareTarget, existingToken: '' };
+		}
+		showToast('Share link revoked', 'info');
+		await loadDrive();
 	}
+
+	function isTextLike(mime: string, name: string): boolean {
+		return (
+			mime.startsWith('text/') ||
+			mime === 'application/json' ||
+			/\.(md|txt|json|py|ts|js|nix|sh|yaml|yml|toml|tex|csv|css|html|svelte|rs|c|cpp|h|log)$/i.test(name)
+		);
+	}
+
+	async function openPreview(file: DriveFile) {
+		previewFile = file;
+		previewText = '';
+		if (file.size_bytes <= 300_000 && isTextLike(file.mime_type, file.name)) {
+			previewLoading = true;
+			try {
+				const res = await fetch(`/cosmo/api?action=download&id=${encodeURIComponent(file.id)}`);
+				if (res.ok) previewText = await res.text();
+			} finally {
+				previewLoading = false;
+			}
+		}
+	}
+
+	async function pushClipboard() {
+		const res = await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'clipboard', text: clipboardText, source: 'web_device' })
+		});
+		const data = (await res.json()) as { ok?: boolean };
+		if (data.ok) {
+			clipboardDirty = false;
+			showToast('Clipboard synced across devices', 'ok');
+		}
+	}
+
+	async function copyClipboard() {
+		try {
+			await navigator.clipboard.writeText(clipboardText);
+			showToast('Copied to clipboard', 'ok');
+		} catch {
+			showToast('Copy failed', 'err');
+		}
+	}
+
+	function fmtBytes(b: number): string {
+		if (!b || b <= 0) return '0 B';
+		if (b < 1024) return `${b} B`;
+		if (b < 1024 ** 2) return `${(b / 1024).toFixed(1)} KB`;
+		if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(2)} MB`;
+		return `${(b / 1024 ** 3).toFixed(2)} GB`;
+	}
+
+	function fmtTime(ts: number): string {
+		if (!ts) return '—';
+		const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+		if (diff < 60) return 'just now';
+		if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+		if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+		return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+	}
+
+	function fileIcon(mime: string, name: string): string {
+		if (mime.startsWith('image/')) return 'IMG';
+		if (mime.startsWith('video/')) return 'VID';
+		if (mime.startsWith('audio/')) return 'AUD';
+		if (mime === 'application/pdf') return 'PDF';
+		if (/\.(zip|tar|gz|xz|7z|rar)$/i.test(name)) return 'ZIP';
+		if (/\.(py|ts|js|rs|c|cpp|nix|sh|svelte|json|toml|yaml)$/i.test(name)) return 'CODE';
+		if (/\.(md|txt|tex|doc|docx)$/i.test(name)) return 'DOC';
+		return 'FILE';
+	}
+
+	const storagePct = $derived(
+		Math.min(100, Math.max(storage.used_bytes > 0 ? 1 : 0, (storage.used_bytes / storage.quota_bytes) * 100))
+	);
 </script>
 
 <svelte:head>
-	<title>cosmo</title>
+	<title>cosmo drive — peckhamr.com</title>
 </svelte:head>
 
-<div class="wrap">
+<div
+	class="drive-root"
+	role="region"
+	aria-label="Cosmo Drive workspace"
+	ondragover={(e) => {
+		if (!isOwner) return;
+		e.preventDefault();
+		dragActive = true;
+	}}
+	ondragleave={(e) => {
+		if (e.currentTarget === e.target) dragActive = false;
+	}}
+	ondrop={(e) => {
+		e.preventDefault();
+		dragActive = false;
+		if (isOwner && e.dataTransfer?.files?.length) {
+			void uploadFiles(e.dataTransfer.files);
+		}
+	}}
+>
+	<!-- Top Navbar -->
 	<header class="topbar">
-		<div class="left">
+		<div class="tb-left">
+			{#if isOwner}
+				<button
+					type="button"
+					class="mobile-menu-btn"
+					onclick={() => (mobileNavOpen = !mobileNavOpen)}
+					aria-label="Toggle drive sidebar"
+				>
+					☰
+				</button>
+			{/if}
 			<a href={appUrl('home', '/', page.url)} class="brand">peckhamr.com</a>
 			<span class="sep">/</span>
 			<span class="current">cosmo</span>
-			<span class="sep">/</span>
-			<a href={appUrl('media', '/', page.url)} class="brand">media</a>
-			<span class="sep">/</span>
-			<a href={appUrl('notes', '/', page.url)} class="brand">notes</a>
+			<span class="sep hide-sm">/</span>
+			<a href={appUrl('notes', '/', page.url)} class="brand hide-sm">notes</a>
+			<span class="sep hide-sm">/</span>
+			<a href={appUrl('media', '/', page.url)} class="brand hide-sm">media</a>
 		</div>
-		<div class="right">
-			{#if statusMsg}
-				<span class="msg">{statusMsg}</span>
+
+		{#if isOwner}
+			<div class="tb-search">
+				<input
+					type="search"
+					placeholder="Search Drive files & folders…"
+					bind:value={searchQuery}
+					oninput={onSearchInput}
+				/>
+			</div>
+		{/if}
+
+		<div class="tb-right">
+			{#if isOwner}
+				<button
+					type="button"
+					class="pill-btn"
+					onclick={() => {
+						accountsModalTab = 'pair';
+						accountsModalOpen = true;
+					}}
+					title="Link Google accounts, pair new devices, or manage API tokens"
+				>
+					{authUser?.username || 'Account'} · Devices
+				</button>
 			{/if}
-			<span class="status" class:online={device.online}>
-				<span class="dot"></span>
-				{device.hostname}: {device.online ? 'online' : `offline (${formatTimeAgo(device.last_heartbeat)})`}
-			</span>
-			{#if device.tunnel_url && device.online}
-				<a class="link" href="{device.tunnel_url}/mobile" target="_blank">tunnel</a>
-			{/if}
-			<button
-				type="button"
-				class="theme-btn"
-				onclick={toggleTheme}
-				aria-label="Toggle color theme"
-				title={theme === 'light' ? 'Switch to Monokai Pro Dark' : 'Switch to Monokai Pro Light'}
-			>
-				<span class="theme-icon">{theme === 'light' ? '☾' : '☀'}</span>
-				<span class="theme-label">{theme === 'light' ? 'Dark' : 'Light'}</span>
+			<button type="button" class="icon-btn" onclick={toggleTheme} title="Toggle light/dark theme">
+				{theme === 'dark' ? '☀' : '☾'}
 			</button>
 		</div>
 	</header>
 
-	<div class="grid">
-		<section class="panel">
-			<div class="panel-head">
-				<span>upload</span>
-				<div class="inline-opts">
-					<select bind:value={courseHint} aria-label="course">
-						<option value="auto">class: auto</option>
-						<option value="stats">stats</option>
-						<option value="quantum">quantum</option>
-						<option value="physics">physics</option>
-						<option value="german">german</option>
-					</select>
-					<label class="chk">
-						<input type="checkbox" bind:checked={autoRoute} />
-						<span>route</span>
-					</label>
+	{#if !authChecked}
+		<div class="loading-center">Checking session…</div>
+	{:else if !isOwner}
+		<DriveAuthGate
+			nextPath={incomingPairCode ? `/cosmo?pair=${incomingPairCode}` : '/cosmo'}
+			deniedEmail={authUser?.email || authUser?.username || ''}
+			{oauthConfigured}
+			onAuthenticated={afterAuthChange}
+		/>
+	{:else}
+		<div class="workspace">
+			<!-- Left Drive Sidebar -->
+			<aside class="sidebar" class:open={mobileNavOpen}>
+				<div class="new-actions">
+					<button type="button" class="btn-upload" onclick={() => fileInputEl?.click()} disabled={uploading}>
+						+ Upload Files
+					</button>
+					<button
+						type="button"
+						class="btn-new-folder"
+						onclick={() => {
+							newFolderName = '';
+							newFolderModalOpen = true;
+						}}
+					>
+						+ Folder
+					</button>
 				</div>
-			</div>
-
-			<input
-				type="file"
-				accept="image/*"
-				capture="environment"
-				style="display:none"
-				bind:this={cameraInputEl}
-				onchange={(e) => handleFiles((e.currentTarget as HTMLInputElement).files)}
-			/>
-			<input
-				type="file"
-				accept="image/*,application/pdf,.wav,.mp3,.m4a,.tex,.md,.txt,.zip"
-				multiple
-				style="display:none"
-				bind:this={fileInputEl}
-				onchange={(e) => handleFiles((e.currentTarget as HTMLInputElement).files)}
-			/>
-
-			<div
-				class="drop"
-				class:drag={dragActive}
-				role="button"
-				tabindex="0"
-				ondragover={(e) => {
-					e.preventDefault();
-					dragActive = true;
-				}}
-				ondragleave={() => (dragActive = false)}
-				ondrop={(e) => {
-					e.preventDefault();
-					dragActive = false;
-					handleFiles(e.dataTransfer?.files || null);
-				}}
-				onclick={() => fileInputEl?.click()}
-				onkeydown={(e) => e.key === 'Enter' && fileInputEl?.click()}
-			>
-				{uploading ? uploadProgress || 'uploading...' : 'drop files or click to select'}
-			</div>
-
-			<div class="row">
 				<input
-					type="text"
-					class="input"
-					placeholder={voiceAudioB64 ? 'voice attached (optional text)' : 'hint / topic (optional)'}
-					bind:value={noteCaption}
+					bind:this={fileInputEl}
+					type="file"
+					multiple
+					hidden
+					onchange={(e) => uploadFiles((e.currentTarget as HTMLInputElement).files)}
 				/>
-				<button
-					type="button"
-					class="btn"
-					class:rec={isRecordingVoice}
-					class:has-voice={!isRecordingVoice && !!voiceAudioB64}
-					disabled={uploading}
-					onclick={toggleVoiceHint}
-				>
-					{isRecordingVoice ? `stop (${voiceSeconds}s)` : voiceAudioB64 ? 'voice*' : 'voice'}
-				</button>
-				<button type="button" class="btn accent" disabled={uploading} onclick={() => cameraInputEl?.click()}>
-					camera
-				</button>
-				<button type="button" class="btn" disabled={uploading} onclick={() => fileInputEl?.click()}>
-					files
-				</button>
-			</div>
-		</section>
 
-		<section class="panel">
-			<div class="panel-head">
-				<span>clipboard</span>
-				<span class="muted">
-					{device.clipboard_updated_at ? formatTimeAgo(device.clipboard_updated_at) : ''}
-				</span>
-			</div>
-
-			<textarea
-				class="textarea"
-				placeholder="shared text / url"
-				bind:value={clipboardInput}
-				oninput={() => (clipboardDirty = true)}
-			></textarea>
-
-			<div class="row">
-				<button type="button" class="btn accent" onclick={sendClipboard}>push</button>
-				<button type="button" class="btn" onclick={copySharedClipboard}>copy</button>
-			</div>
-		</section>
-	</div>
-
-	<section class="panel">
-		<div class="panel-head">
-			<span>queue ({drops.length})</span>
-			<button type="button" class="btn-link" onclick={fetchState}>refresh</button>
-		</div>
-
-		{#if drops.length === 0}
-			<div class="empty">empty</div>
-		{:else}
-			<div class="table">
-				{#each drops as d (d.id)}
-					<div class="trow">
-						<a
-							class="fname"
-							href={appUrl('cosmo', `/api?action=download&id=${encodeURIComponent(d.id)}`, page.url)}
-							target="_blank"
-						>
-							{d.filename}
-						</a>
-						<span class="tag" class:ok={d.status === 'routed'} class:sync={d.status === 'synced'}>
-							{d.status}
-						</span>
-						{#if d.routed_to}
-							<span class="path">{d.routed_to}</span>
-						{:else if d.badge}
-							<span class="path">{d.badge}</span>
+				<nav class="nav-list">
+					<button type="button" class:active={view === 'drive'} onclick={() => switchView('drive')}>
+						<span>My Drive</span>
+						<span class="badge">{storage.file_count}</span>
+					</button>
+					<button type="button" class:active={view === 'recent'} onclick={() => switchView('recent')}>
+						<span>Recent</span>
+					</button>
+					<button type="button" class:active={view === 'starred'} onclick={() => switchView('starred')}>
+						<span>Starred</span>
+					</button>
+					<button type="button" class:active={view === 'shares'} onclick={() => switchView('shares')}>
+						<span>Shared Links</span>
+					</button>
+					<button type="button" class:active={view === 'trash'} onclick={() => switchView('trash')}>
+						<span>Trash</span>
+						{#if storage.trash_count > 0}
+							<span class="badge warn">{storage.trash_count}</span>
 						{/if}
-						<span class="meta">{formatBytes(d.size_bytes)} · {formatTimeAgo(d.created_at)}</span>
-						<button type="button" class="del" onclick={() => deleteDrop(d.id)}>del</button>
+					</button>
+				</nav>
+
+				<!-- Storage Meter -->
+				<div class="side-card">
+					<div class="side-card-head">
+						<span>R2 Storage</span>
+						<span>{fmtBytes(storage.used_bytes)} / 10 GB</span>
 					</div>
-				{/each}
-			</div>
-		{/if}
-	</section>
+					<div class="meter-track">
+						<div class="meter-fill" style="width: {storagePct}%"></div>
+					</div>
+				</div>
+
+				<!-- Cross-Device Shared Clipboard & Laptop Status -->
+				<div class="side-card">
+					<div class="side-card-head">
+						<span>Clipboard</span>
+						<span class="dev-pill" class:online={device.online}>
+							<span class="dot"></span>
+							{device.hostname}
+						</span>
+					</div>
+					<textarea
+						class="clip-area"
+						rows="3"
+						placeholder="Paste text to sync across devices…"
+						bind:value={clipboardText}
+						oninput={() => (clipboardDirty = true)}
+					></textarea>
+					<div class="clip-btns">
+						<button type="button" class="sm-btn primary" onclick={pushClipboard}>Push</button>
+						<button type="button" class="sm-btn" onclick={copyClipboard}>Copy</button>
+					</div>
+				</div>
+
+				<div class="side-foot-links">
+					<a href="/notes">Handwritten note upload moved to /notes →</a>
+				</div>
+			</aside>
+
+			<!-- Main Drive Surface -->
+			<main class="content">
+				{#if incomingPairCode}
+					<div class="pair-banner">
+						<div>
+							<strong>Pair new device?</strong> Code <code>{incomingPairCode.slice(0, 3)}-{incomingPairCode.slice(3)}</code> is waiting for your approval.
+						</div>
+						<div class="pair-banner-acts">
+							<button type="button" class="sm-btn primary" onclick={approveIncomingPair}>
+								Approve Device
+							</button>
+							<button type="button" class="sm-btn" onclick={() => (incomingPairCode = '')}>
+								Dismiss
+							</button>
+						</div>
+					</div>
+				{/if}
+
+				{#if uploading && uploadStatus}
+					<div class="upload-bar">{uploadStatus}</div>
+				{/if}
+
+				{#if toast}
+					<div class="toast {toastKind}">{toast}</div>
+				{/if}
+
+				<!-- Content Toolbar -->
+				<div class="toolbar">
+					<div class="crumbs">
+						{#if searchQuery.trim()}
+							<span class="crumb-title">Search: "{searchQuery.trim()}"</span>
+						{:else if view === 'drive'}
+							<button type="button" class="crumb-btn" onclick={() => openFolder('')}>My Drive</button>
+							{#each breadcrumbs as c}
+								<span class="crumb-sep">›</span>
+								<button type="button" class="crumb-btn" onclick={() => openFolder(c.id)}>{c.name}</button>
+							{/each}
+						{:else if view === 'recent'}
+							<span class="crumb-title">Recent Files</span>
+						{:else if view === 'starred'}
+							<span class="crumb-title">Starred</span>
+						{:else if view === 'shares'}
+							<span class="crumb-title">Active Share Links</span>
+						{:else if view === 'trash'}
+							<span class="crumb-title">Trash</span>
+							{#if folders.length > 0 || files.length > 0}
+								<button type="button" class="sm-btn danger" onclick={emptyTrash}>Empty Trash</button>
+							{/if}
+						{/if}
+					</div>
+
+					{#if view !== 'shares'}
+						<div class="tb-controls">
+							<select bind:value={sortBy} onchange={() => loadDrive()} aria-label="Sort files">
+								<option value="updated">Sort: Modified</option>
+								<option value="name">Sort: Name</option>
+								<option value="size">Sort: Size</option>
+							</select>
+							<div class="seg">
+								<button type="button" class:active={layout === 'grid'} onclick={() => (layout = 'grid')}>
+									Grid
+								</button>
+								<button type="button" class:active={layout === 'list'} onclick={() => (layout = 'list')}>
+									List
+								</button>
+							</div>
+						</div>
+					{/if}
+				</div>
+
+				{#if loading}
+					<div class="empty-box">Loading…</div>
+				{:else if view === 'shares'}
+					{#if sharesList.length === 0}
+						<div class="empty-box">
+							No active share links. Click <strong>Share</strong> on any file or folder to generate a link.
+						</div>
+					{:else}
+						<div class="table-list">
+							{#each sharesList as s}
+								<div class="list-row">
+									<div class="lr-main">
+										<span class="type-tag">{s.target_type.toUpperCase()}</span>
+										<strong>{s.label || s.target_id}</strong>
+										<a class="share-url" href={`/cosmo/s/${s.token}`} target="_blank">
+											/cosmo/s/{s.token}
+										</a>
+									</div>
+									<div class="lr-meta">
+										<span>{s.download_count} dl</span>
+										<span>{s.expires_at ? `exp ${fmtTime(s.expires_at)}` : 'no expiry'}</span>
+										<button
+											type="button"
+											class="sm-btn"
+											onclick={async () => {
+												await navigator.clipboard.writeText(`${window.location.origin}/cosmo/s/${s.token}`);
+												showToast('Copied share URL', 'ok');
+											}}
+										>
+											Copy
+										</button>
+										<button type="button" class="sm-btn danger" onclick={() => revokeShare(s.token)}>
+											Revoke
+										</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				{:else if folders.length === 0 && files.length === 0}
+					<div class="empty-box drop-hint">
+						<p>
+							{#if view === 'trash'}
+								Trash is empty.
+							{:else if searchQuery.trim()}
+								No files or folders match "{searchQuery.trim()}".
+							{:else}
+								Drop files anywhere here or click <strong>+ Upload Files</strong> to store in Cloudflare R2.
+							{/if}
+						</p>
+						{#if view === 'drive' && !searchQuery.trim()}
+							<button type="button" class="btn-upload inline" onclick={() => fileInputEl?.click()}>
+								Upload Files
+							</button>
+						{/if}
+					</div>
+				{:else}
+					<!-- Folders -->
+					{#if folders.length > 0}
+						<div class="section-label">Folders</div>
+						<div class="folder-grid">
+							{#each folders as f (f.id)}
+								<div class="folder-card">
+									<button
+										type="button"
+										class="folder-open"
+										onclick={() => (view === 'trash' ? null : openFolder(f.id))}
+									>
+										<span class="fld-icon">📁</span>
+										<span class="fld-name">{f.name}</span>
+										{#if f.share_token}<span class="shared-dot" title="Shared via link">🔗</span>{/if}
+									</button>
+									<div class="card-acts">
+										{#if view === 'trash'}
+											<button type="button" class="act-btn" onclick={() => restoreItem('folder', f.id)}>
+												Restore
+											</button>
+											<button
+												type="button"
+												class="act-btn danger"
+												onclick={() => deleteForever('folder', f.id, f.name)}
+											>
+												Delete
+											</button>
+										{:else}
+											<button
+												type="button"
+												class="act-btn"
+												class:starred={f.starred === 1}
+												onclick={() => toggleStar('folder', f.id, f.starred)}
+												title="Star"
+											>
+												{f.starred ? '★' : '☆'}
+											</button>
+											<button
+												type="button"
+												class="act-btn"
+												onclick={() => openShare('folder', f.id, f.name, f.share_token)}
+												title="Share link"
+											>
+												Share
+											</button>
+											<button
+												type="button"
+												class="act-btn"
+												onclick={() => openRename('folder', f.id, f.name)}
+											>
+												Rename
+											</button>
+											<button
+												type="button"
+												class="act-btn"
+												onclick={() => openMove('folder', f.id, f.name, f.parent_id)}
+											>
+												Move
+											</button>
+											<button
+												type="button"
+												class="act-btn danger"
+												onclick={() => trashItem('folder', f.id, f.name)}
+											>
+												Trash
+											</button>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+
+					<!-- Files -->
+					{#if files.length > 0}
+						<div class="section-label">Files</div>
+						{#if layout === 'grid'}
+							<div class="file-grid">
+								{#each files as f (f.id)}
+									<div class="file-card">
+										<button type="button" class="file-thumb" onclick={() => openPreview(f)}>
+											{#if f.mime_type.startsWith('image/')}
+												<img
+													src={`/cosmo/api?action=download&id=${encodeURIComponent(f.id)}`}
+													alt={f.name}
+													loading="lazy"
+												/>
+											{:else}
+												<span class="file-glyph">{fileIcon(f.mime_type, f.name)}</span>
+											{/if}
+										</button>
+										<div class="file-info">
+											<button type="button" class="file-name" onclick={() => openPreview(f)}>
+												{f.name}
+											</button>
+											<div class="file-meta">
+												<span>{fmtBytes(f.size_bytes)}</span>
+												<span>·</span>
+												<span>{fmtTime(f.updated_at)}</span>
+												{#if f.share_token}<span title="Shared link active">· 🔗</span>{/if}
+											</div>
+										</div>
+										<div class="card-acts">
+											{#if view === 'trash'}
+												<button type="button" class="act-btn" onclick={() => restoreItem('file', f.id)}>
+													Restore
+												</button>
+												<button
+													type="button"
+													class="act-btn danger"
+													onclick={() => deleteForever('file', f.id, f.name)}
+												>
+													Delete
+												</button>
+											{:else}
+												<button
+													type="button"
+													class="act-btn"
+													class:starred={f.starred === 1}
+													onclick={() => toggleStar('file', f.id, f.starred)}
+												>
+													{f.starred ? '★' : '☆'}
+												</button>
+												<a
+													class="act-btn"
+													href={`/cosmo/api?action=download&id=${encodeURIComponent(f.id)}&download=1`}
+													download={f.name}
+												>
+													DL
+												</a>
+												<button
+													type="button"
+													class="act-btn"
+													onclick={() => openShare('file', f.id, f.name, f.share_token)}
+												>
+													Share
+												</button>
+												<button
+													type="button"
+													class="act-btn"
+													onclick={() => openMove('file', f.id, f.name, f.folder_id)}
+												>
+													Move
+												</button>
+												<button
+													type="button"
+													class="act-btn"
+													onclick={() => openRename('file', f.id, f.name)}
+												>
+													Ren
+												</button>
+												<button
+													type="button"
+													class="act-btn danger"
+													onclick={() => trashItem('file', f.id, f.name)}
+												>
+													×
+												</button>
+											{/if}
+										</div>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<div class="table-list">
+								{#each files as f (f.id)}
+									<div class="list-row">
+										<button type="button" class="lr-main click" onclick={() => openPreview(f)}>
+											<span class="type-tag">{fileIcon(f.mime_type, f.name)}</span>
+											<strong>{f.name}</strong>
+											{#if f.share_token}<span title="Shared">🔗</span>{/if}
+										</button>
+										<div class="lr-meta">
+											<span>{fmtBytes(f.size_bytes)}</span>
+											<span>{fmtTime(f.updated_at)}</span>
+											{#if view === 'trash'}
+												<button type="button" class="sm-btn" onclick={() => restoreItem('file', f.id)}>
+													Restore
+												</button>
+												<button
+													type="button"
+													class="sm-btn danger"
+													onclick={() => deleteForever('file', f.id, f.name)}
+												>
+													Delete
+												</button>
+											{:else}
+												<button
+													type="button"
+													class="sm-btn"
+													onclick={() => toggleStar('file', f.id, f.starred)}
+												>
+													{f.starred ? '★' : '☆'}
+												</button>
+												<a
+													class="sm-btn"
+													href={`/cosmo/api?action=download&id=${encodeURIComponent(f.id)}&download=1`}
+													download={f.name}
+												>
+													DL
+												</a>
+												<button
+													type="button"
+													class="sm-btn"
+													onclick={() => openShare('file', f.id, f.name, f.share_token)}
+												>
+													Share
+												</button>
+												<button
+													type="button"
+													class="sm-btn"
+													onclick={() => openMove('file', f.id, f.name, f.folder_id)}
+												>
+													Move
+												</button>
+												<button
+													type="button"
+													class="sm-btn"
+													onclick={() => openRename('file', f.id, f.name)}
+												>
+													Rename
+												</button>
+												<button
+													type="button"
+													class="sm-btn danger"
+													onclick={() => trashItem('file', f.id, f.name)}
+												>
+													Trash
+												</button>
+											{/if}
+										</div>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					{/if}
+				{/if}
+			</main>
+		</div>
+	{/if}
+
+	{#if dragActive}
+		<div class="drop-overlay">Drop files to upload to Cosmo Drive</div>
+	{/if}
 </div>
 
+<!-- Accounts, Multi-Google & Device Pairing Modal -->
+<AccountDevicesModal
+	open={accountsModalOpen}
+	initialTab={accountsModalTab}
+	initialPairCode={incomingPairCode}
+	onClose={() => (accountsModalOpen = false)}
+	onSignedOut={afterAuthChange}
+/>
+
+<!-- File Preview Modal -->
+{#if previewFile}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="modal-bg" onclick={() => (previewFile = null)}>
+		<div class="preview-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+			<div class="pd-head">
+				<div class="pd-title">
+					<strong>{previewFile.name}</strong>
+					<span>{fmtBytes(previewFile.size_bytes)} · {previewFile.mime_type}</span>
+				</div>
+				<div class="pd-acts">
+					<button
+						type="button"
+						class="sm-btn"
+						onclick={() => previewFile && openShare('file', previewFile.id, previewFile.name, previewFile.share_token)}
+					>
+						Share
+					</button>
+					<a
+						class="sm-btn primary"
+						href={`/cosmo/api?action=download&id=${encodeURIComponent(previewFile.id)}&download=1`}
+						download={previewFile.name}
+					>
+						Download
+					</a>
+					<button type="button" class="sm-btn" onclick={() => (previewFile = null)}>×</button>
+				</div>
+			</div>
+			<div class="pd-body">
+				{#if previewFile.mime_type.startsWith('image/')}
+					<img src={`/cosmo/api?action=download&id=${encodeURIComponent(previewFile.id)}`} alt={previewFile.name} />
+				{:else if previewFile.mime_type.startsWith('video/')}
+					<!-- svelte-ignore a11y_media_has_caption -->
+					<video src={`/cosmo/api?action=download&id=${encodeURIComponent(previewFile.id)}`} controls></video>
+				{:else if previewFile.mime_type.startsWith('audio/')}
+					<audio src={`/cosmo/api?action=download&id=${encodeURIComponent(previewFile.id)}`} controls></audio>
+				{:else if previewFile.mime_type === 'application/pdf'}
+					<iframe src={`/cosmo/api?action=download&id=${encodeURIComponent(previewFile.id)}`} title={previewFile.name}></iframe>
+				{:else if previewLoading}
+					<div class="empty-box">Loading preview…</div>
+				{:else if previewText}
+					<pre>{previewText}</pre>
+				{:else}
+					<div class="empty-box">No inline preview for this file type. Use Download above.</div>
+				{/if}
+			</div>
+		</div>
+	</div>
+{/if}
+
+<!-- New Folder Modal -->
+{#if newFolderModalOpen}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="modal-bg" onclick={() => (newFolderModalOpen = false)}>
+		<div class="sm-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+			<h3>New Folder</h3>
+			<input
+				type="text"
+				class="d-input"
+				placeholder="Folder name"
+				bind:value={newFolderName}
+				onkeydown={(e) => e.key === 'Enter' && createFolder()}
+			/>
+			<div class="d-foot">
+				<button type="button" class="sm-btn" onclick={() => (newFolderModalOpen = false)}>Cancel</button>
+				<button type="button" class="sm-btn primary" onclick={createFolder}>Create</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
+<!-- Rename Modal -->
+{#if renameTarget}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="modal-bg" onclick={() => (renameTarget = null)}>
+		<div class="sm-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+			<h3>Rename {renameTarget.type}</h3>
+			<input
+				type="text"
+				class="d-input"
+				bind:value={renameInput}
+				onkeydown={(e) => e.key === 'Enter' && submitRename()}
+			/>
+			<div class="d-foot">
+				<button type="button" class="sm-btn" onclick={() => (renameTarget = null)}>Cancel</button>
+				<button type="button" class="sm-btn primary" onclick={submitRename}>Save</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
+<!-- Move Modal -->
+{#if moveTarget}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="modal-bg" onclick={() => (moveTarget = null)}>
+		<div class="sm-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+			<h3>Move "{moveTarget.name}"</h3>
+			<select class="d-input" bind:value={moveDestFolderId}>
+				<option value="">My Drive (root)</option>
+				{#each allFolders as fl}
+					{#if !(moveTarget.type === 'folder' && fl.id === moveTarget.id)}
+						<option value={fl.id}>📁 {fl.name}</option>
+					{/if}
+				{/each}
+			</select>
+			<div class="d-foot">
+				<button type="button" class="sm-btn" onclick={() => (moveTarget = null)}>Cancel</button>
+				<button type="button" class="sm-btn primary" onclick={submitMove}>Move Here</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
+<!-- Share Link Modal -->
+{#if shareTarget}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="modal-bg" onclick={() => (shareTarget = null)}>
+		<div class="sm-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+			<h3>Share "{shareTarget.name}"</h3>
+			<p class="d-desc">Anyone with this link can view & download this {shareTarget.type} without signing in.</p>
+			<select class="d-input" bind:value={shareExpiryHours}>
+				<option value={0}>No expiration</option>
+				<option value={24}>Expires in 24 hours</option>
+				<option value={168}>Expires in 7 days</option>
+				<option value={720}>Expires in 30 days</option>
+			</select>
+			{#if shareCreatedUrl}
+				<div class="share-copy-box">
+					<code>{shareCreatedUrl}</code>
+					<button
+						type="button"
+						class="sm-btn primary"
+						onclick={async () => {
+							await navigator.clipboard.writeText(shareCreatedUrl);
+							showToast('Copied!', 'ok');
+						}}
+					>
+						Copy
+					</button>
+				</div>
+			{/if}
+			<div class="d-foot">
+				{#if shareTarget.existingToken}
+					<button
+						type="button"
+						class="sm-btn danger"
+						onclick={() => shareTarget?.existingToken && revokeShare(shareTarget.existingToken)}
+					>
+						Revoke Link
+					</button>
+				{/if}
+				<div style="flex: 1;"></div>
+				<button type="button" class="sm-btn" onclick={() => (shareTarget = null)}>Close</button>
+				<button type="button" class="sm-btn primary" disabled={shareBusy} onclick={createShareLink}>
+					{shareCreatedUrl ? 'Generate New Link' : 'Create Share Link'}
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
 <style>
-	.wrap {
-		max-width: 56rem;
-		margin: 1.5rem auto 3rem auto;
-		padding: 0 1rem;
-		font-family: var(--mono-font);
-		font-size: 0.85rem;
-		color: var(--mp-text);
+	.drive-root {
+		min-height: 100vh;
 		display: flex;
 		flex-direction: column;
-		gap: 0.85rem;
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		position: relative;
 	}
-
 	.topbar {
 		display: flex;
-		justify-content: space-between;
 		align-items: center;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		padding-bottom: 0.65rem;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.65rem 1.1rem;
+		background: var(--mp-bg-elevated);
 		border-bottom: 1px solid var(--mp-border);
+		position: sticky;
+		top: 0;
+		z-index: 40;
 	}
-
-	.left,
-	.right {
+	.tb-left {
 		display: flex;
 		align-items: center;
-		gap: 0.65rem;
-		flex-wrap: wrap;
+		gap: 0.4rem;
+		font-family: var(--mono-font);
+		font-size: 0.84rem;
+		flex-shrink: 0;
 	}
-
 	.brand {
 		color: var(--mp-text-muted);
-		text-decoration: none;
-		transition: color 0.14s ease;
 	}
 	.brand:hover {
-		color: var(--mp-text);
+		color: var(--mp-accent);
 	}
 	.sep {
 		color: var(--mp-text-faint);
 	}
 	.current {
-		color: var(--mp-text);
-		font-weight: 600;
-	}
-
-	.msg {
-		color: var(--mp-green);
-		font-weight: 500;
-	}
-
-	.status {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.4rem;
-		color: var(--mp-text-muted);
-		background: var(--mp-bg-elevated);
-		border: 1px solid var(--mp-border);
-		padding: 0.2rem 0.55rem;
-		border-radius: 4px;
-		font-size: 0.78rem;
-	}
-	.status.online {
-		color: var(--mp-text);
-		border-color: var(--mp-green);
-	}
-	.dot {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--mp-text-faint);
-	}
-	.status.online .dot {
-		background: var(--mp-green);
-	}
-
-	.link {
-		color: var(--mp-cyan);
-		font-size: 0.78rem;
-	}
-
-	.theme-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.35rem;
-		min-width: 4.5rem;
-		background: var(--mp-bg-elevated);
-		color: var(--mp-text-body);
-		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
-		padding: 0.22rem 0.58rem;
-		font-family: var(--mono-font);
-		font-size: 0.76rem;
-		font-weight: 500;
-		cursor: pointer;
-		transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-	}
-	.theme-btn:hover {
-		background: var(--mp-bg-subtle);
-		color: var(--mp-text);
-		border-color: var(--mp-accent);
-	}
-	.theme-icon {
 		color: var(--mp-accent);
-		font-size: 0.85rem;
-		line-height: 1;
+		font-weight: 700;
 	}
-
-	.grid {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 0.85rem;
+	.mobile-menu-btn {
+		display: none;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-strong);
+		color: var(--mp-text);
+		border-radius: 4px;
+		padding: 0.25rem 0.5rem;
+		cursor: pointer;
 	}
-	@media (max-width: 720px) {
-		.grid {
-			grid-template-columns: 1fr;
-		}
+	.tb-search {
+		flex: 1;
+		max-width: 440px;
 	}
-
-	.panel {
-		background: var(--mp-bg-elevated);
-		border: 1px solid var(--mp-border);
+	.tb-search input {
+		width: 100%;
+		padding: 0.42rem 0.75rem;
 		border-radius: 6px;
-		padding: 0.75rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.6rem;
-	}
-
-	.panel-head {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		font-weight: 600;
-		color: var(--mp-text-muted);
-		font-size: 0.78rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-	}
-
-	.inline-opts {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		text-transform: none;
-		font-weight: 400;
-	}
-
-	select,
-	.input,
-	.textarea {
+		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
 		color: var(--mp-text);
-		border: 1px solid var(--mp-border);
-		border-radius: 4px;
-		padding: 0.35rem 0.55rem;
 		font-family: var(--mono-font);
-		font-size: 0.82rem;
+		font-size: 0.8rem;
 		box-sizing: border-box;
 	}
-	select:focus,
-	.input:focus,
-	.textarea:focus {
-		outline: none;
-		border-color: var(--mp-cyan);
-	}
-
-	.chk {
-		display: inline-flex;
+	.tb-right {
+		display: flex;
 		align-items: center;
-		gap: 0.3rem;
-		font-size: 0.78rem;
-		color: var(--mp-text-muted);
-		cursor: pointer;
+		gap: 0.5rem;
+		flex-shrink: 0;
 	}
-	.chk input {
-		accent-color: var(--mp-green);
-	}
-
-	.drop {
-		border: 1px dashed var(--mp-border-strong);
+	.pill-btn,
+	.icon-btn {
+		padding: 0.38rem 0.7rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
-		border-radius: 4px;
-		padding: 1.35rem 0.75rem;
-		text-align: center;
-		color: var(--mp-text-muted);
+		color: var(--mp-text);
+		font-family: var(--mono-font);
+		font-size: 0.76rem;
 		cursor: pointer;
-		transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
 	}
-	.drop:hover,
-	.drop.drag {
-		border-color: var(--mp-green);
-		color: var(--mp-green);
-		background: var(--mp-bg-subtle);
+	.pill-btn:hover,
+	.icon-btn:hover {
+		border-color: var(--mp-accent);
+		color: var(--mp-accent);
 	}
-
-	.textarea {
-		width: 100%;
-		min-height: 92px;
-		resize: vertical;
+	.loading-center {
+		padding: 4rem 1rem;
+		text-align: center;
+		font-family: var(--mono-font);
+		font-size: 0.88rem;
+		color: var(--mp-text-muted);
 	}
-
-	.row {
+	.workspace {
+		flex: 1;
+		display: flex;
+		min-height: calc(100vh - 53px);
+	}
+	.sidebar {
+		width: 256px;
+		flex-shrink: 0;
+		background: var(--mp-bg-elevated);
+		border-right: 1px solid var(--mp-border);
+		padding: 0.9rem 0.8rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.85rem;
+	}
+	.new-actions {
 		display: flex;
 		gap: 0.45rem;
 	}
-	.row .input {
+	.btn-upload {
 		flex: 1;
-		min-width: 0;
-	}
-
-	.btn {
-		background: var(--mp-bg-subtle);
-		color: var(--mp-text);
-		border: 1px solid var(--mp-border-strong);
-		border-radius: 4px;
-		padding: 0.4rem 0.75rem;
+		padding: 0.58rem 0.75rem;
+		border-radius: 6px;
+		border: none;
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
 		font-family: var(--mono-font);
 		font-size: 0.8rem;
+		font-weight: 700;
 		cursor: pointer;
-		transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 	}
-	.btn:hover {
-		border-color: var(--mp-text-muted);
+	.btn-upload:hover {
+		background: var(--mp-btn-hover);
+		color: var(--mp-btn-hover-fg);
+	}
+	.btn-upload.inline {
+		flex: none;
+		padding: 0.55rem 1.1rem;
+	}
+	.btn-new-folder {
+		padding: 0.58rem 0.65rem;
+		border-radius: 6px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-family: var(--mono-font);
+		font-size: 0.78rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.btn-new-folder:hover {
+		border-color: var(--mp-accent);
+		color: var(--mp-accent);
+	}
+	.nav-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+	}
+	.nav-list button {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0.5rem 0.7rem;
+		border-radius: 5px;
+		border: 1px solid transparent;
+		background: transparent;
+		color: var(--mp-text-body);
+		font-family: var(--mono-font);
+		font-size: 0.82rem;
+		cursor: pointer;
+		text-align: left;
+	}
+	.nav-list button:hover {
 		background: var(--mp-bg-hover);
 	}
-	.btn.accent {
+	.nav-list button.active {
+		background: color-mix(in srgb, var(--mp-accent) 14%, transparent);
+		border-color: color-mix(in srgb, var(--mp-accent) 45%, transparent);
+		color: var(--mp-accent);
+		font-weight: 700;
+	}
+	.badge {
+		font-size: 0.7rem;
+		padding: 0.08rem 0.4rem;
+		border-radius: 99px;
+		background: var(--mp-bg-subtle);
+		color: var(--mp-text-muted);
+	}
+	.badge.warn {
+		color: var(--mp-orange);
+	}
+	.side-card {
+		padding: 0.7rem;
+		border-radius: 6px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+	.side-card-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-family: var(--mono-font);
+		font-size: 0.72rem;
+		color: var(--mp-text-muted);
+	}
+	.meter-track {
+		height: 6px;
+		border-radius: 99px;
+		background: var(--mp-bg-subtle);
+		overflow: hidden;
+	}
+	.meter-fill {
+		height: 100%;
+		background: var(--mp-accent);
+	}
+	.dev-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		color: var(--mp-text-faint);
+	}
+	.dev-pill.online {
+		color: var(--mp-green);
+	}
+	.dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: currentColor;
+	}
+	.clip-area {
+		width: 100%;
+		resize: vertical;
+		padding: 0.45rem 0.55rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text);
+		font-family: var(--mono-font);
+		font-size: 0.76rem;
+		box-sizing: border-box;
+	}
+	.clip-btns {
+		display: flex;
+		gap: 0.4rem;
+	}
+	.side-foot-links {
+		margin-top: auto;
+		font-family: var(--mono-font);
+		font-size: 0.72rem;
+	}
+	.side-foot-links a {
+		color: var(--mp-text-muted);
+	}
+	.side-foot-links a:hover {
+		color: var(--mp-accent);
+	}
+	.content {
+		flex: 1;
+		min-width: 0;
+		padding: 1rem 1.35rem 2.5rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.9rem;
+	}
+	.pair-banner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		padding: 0.75rem 1rem;
+		border-radius: 6px;
+		background: color-mix(in srgb, var(--mp-accent) 14%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-accent) 55%, transparent);
+		font-size: 0.85rem;
+	}
+	.pair-banner code {
+		font-family: var(--mono-font);
+		font-weight: 700;
+		color: var(--mp-accent);
+	}
+	.pair-banner-acts {
+		display: flex;
+		gap: 0.45rem;
+	}
+	.upload-bar {
+		padding: 0.55rem 0.85rem;
+		border-radius: 6px;
+		background: color-mix(in srgb, var(--mp-cyan) 14%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 45%, transparent);
+		font-family: var(--mono-font);
+		font-size: 0.8rem;
+		color: var(--mp-cyan);
+	}
+	.toast {
+		padding: 0.5rem 0.8rem;
+		border-radius: 6px;
+		font-family: var(--mono-font);
+		font-size: 0.78rem;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+	}
+	.toast.ok {
+		color: var(--mp-green);
+		border-color: color-mix(in srgb, var(--mp-green) 50%, transparent);
+	}
+	.toast.err {
+		color: var(--mp-red);
+		border-color: color-mix(in srgb, var(--mp-red) 50%, transparent);
+	}
+	.toolbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		padding-bottom: 0.65rem;
+		border-bottom: 1px solid var(--mp-border);
+	}
+	.crumbs {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+	.crumb-btn,
+	.crumb-title {
+		background: transparent;
+		border: none;
+		padding: 0.2rem 0.35rem;
+		border-radius: 4px;
+		color: var(--mp-text);
+		font-size: 1rem;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.crumb-btn:hover {
+		background: var(--mp-bg-subtle);
+		color: var(--mp-accent);
+	}
+	.crumb-sep {
+		color: var(--mp-text-faint);
+	}
+	.tb-controls {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.tb-controls select {
+		padding: 0.35rem 0.55rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text);
+		font-family: var(--mono-font);
+		font-size: 0.75rem;
+	}
+	.seg {
+		display: flex;
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 5px;
+		overflow: hidden;
+	}
+	.seg button {
+		padding: 0.34rem 0.6rem;
+		border: none;
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text-muted);
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		cursor: pointer;
+	}
+	.seg button.active {
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
+		font-weight: 700;
+	}
+	.section-label {
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--mp-text-faint);
+	}
+	.folder-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+		gap: 0.65rem;
+	}
+	.folder-card {
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		border-radius: 6px;
+		padding: 0.55rem 0.65rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+	.folder-card:hover {
+		border-color: var(--mp-border-strong);
+	}
+	.folder-open {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		background: transparent;
+		border: none;
+		padding: 0.15rem 0;
+		color: var(--mp-text);
+		font-size: 0.9rem;
+		font-weight: 600;
+		cursor: pointer;
+		text-align: left;
+		min-width: 0;
+	}
+	.fld-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		flex: 1;
+	}
+	.file-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+		gap: 0.75rem;
+	}
+	.file-card {
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		border-radius: 6px;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+	.file-card:hover {
+		border-color: var(--mp-border-strong);
+	}
+	.file-thumb {
+		height: 128px;
+		border: none;
+		padding: 0;
+		background: var(--mp-bg);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		overflow: hidden;
+	}
+	.file-thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.file-glyph {
+		font-family: var(--mono-font);
+		font-size: 0.95rem;
+		font-weight: 700;
+		color: var(--mp-cyan);
+		padding: 0.4rem 0.75rem;
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 5px;
+		background: var(--mp-bg-elevated);
+	}
+	.file-info {
+		padding: 0.55rem 0.65rem 0.3rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+	.file-name {
+		background: transparent;
+		border: none;
+		padding: 0;
+		color: var(--mp-text);
+		font-size: 0.85rem;
+		font-weight: 600;
+		text-align: left;
+		cursor: pointer;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.file-name:hover {
+		color: var(--mp-accent);
+	}
+	.file-meta {
+		font-family: var(--mono-font);
+		font-size: 0.7rem;
+		color: var(--mp-text-faint);
+		display: flex;
+		gap: 0.3rem;
+	}
+	.card-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+		padding: 0.35rem 0.55rem 0.55rem;
+	}
+	.act-btn {
+		padding: 0.18rem 0.42rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg);
+		color: var(--mp-text-muted);
+		font-family: var(--mono-font);
+		font-size: 0.68rem;
+		cursor: pointer;
+		text-decoration: none;
+	}
+	.act-btn:hover {
+		border-color: var(--mp-accent);
+		color: var(--mp-accent);
+	}
+	.act-btn.starred {
+		color: var(--mp-yellow);
+		border-color: color-mix(in srgb, var(--mp-yellow) 55%, transparent);
+	}
+	.act-btn.danger:hover {
+		color: var(--mp-red);
+		border-color: var(--mp-red);
+	}
+	.table-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+	.list-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		padding: 0.55rem 0.75rem;
+		border-radius: 6px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+	}
+	.lr-main {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		min-width: 0;
+		flex: 1;
+		background: transparent;
+		border: none;
+		padding: 0;
+		color: var(--mp-text);
+		text-align: left;
+		font-size: 0.88rem;
+	}
+	.lr-main.click {
+		cursor: pointer;
+	}
+	.lr-main strong {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.lr-meta {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		color: var(--mp-text-muted);
+	}
+	.type-tag {
+		font-family: var(--mono-font);
+		font-size: 0.66rem;
+		font-weight: 700;
+		padding: 0.12rem 0.38rem;
+		border-radius: 3px;
+		background: var(--mp-bg-subtle);
+		color: var(--mp-cyan);
+		flex-shrink: 0;
+	}
+	.share-url {
+		font-family: var(--mono-font);
+		font-size: 0.75rem;
+		color: var(--mp-cyan);
+	}
+	.sm-btn {
+		padding: 0.34rem 0.65rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		cursor: pointer;
+		text-decoration: none;
+	}
+	.sm-btn:hover {
+		border-color: var(--mp-accent);
+		color: var(--mp-accent);
+	}
+	.sm-btn.primary {
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		border-color: var(--mp-btn-bg);
 		font-weight: 600;
 	}
-	.btn.accent:hover {
-		background: var(--mp-btn-hover);
-		color: var(--mp-btn-hover-fg);
-		border-color: var(--mp-btn-hover);
-	}
-	.btn.rec {
-		border-color: var(--mp-red);
+	.sm-btn.danger {
 		color: var(--mp-red);
+		border-color: color-mix(in srgb, var(--mp-red) 45%, transparent);
 	}
-	.btn.has-voice {
-		border-color: var(--mp-green);
-		color: var(--mp-green);
-	}
-
-	.btn-link,
-	.del {
-		background: none;
-		border: none;
+	.empty-box {
+		padding: 3rem 1.5rem;
+		text-align: center;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font);
-		font-size: 0.76rem;
-		cursor: pointer;
-		padding: 0;
-	}
-	.btn-link:hover {
-		color: var(--mp-text);
-	}
-	.del:hover {
-		color: var(--mp-red);
-	}
-
-	.muted {
-		color: var(--mp-text-muted);
-		font-weight: 400;
-		text-transform: none;
-	}
-
-	.empty {
-		color: var(--mp-text-faint);
-		font-size: 0.8rem;
-	}
-
-	.table {
+		font-size: 0.9rem;
+		border: 1px dashed var(--mp-border-strong);
+		border-radius: 8px;
 		display: flex;
 		flex-direction: column;
+		align-items: center;
+		gap: 0.8rem;
 	}
-
-	.trow {
+	.drop-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 200;
+		background: rgba(25, 24, 26, 0.76);
 		display: flex;
 		align-items: center;
-		gap: 0.65rem;
-		padding: 0.4rem 0;
-		border-top: 1px solid var(--mp-border);
-		flex-wrap: wrap;
+		justify-content: center;
+		font-family: var(--mono-font);
+		font-size: 1.25rem;
+		font-weight: 700;
+		color: #ffd866;
+		border: 3px dashed #ffd866;
+		pointer-events: none;
 	}
-
-	.fname {
-		color: var(--mp-text);
-		text-decoration: none;
-		font-weight: 500;
+	.modal-bg {
+		position: fixed;
+		inset: 0;
+		z-index: 160;
+		background: rgba(12, 11, 14, 0.64);
+		backdrop-filter: blur(4px);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1rem;
 	}
-	.fname:hover {
-		color: var(--mp-cyan);
+	.preview-dialog {
+		width: min(980px, 100%);
+		max-height: 90vh;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 8px;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
 	}
-
-	.tag {
+	.pd-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.75rem 1rem;
+		border-bottom: 1px solid var(--mp-border);
+	}
+	.pd-title {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.pd-title strong {
+		font-size: 0.95rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.pd-title span {
+		font-family: var(--mono-font);
 		font-size: 0.72rem;
-		padding: 0.05rem 0.4rem;
-		border-radius: 3px;
-		background: var(--mp-bg-subtle);
 		color: var(--mp-text-muted);
 	}
-	.tag.sync {
-		color: var(--mp-cyan);
+	.pd-acts {
+		display: flex;
+		gap: 0.4rem;
+		flex-shrink: 0;
 	}
-	.tag.ok {
-		color: var(--mp-green);
+	.pd-body {
+		padding: 1rem;
+		overflow: auto;
+		display: flex;
+		justify-content: center;
 	}
-
-	.path {
-		color: var(--mp-green);
-		font-size: 0.76rem;
+	.pd-body img,
+	.pd-body video {
+		max-width: 100%;
+		max-height: 74vh;
+		border-radius: 6px;
 	}
-
-	.meta {
-		margin-left: auto;
+	.pd-body audio {
+		width: 100%;
+	}
+	.pd-body iframe {
+		width: 100%;
+		height: 74vh;
+		border: 1px solid var(--mp-border);
+		border-radius: 6px;
+		background: #fff;
+	}
+	.pd-body pre {
+		width: 100%;
+		margin: 0;
+		padding: 0.9rem;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		border-radius: 6px;
+		font-family: var(--mono-font);
+		font-size: 0.8rem;
+		line-height: 1.5;
+		overflow: auto;
+		max-height: 72vh;
+	}
+	.sm-dialog {
+		width: min(440px, 100%);
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 8px;
+		padding: 1.15rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+	.sm-dialog h3 {
+		margin: 0;
+		font-size: 1rem;
+	}
+	.d-desc {
+		margin: 0;
+		font-size: 0.82rem;
 		color: var(--mp-text-muted);
+	}
+	.d-input {
+		width: 100%;
+		padding: 0.52rem 0.7rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-family: var(--mono-font);
+		font-size: 0.84rem;
+		box-sizing: border-box;
+	}
+	.d-foot {
+		display: flex;
+		justify-content: flex-end;
+		gap: 0.45rem;
+		margin-top: 0.25rem;
+	}
+	.share-copy-box {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.45rem 0.6rem;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 5px;
+	}
+	.share-copy-box code {
+		flex: 1;
+		font-family: var(--mono-font);
 		font-size: 0.75rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	@media (max-width: 820px) {
+		.mobile-menu-btn {
+			display: inline-block;
+		}
+		.hide-sm {
+			display: none;
+		}
+		.sidebar {
+			position: fixed;
+			top: 52px;
+			bottom: 0;
+			left: 0;
+			z-index: 50;
+			transform: translateX(-100%);
+			transition: transform 0.18s ease;
+			box-shadow: 4px 0 24px rgba(0, 0, 0, 0.35);
+		}
+		.sidebar.open {
+			transform: translateX(0);
+		}
+		.content {
+			padding: 0.85rem;
+		}
 	}
 </style>
