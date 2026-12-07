@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { getAuthenticatedUser, getD1 } from '../../../../lib/magic/db.ts';
+import { resolveAuth } from '../../../../lib/server/auth.ts';
+import { getNotesDb } from '../../../../lib/server/cf.ts';
 import {
 	createPlanSnapshot,
 	deleteUserCloudPlan,
@@ -9,8 +10,9 @@ import {
 } from '../../../../lib/courses/plansDb.ts';
 
 export const GET: RequestHandler = async ({ request, platform }) => {
-	const db = getD1(platform);
-	const user = await getAuthenticatedUser(request, platform);
+	const db = getNotesDb(platform);
+	const auth = await resolveAuth(request, platform);
+	const user = auth?.user ?? null;
 	if (!user) {
 		return json(
 			{ ok: true, signed_in: false, user: null, cloud_plan: null },
@@ -41,8 +43,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return json({ ok: false, detail: 'Invalid JSON request body' }, { status: 400 });
 	}
 
-	const db = getD1(platform);
-	const user = await getAuthenticatedUser(request, platform);
+	const db = getNotesDb(platform);
+	const auth = await resolveAuth(request, platform);
+	const user = auth?.user ?? null;
 
 	if (body.action === 'sync') {
 		if (!user) {
@@ -75,8 +78,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 };
 
 export const DELETE: RequestHandler = async ({ request, platform }) => {
-	const db = getD1(platform);
-	const user = await getAuthenticatedUser(request, platform);
+	const db = getNotesDb(platform);
+	const auth = await resolveAuth(request, platform);
+	const user = auth?.user ?? null;
 	if (!user) {
 		return json({ ok: false, detail: 'Not signed in' }, { status: 401 });
 	}

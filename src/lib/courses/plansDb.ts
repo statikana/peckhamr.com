@@ -38,7 +38,7 @@ export async function ensureCoursesPlansSchema(db: D1Database | undefined): Prom
 	const p = (async () => {
 		await db.batch([
 			db.prepare(`
-				CREATE TABLE IF NOT EXISTS CoursePlanSnapshots (
+				CREATE TABLE IF NOT EXISTS course_plan_snapshots (
 					id TEXT PRIMARY KEY,
 					title TEXT NOT NULL DEFAULT 'Shared Course Plan',
 					plan_json TEXT NOT NULL,
@@ -48,7 +48,7 @@ export async function ensureCoursesPlansSchema(db: D1Database | undefined): Prom
 				)
 			`),
 			db.prepare(`
-				CREATE TABLE IF NOT EXISTS CourseUserPlans (
+				CREATE TABLE IF NOT EXISTS course_user_plans (
 					user_id TEXT PRIMARY KEY,
 					title TEXT NOT NULL DEFAULT 'My Course Plan',
 					plan_json TEXT NOT NULL,
@@ -98,7 +98,7 @@ export async function createPlanSnapshot(
 	await ensureCoursesPlansSchema(db);
 	await db
 		.prepare(
-			`INSERT INTO CoursePlanSnapshots (id, title, plan_json, owner_id, created_at, updated_at)
+			`INSERT INTO course_plan_snapshots (id, title, plan_json, owner_id, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?)`
 		)
 		.bind(id, cleanTitle, JSON.stringify(plan), ownerId ?? null, now, now)
@@ -121,7 +121,7 @@ export async function getPlanSnapshotById(
 	const row = await db
 		.prepare(
 			`SELECT id, title, plan_json, owner_id, created_at, updated_at
-			 FROM CoursePlanSnapshots WHERE id = ?`
+			 FROM course_plan_snapshots WHERE id = ?`
 		)
 		.bind(cleanId)
 		.first<{
@@ -180,14 +180,14 @@ export async function saveUserCloudPlan(
 
 	await ensureCoursesPlansSchema(db);
 	const existing = await db
-		.prepare('SELECT created_at FROM CourseUserPlans WHERE user_id = ?')
+		.prepare('SELECT created_at FROM course_user_plans WHERE user_id = ?')
 		.bind(userId)
 		.first<{ created_at: number }>();
 	const createdAt = existing ? Number(existing.created_at) : now;
 
 	await db
 		.prepare(
-			`INSERT INTO CourseUserPlans (user_id, title, plan_json, created_at, updated_at)
+			`INSERT INTO course_user_plans (user_id, title, plan_json, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT(user_id) DO UPDATE SET
 			   title = excluded.title,
@@ -219,7 +219,7 @@ export async function getUserCloudPlan(
 	const row = await db
 		.prepare(
 			`SELECT user_id, title, plan_json, created_at, updated_at
-			 FROM CourseUserPlans WHERE user_id = ?`
+			 FROM course_user_plans WHERE user_id = ?`
 		)
 		.bind(userId)
 		.first<{
@@ -257,7 +257,7 @@ export async function deleteUserCloudPlan(
 	}
 	await ensureCoursesPlansSchema(db);
 	const res = await db
-		.prepare('DELETE FROM CourseUserPlans WHERE user_id = ?')
+		.prepare('DELETE FROM course_user_plans WHERE user_id = ?')
 		.bind(userId)
 		.run();
 	return Boolean(res.success);
