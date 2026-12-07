@@ -1,4 +1,11 @@
 import {
+	extractAuditGeometryFromOperatorList,
+	isDegreeAuditText,
+	parseUmichDegreeAuditPages,
+	parseUmichDegreeAuditText,
+	type PdfPageLayoutData
+} from './degreeAudit.ts';
+import {
 	extractTranscriptLines,
 	parseUmichTranscriptLines,
 	type ParsedTranscript,
@@ -21,8 +28,9 @@ async function loadPdfJs(): Promise<typeof import('pdfjs-dist')> {
 }
 
 /**
- * Parses a UMich unofficial transcript PDF (e.g. SSR_TSRPT_SC.pdf) or plain-text
- * file 100% locally in the browser — file bytes never leave the user's device.
+ * Parses a UMich Unofficial Transcript (SSR_TSRPT_SC.pdf) or Degree Audit
+ * Checklist Report (SAA_STD_DS.pdf / AuditChecklist_*.pdf) — PDF or plain text —
+ * 100% locally in the browser. File bytes never leave the user's device.
  */
 export async function parseTranscriptFile(
 	file: File,
@@ -32,7 +40,11 @@ export async function parseTranscriptFile(
 	const nameLower = file.name.toLowerCase();
 	if (nameLower.endsWith('.txt') || file.type === 'text/plain') {
 		const text = await file.text();
-		return parseUmichTranscriptLines(text.split(/\r?\n/), knownCatalogCodes, activeProgramKey);
+		const lines = text.split(/\r?\n/);
+		if (isDegreeAuditText(text)) {
+			return parseUmichDegreeAuditText(lines, knownCatalogCodes, activeProgramKey);
+		}
+		return parseUmichTranscriptLines(lines, knownCatalogCodes, activeProgramKey);
 	}
 
 	const pdfjs = await loadPdfJs();
@@ -40,8 +52,14 @@ export async function parseTranscriptFile(
 	const loadingTask = pdfjs.getDocument({ data: bytes });
 	const doc = await loadingTask.promise;
 
-	const allLines: string[] = [];
 	try {
+		const rawPages: Array<{
+			pageNumber: number;
+			width: number;
+			height: number;
+			items: PositionedTextItem[];
+		}> = [];
+
 		for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
 			const page = await doc.getPage(pageNum);
 			const viewport = page.getViewport({ scale: 1.0 });
@@ -57,11 +75,36 @@ export async function parseTranscriptFile(
 				});
 			}
 
-			allLines.push(...extractTranscriptLines(items, viewport.width, viewport.height));
+			rawPages.push({
+				pageNumber: pageNum,
+				width: viewport.width,
+				height: viewport.height,
+				items
+			});
 		}
+
+		const firstPageSample = (rawPages[0]?.items ?? []).map((i) => i.str).join(' ');
+		if (isDegreeAuditText(firstPageSample)) {
+			const layoutPages: PdfPageLayoutData[] = [];
+			for (const rp of rawPages) {
+				const page = await doc.getPage(rp.pageNumber);
+				const ops = await page.getOperatorList();
+				const { rowBoxes, icons } = extractAuditGeometryFromOperatorList(ops, pdfjs.OPS);
+				layoutPages.push({
+					...rp,
+					rowBoxes,
+					icons
+				});
+			}
+			return parseUmichDegreeAuditPages(layoutPages, knownCatalogCodes, activeProgramKey);
+		}
+
+		const allLines: string[] = [];
+		for (const rp of rawPages) {
+			allLines.push(...extractTranscriptLines(rp.items, rp.width, rp.height));
+		}
+		return parseUmichTranscriptLines(allLines, knownCatalogCodes, activeProgramKey);
 	} finally {
 		await loadingTask.destroy();
 	}
-
-	return parseUmichTranscriptLines(allLines, knownCatalogCodes, activeProgramKey);
 }

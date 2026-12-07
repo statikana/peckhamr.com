@@ -1,4 +1,5 @@
 import { normalizeCourseCode } from './engine.ts';
+import type { ParsedDegreeAudit } from './degreeAudit.ts';
 
 export interface PositionedTextItem {
 	str: string;
@@ -23,6 +24,7 @@ export interface MappedEquivalent {
 }
 
 export interface ParsedTranscript {
+	documentType?: 'transcript' | 'degree_audit';
 	completed: string[];
 	inProgress: string[];
 	ignored: ParsedTranscriptCourse[];
@@ -30,6 +32,7 @@ export interface ParsedTranscript {
 	mappedEquivalents: MappedEquivalent[];
 	detectedProgram: string | null;
 	detectedProgramLabel: string | null;
+	degreeAudit?: ParsedDegreeAudit | null;
 }
 
 /**
@@ -55,9 +58,9 @@ export const UMICH_EXAM_EQUIVALENTS: Record<string, string> = {
 	'STATS 280': 'STATS 250'
 };
 
-const LSA_INTRO_CS_PROGRAMS = new Set(['cs_lsa', 'ds_lsa', 'math', 'econ', 'si', 'ross_bba']);
+export const LSA_INTRO_CS_PROGRAMS = new Set(['cs_lsa', 'ds_lsa', 'math', 'econ', 'si', 'ross_bba']);
 
-const PASSING_GRADES = new Set([
+export const PASSING_GRADES = new Set([
 	'A+',
 	'A',
 	'A-',
@@ -86,32 +89,41 @@ const TERM_HEADER_RE =
 const COURSE_ROW_RE =
 	/^([A-Z]{2,10})\s+(\d{3}[A-Z]?)\s+(.+?)\s+(?:(A[+-]?|B[+-]?|C[+-]?|D[+-]?|E|F|P|CR|NC|S|U|W|I|NR|T|ED|VI)\s+)?(\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d+\.\d{2})$/;
 
-const PROGRAM_PATTERNS: Array<{ re: RegExp; key: string; label: string }> = [
-	{ re: /Computer Engineering\s+BSE/i, key: 'ce', label: 'B.S.E. Computer Engineering' },
-	{ re: /Computer Science\s+BSE/i, key: 'cs_eng', label: 'B.S.E. Computer Science (CoE)' },
-	{ re: /Computer Science\s+(?:BS|BA)\b/i, key: 'cs_lsa', label: 'B.S. / B.A. Computer Science (LSA)' },
-	{ re: /Data Science\s+BSE\b/i, key: 'ds_eng', label: 'B.S.E. Data Science (CoE)' },
-	{ re: /Data Science\s+BS\b/i, key: 'ds_lsa', label: 'B.S. Data Science (LSA)' },
-	{ re: /Electrical Engineering\s+BSE/i, key: 'ee', label: 'B.S.E. Electrical Engineering' },
-	{ re: /Aerospace Engineering\s+BSE/i, key: 'aero', label: 'B.S.E. Aerospace Engineering' },
-	{ re: /Biomedical Engineering\s+BSE/i, key: 'bme', label: 'B.S.E. Biomedical Engineering' },
-	{ re: /Chemical Engineering\s+BSE/i, key: 'che', label: 'B.S.E. Chemical Engineering' },
-	{ re: /Civil Engineering\s+BSE/i, key: 'cee', label: 'B.S.E. Civil Engineering' },
-	{ re: /Environmental Engineering\s+BSE/i, key: 'enve', label: 'B.S.E. Environmental Engineering' },
-	{ re: /(?:Climate|Space Sciences|Meteorology).*BSE/i, key: 'clasp', label: 'B.S.E. Climate & Space Sciences and Engineering' },
-	{ re: /Industrial\s+(?:&|and)\s+Operations\s+Eng(?:ineering)?\s+BSE/i, key: 'ioe', label: 'B.S.E. Industrial & Operations Engineering' },
-	{ re: /Mechanical Engineering\s+BSE/i, key: 'me', label: 'B.S.E. Mechanical Engineering' },
-	{ re: /Materials Science.*BSE/i, key: 'mse', label: 'B.S.E. Materials Science & Engineering' },
-	{ re: /Naval Architecture.*BSE/i, key: 'name', label: 'B.S.E. Naval Architecture & Marine Engineering' },
-	{ re: /Nuclear Engineering.*BSE/i, key: 'ners', label: 'B.S.E. Nuclear Engineering & Radiological Sciences' },
-	{ re: /Robotics\s+BSE/i, key: 'rob', label: 'B.S.E. Robotics' },
+export const PROGRAM_PATTERNS: Array<{ re: RegExp; key: string; label: string }> = [
+	{ re: /Computer Eng(?:ineering)?\s+BSE\b/i, key: 'ce', label: 'B.S.E. Computer Engineering' },
+	{ re: /Computer Sci(?:ence)?[\s-]+(?:BSE|Eng)\b/i, key: 'cs_eng', label: 'B.S.E. Computer Science (CoE)' },
+	{ re: /Computer Sci(?:ence)?[\s-]+(?:BS|BA|LSA)\b/i, key: 'cs_lsa', label: 'B.S. / B.A. Computer Science (LSA)' },
+	{ re: /Data Science[\s-]+(?:BSE|Eng)\b/i, key: 'ds_eng', label: 'B.S.E. Data Science (CoE)' },
+	{ re: /Data Science[\s-]+(?:BS|LSA)\b/i, key: 'ds_lsa', label: 'B.S. Data Science (LSA)' },
+	{ re: /Electrical Eng(?:ineering)?\s+BSE\b/i, key: 'ee', label: 'B.S.E. Electrical Engineering' },
+	{ re: /Aerospace Eng(?:ineering)?\s+BSE\b/i, key: 'aero', label: 'B.S.E. Aerospace Engineering' },
+	{ re: /Biomedical Eng(?:ineering)?\s+BSE\b/i, key: 'bme', label: 'B.S.E. Biomedical Engineering' },
+	{ re: /Chemical Eng(?:ineering)?\s+BSE\b/i, key: 'che', label: 'B.S.E. Chemical Engineering' },
+	{ re: /Civil Eng(?:ineering)?\s+BSE\b/i, key: 'cee', label: 'B.S.E. Civil Engineering' },
+	{ re: /Environmental Eng(?:ineering)?\s+BSE\b/i, key: 'enve', label: 'B.S.E. Environmental Engineering' },
+	{ re: /(?:Climate|Space Sciences|Meteorology).*BSE\b/i, key: 'clasp', label: 'B.S.E. Climate & Space Sciences and Engineering' },
+	{ re: /Industrial\s+(?:&|and)\s+Operations\s+Eng(?:ineering)?\s+BSE\b/i, key: 'ioe', label: 'B.S.E. Industrial & Operations Engineering' },
+	{ re: /Mechanical Eng(?:ineering)?\s+BSE\b/i, key: 'me', label: 'B.S.E. Mechanical Engineering' },
+	{ re: /Materials Sci(?:ence)?.*BSE\b/i, key: 'mse', label: 'B.S.E. Materials Science & Engineering' },
+	{ re: /Naval Arch(?:itecture)?.*BSE\b/i, key: 'name', label: 'B.S.E. Naval Architecture & Marine Engineering' },
+	{ re: /Nuclear Eng(?:ineering)?.*BSE\b/i, key: 'ners', label: 'B.S.E. Nuclear Engineering & Radiological Sciences' },
+	{ re: /Robotics\s+BSE\b/i, key: 'rob', label: 'B.S.E. Robotics' },
 	{ re: /Mathematics\s+(?:BS|BA)\b/i, key: 'math', label: 'B.S. Mathematics (LSA)' },
 	{ re: /Economics\s+(?:BS|BA)\b/i, key: 'econ', label: 'B.A. / B.S. Economics (LSA)' },
 	{ re: /Information\s+BSI\b/i, key: 'si', label: 'B.S.I. Information (School of Information)' },
-	{ re: /Business Administration\s+BBA\b/i, key: 'ross_bba', label: 'B.B.A. Business Administration (Ross)' }
+	{ re: /Business Admin(?:istration)?\s+BBA\b/i, key: 'ross_bba', label: 'B.B.A. Business Administration (Ross)' }
 ];
 
-function groupItemsIntoLines(items: PositionedTextItem[]): string[] {
+export function detectProgramFromText(text: string): { key: string; label: string } | null {
+	for (const pat of PROGRAM_PATTERNS) {
+		if (pat.re.test(text)) {
+			return { key: pat.key, label: pat.label };
+		}
+	}
+	return null;
+}
+
+export function groupItemsIntoLines(items: PositionedTextItem[]): string[] {
 	if (items.length === 0) return [];
 	// Sort top-to-bottom (descending Y in PDF coordinates), then left-to-right
 	const sorted = [...items].sort((a, b) => (Math.abs(b.y - a.y) > 2.5 ? b.y - a.y : a.x - b.x));
@@ -303,12 +315,14 @@ export function parseUmichTranscriptLines(
 	}
 
 	return {
+		documentType: 'transcript',
 		completed: [...completedSet].sort(),
 		inProgress: [...inProgressSet].sort(),
 		ignored,
 		entries,
 		mappedEquivalents,
 		detectedProgram,
-		detectedProgramLabel
+		detectedProgramLabel,
+		degreeAudit: null
 	};
 }

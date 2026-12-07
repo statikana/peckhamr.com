@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { appUrl } from '../../lib/apps.ts';
+	import {
+		getRemainingAuditCourses,
+		type AuditStatus,
+		type ParsedDegreeAudit
+	} from '../../lib/courses/degreeAudit.ts';
 	import { parseTranscriptFile } from '../../lib/courses/pdfTranscript.ts';
 	import { detectPrereqDiscrepancy } from '../../lib/courses/prereqDiff.ts';
 	import type { ParsedTranscript } from '../../lib/courses/transcript.ts';
@@ -28,6 +33,7 @@
 	const STORAGE_ATLAS_STATS = 'umflow-atlas-stats-v1';
 	const STORAGE_ASSUME_IP = 'umflow-assume-ip-pass-v1';
 	const STORAGE_CANVAS_VIEW = 'umflow-canvas-view-v1';
+	const STORAGE_DEGREE_AUDIT = 'umflow-degree-audit-v1';
 
 	let theme = $state<'light' | 'dark'>('light');
 	let mermaidReady = $state(false);
@@ -59,13 +65,20 @@
 	let nextTermFilter = $state('');
 	let hideSatisfiedAndAdvisory = $state(false);
 	let expandedEligibleList = $state(true);
-	let canvasView = $state<'diagram' | 'board' | 'code'>('diagram');
+	let canvasView = $state<'diagram' | 'board' | 'audit' | 'code'>('diagram');
 	let sidebarTab = $state<'plan' | 'progress' | 'settings'>('plan');
 	let exportMenuOpen = $state(false);
 	let boardFilter = $state<'all' | 'eligible' | 'remaining' | 'done'>('all');
 	let boardTrackOnly = $state(false);
-	let focusedSection = $state<{ label: string; courses: string[] } | null>(null);
+	let focusedSection = $state<{ label: string; courses: string[]; returnTo?: 'board' | 'audit' } | null>(null);
 	let mobileSidebarOpen = $state(false);
+
+	// Degree audit checklist state (persisted locally in browser)
+	let degreeAudit = $state<ParsedDegreeAudit | null>(null);
+	let auditStatusFilter = $state<'all' | 'not_complete' | 'in_progress' | 'complete'>('all');
+	let auditSearch = $state('');
+	let auditHideComplete = $state(false);
+	let auditDragOver = $state(false);
 
 	// Universal quick search (topbar)
 	let quickSearch = $state('');
@@ -180,6 +193,66 @@
 	let activeTrackObj = $derived.by(() => {
 		if (!activeProgram) return null;
 		return activeProgram.tracks.find((t) => t.key === selectedTrack) ?? activeProgram.tracks[0] ?? null;
+	});
+
+	let auditRemainingCourses = $derived.by(() => {
+		if (!degreeAudit) return [];
+		const activeSet = new Set([...completedCourses, ...inProgressCourses]);
+		return getRemainingAuditCourses(degreeAudit, undefined, activeSet);
+	});
+
+	let auditInProgressTerms = $derived.by(() => {
+		if (!degreeAudit) return [];
+		return Object.entries(degreeAudit.inProgressByTerm);
+	});
+
+	let auditPrimaryProgram = $derived.by(() => {
+		if (!degreeAudit || degreeAudit.programs.length === 0) return null;
+		return (
+			degreeAudit.programs.find((p) => !/UG Degree Program/i.test(p.program)) ??
+			degreeAudit.programs[0]
+		);
+	});
+
+	let filteredAuditSections = $derived.by(() => {
+		if (!degreeAudit) return [];
+		const q = auditSearch.trim().toLowerCase();
+		const qCompact = q.replace(/\s+/g, '');
+
+		const out = [];
+		for (const sec of degreeAudit.sections) {
+			const groups = [];
+			for (const grp of sec.groups) {
+				if (auditHideComplete && grp.status === 'complete' && auditStatusFilter === 'all' && !q) {
+					continue;
+				}
+				const rows = grp.rows.filter((row) => {
+					if (auditStatusFilter !== 'all' && row.status !== auditStatusFilter) {
+						return false;
+					}
+					if (!q) return true;
+					const hay = [
+						sec.title,
+						grp.title,
+						row.label,
+						row.valueText ?? '',
+						...row.notes,
+						...row.referencedCourses,
+						...row.courses.flatMap((c) => [c.term, c.code, c.title, c.subtitle ?? '', c.mappedTo ?? ''])
+					]
+						.join(' ')
+						.toLowerCase();
+					return hay.includes(q) || hay.replace(/\s+/g, '').includes(qCompact);
+				});
+				if (rows.length > 0) {
+					groups.push({ ...grp, rows });
+				}
+			}
+			if (groups.length > 0) {
+				out.push({ ...sec, groups });
+			}
+		}
+		return out;
 	});
 
 	let boardSections = $derived.by(() => {
@@ -663,6 +736,11 @@
 			localStorage.setItem(STORAGE_ATLAS_STATS, JSON.stringify(atlasOverrides));
 			localStorage.setItem(STORAGE_ASSUME_IP, JSON.stringify(assumeInProgressPass));
 			localStorage.setItem(STORAGE_CANVAS_VIEW, canvasView);
+			if (degreeAudit) {
+				localStorage.setItem(STORAGE_DEGREE_AUDIT, JSON.stringify(degreeAudit));
+			} else {
+				localStorage.removeItem(STORAGE_DEGREE_AUDIT);
+			}
 		} catch {
 			// ignore
 		}
@@ -905,28 +983,54 @@
 		inProgressCourses = [];
 		transcriptResult = null;
 		transcriptError = '';
+		degreeAudit = null;
 		persistState();
 	}
 
-	async function processTranscriptFile(file: File) {
+	function clearDegreeAudit() {
+		degreeAudit = null;
+		if (transcriptResult?.documentType === 'degree_audit') {
+			transcriptResult = null;
+		}
+		persistState();
+	}
+
+	async function processTranscriptFile(file: File, openAuditOnSuccess = false) {
 		parsingTranscript = true;
 		transcriptError = '';
 		try {
-			const knownCodes = new Set((bootstrap?.courses ?? []).map((c) => c.code));
-			const parsed = await parseTranscriptFile(file, knownCodes, selectedProgram);
-			if (parsed.completed.length === 0 && parsed.inProgress.length === 0) {
+			const parsed = await parseTranscriptFile(file, undefined, selectedProgram);
+			const hasAudit = Boolean(parsed.degreeAudit && parsed.degreeAudit.sections.length > 0);
+			if (parsed.completed.length === 0 && parsed.inProgress.length === 0 && !hasAudit) {
 				transcriptError =
-					'No UMich course rows found in that file. Export your Unofficial Transcript PDF from Wolverine Access (SSR_TSRPT_SC.pdf).';
+					'No UMich course rows found in that file. Export your Unofficial Transcript (SSR_TSRPT_SC.pdf) or Degree Audit Checklist (SAA_STD_DS.pdf) from Wolverine Access.';
 				return;
 			}
 			completedCourses = parsed.completed;
 			inProgressCourses = parsed.inProgress;
 			highlightProgress = true;
 			transcriptResult = parsed;
+			degreeAudit = parsed.degreeAudit ?? null;
+
+			if (
+				parsed.documentType === 'degree_audit' &&
+				parsed.detectedProgram &&
+				parsed.detectedProgram !== selectedProgram &&
+				bootstrap?.programs.some((p) => p.key === parsed.detectedProgram)
+			) {
+				handleProgramChange(parsed.detectedProgram);
+			}
+
+			if (openAuditOnSuccess && parsed.degreeAudit) {
+				onlyEligibleNext = false;
+				focusedSection = null;
+				canvasView = 'audit';
+			}
+
 			persistState();
 		} catch (err) {
 			transcriptError =
-				err instanceof Error ? err.message : 'Failed to parse transcript PDF.';
+				err instanceof Error ? err.message : 'Failed to parse transcript or degree audit PDF.';
 		} finally {
 			parsingTranscript = false;
 		}
@@ -936,17 +1040,38 @@
 		const input = event.target as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
-		await processTranscriptFile(file);
+		await processTranscriptFile(file, canvasView === 'audit');
 		input.value = '';
 	}
 
 	async function handleTranscriptDrop(event: DragEvent) {
 		event.preventDefault();
 		transcriptDragOver = false;
+		auditDragOver = false;
 		const file = event.dataTransfer?.files?.[0];
 		if (file) {
-			await processTranscriptFile(file);
+			await processTranscriptFile(file, canvasView === 'audit');
 		}
+	}
+
+	function auditStatusSymbol(st: AuditStatus): string {
+		if (st === 'complete') return '✓';
+		if (st === 'in_progress') return '◔';
+		if (st === 'not_complete') return '◆';
+		return '•';
+	}
+
+	function auditStatusLabel(st: AuditStatus): string {
+		if (st === 'complete') return 'Complete';
+		if (st === 'in_progress') return 'In Progress';
+		if (st === 'not_complete') return 'Not Complete';
+		return 'Info';
+	}
+
+	function flowchartRemainingAudit() {
+		if (!degreeAudit || auditRemainingCourses.length === 0) return;
+		const title = auditPrimaryProgram?.program ?? activeProgram?.name ?? 'Degree Audit';
+		focusOnSection(`${title} — Remaining Audit Courses`, auditRemainingCourses, 'audit');
 	}
 
 	function addCustomCourse(code: string) {
@@ -1063,7 +1188,7 @@
 		}
 	}
 
-	function selectWorkspaceTab(tab: 'board' | 'diagram' | 'next') {
+	function selectWorkspaceTab(tab: 'board' | 'diagram' | 'audit' | 'next') {
 		exportMenuOpen = false;
 		if (tab === 'next') {
 			focusedSection = null;
@@ -1075,7 +1200,7 @@
 			}
 		} else {
 			onlyEligibleNext = false;
-			if (tab === 'board') focusedSection = null;
+			if (tab === 'board' || tab === 'audit') focusedSection = null;
 			canvasView = tab;
 			persistState();
 		}
@@ -1091,18 +1216,19 @@
 		mobileSidebarOpen = false;
 	}
 
-	function focusOnSection(label: string, codes: string[]) {
+	function focusOnSection(label: string, codes: string[], returnTo: 'board' | 'audit' = 'board') {
 		if (codes.length === 0) return;
-		focusedSection = { label, courses: [...codes] };
+		focusedSection = { label, courses: [...codes], returnTo };
 		canvasView = 'diagram';
 		onlyEligibleNext = false;
 		mobileSidebarOpen = false;
 	}
 
-	function clearFocusedSection(returnToBoard = false) {
+	function clearFocusedSection(returnToOrigin = false) {
+		const target = focusedSection?.returnTo ?? 'board';
 		focusedSection = null;
-		if (returnToBoard) {
-			canvasView = 'board';
+		if (returnToOrigin) {
+			canvasView = target;
 			persistState();
 		}
 	}
@@ -1455,8 +1581,17 @@
 			const savedAssumeIp = localStorage.getItem(STORAGE_ASSUME_IP);
 			if (savedAssumeIp) assumeInProgressPass = Boolean(JSON.parse(savedAssumeIp));
 			const savedView = localStorage.getItem(STORAGE_CANVAS_VIEW);
-			if (savedView === 'diagram' || savedView === 'board' || savedView === 'code') {
+			if (
+				savedView === 'diagram' ||
+				savedView === 'board' ||
+				savedView === 'audit' ||
+				savedView === 'code'
+			) {
 				canvasView = savedView;
+			}
+			const savedAudit = localStorage.getItem(STORAGE_DEGREE_AUDIT);
+			if (savedAudit) {
+				degreeAudit = JSON.parse(savedAudit) as ParsedDegreeAudit;
 			}
 		} catch {
 			// ignore malformed localStorage
@@ -1506,6 +1641,13 @@
 		accept="application/json,.json"
 		style="display:none"
 		onchange={handleAtlasImport}
+	/>
+	<input
+		bind:this={transcriptFileInput}
+		type="file"
+		accept="application/pdf,.pdf,.txt,text/plain"
+		style="display:none"
+		onchange={handleTranscriptInput}
 	/>
 	<header class="topbar">
 		<div class="brand">
@@ -1621,6 +1763,18 @@
 					title="Interactive prerequisite arrow flowchart"
 				>
 					Flowchart
+				</button>
+				<button
+					class="action-btn audit-tab-btn"
+					class:active={!onlyEligibleNext && canvasView === 'audit'}
+					onclick={() => selectWorkspaceTab('audit')}
+					title="UMich Degree Audit Checklist report view (SAA_STD_DS.pdf)"
+				>
+					Audit{#if degreeAudit}
+						<span class="audit-tab-pill mono"
+							>{degreeAudit.summaryCounts.complete + degreeAudit.summaryCounts.in_progress}/{degreeAudit.summaryCounts.total}</span
+						>
+					{/if}
 				</button>
 				<button
 					class="action-btn eligible-tab-btn"
@@ -1982,17 +2136,32 @@
 						<span class="panel-title">My Progress</span>
 						<span class="mono tiny accent-link">Edit →</span>
 					</div>
-					{#if completedCourses.length > 0 || inProgressCourses.length > 0}
+					{#if completedCourses.length > 0 || inProgressCourses.length > 0 || degreeAudit}
 						<div class="progress-snap-row mono tiny">
 							<span class="snap-done">✓ {completedCourses.length} done</span>
 							<span class="snap-ip">◔ {inProgressCourses.length} in progress</span>
-							{#if flowchart}
+							{#if degreeAudit && degreeAudit.totalCountedCredits != null && degreeAudit.totalRequiredCredits != null}
+								<span class="muted">
+									{degreeAudit.totalCountedCredits}/{degreeAudit.totalRequiredCredits} cr
+								</span>
+							{:else if flowchart}
 								<span class="muted">{flowchart.progress.credits_completed} cr</span>
 							{/if}
 						</div>
+						{#if degreeAudit}
+							<div class="progress-snap-row mono tiny muted">
+								<span>Audit loaded</span>
+								{#if degreeAudit.gpa != null && degreeAudit.gpa > 0}
+									<span>· GPA {degreeAudit.gpa.toFixed(3)}</span>
+								{/if}
+								{#if degreeAudit.expectedGradTerm}
+									<span>· Grad {degreeAudit.expectedGradTerm}</span>
+								{/if}
+							</div>
+						{/if}
 					{:else}
 						<div class="tiny muted">
-							Upload your UMich transcript PDF or check off courses to track eligibility
+							Upload a UMich transcript or degree audit PDF, or check off courses to track eligibility
 						</div>
 					{/if}
 				</button>
@@ -2000,7 +2169,7 @@
 				<section class="panel">
 					<div class="panel-head">
 						<h2 class="panel-title">My Progress</h2>
-						{#if completedCourses.length > 0 || inProgressCourses.length > 0}
+						{#if completedCourses.length > 0 || inProgressCourses.length > 0 || degreeAudit}
 							<button class="link-btn" onclick={resetProgress}>Reset</button>
 						{/if}
 					</div>
@@ -2021,16 +2190,11 @@
 							disabled={parsingTranscript}
 							onclick={() => transcriptFileInput?.click()}
 						>
-							{parsingTranscript ? 'Reading transcript…' : 'Upload UMich Transcript (PDF)'}
+							{parsingTranscript ? 'Reading PDF…' : 'Upload Transcript or Audit (PDF)'}
 						</button>
-						<span class="muted tiny">Parsed locally in browser · never uploaded</span>
-						<input
-							bind:this={transcriptFileInput}
-							type="file"
-							accept="application/pdf,.pdf,.txt,text/plain"
-							style="display:none"
-							onchange={handleTranscriptInput}
-						/>
+						<span class="muted tiny">
+							SSR_TSRPT_SC or SAA_STD_DS · parsed locally in browser
+						</span>
 					</div>
 
 					{#if transcriptError}
@@ -2041,7 +2205,8 @@
 						<div class="transcript-summary">
 							<div class="transcript-summary-head">
 								<strong>
-									Imported {transcriptResult.completed.length} done · {transcriptResult.inProgress.length} in progress
+									{transcriptResult.documentType === 'degree_audit' ? 'Audit' : 'Transcript'}:
+									{transcriptResult.completed.length} done · {transcriptResult.inProgress.length} in progress
 								</strong>
 								<button
 									class="link-btn"
@@ -2051,9 +2216,15 @@
 									×
 								</button>
 							</div>
+							{#if transcriptResult.degreeAudit && auditInProgressTerms.length > 0}
+								<div class="muted tiny mono">
+									In progress:
+									{auditInProgressTerms.map(([t, cs]) => `${t} (${cs.length})`).join(' · ')}
+								</div>
+							{/if}
 							{#if transcriptResult.mappedEquivalents.length > 0}
 								<div class="muted tiny mono">
-									AP/Exam mapped:
+									Mapped:
 									{transcriptResult.mappedEquivalents.map((m) => `${m.from}→${m.to}`).join(', ')}
 								</div>
 							{/if}
@@ -2065,10 +2236,91 @@
 									Switch major to {transcriptResult.detectedProgramLabel}
 								</button>
 							{/if}
+							{#if transcriptResult.degreeAudit && canvasView !== 'audit'}
+								<button class="mini-btn" onclick={() => selectWorkspaceTab('audit')}>
+									Open Degree Audit Checklist →
+								</button>
+							{/if}
 						</div>
 					{/if}
 
-					{#if flowchart}
+					{#if degreeAudit}
+						<div class="audit-side-card">
+							<div class="audit-side-head">
+								<span class="mono bold tiny">
+									{auditPrimaryProgram?.program ?? 'Degree Audit'}
+								</span>
+								{#if degreeAudit.expectedGradTerm}
+									<span class="meta-pill mono">Grad {degreeAudit.expectedGradTerm}</span>
+								{/if}
+							</div>
+							<div class="stats-grid">
+								<div class="stat-box" title="Official Credits Toward Program (completed)">
+									<span class="stat-val">{degreeAudit.ctp ?? flowchart?.progress.credits_completed ?? 0}</span>
+									<span class="stat-lbl">CTP Done</span>
+								</div>
+								<div class="stat-box" title="{inProgressCourses.length} courses in progress">
+									<span class="stat-val">{degreeAudit.inProgressCredits ?? flowchart?.progress.credits_in_progress ?? 0}</span>
+									<span class="stat-lbl">IP Credits</span>
+								</div>
+								<div class="stat-box" title="Cumulative GPA from degree audit">
+									<span class="stat-val">
+										{degreeAudit.gpa && degreeAudit.gpa > 0
+											? degreeAudit.gpa.toFixed(2)
+											: degreeAudit.totalCountedCredits != null && degreeAudit.totalRequiredCredits != null
+												? `${Math.round((degreeAudit.totalCountedCredits / degreeAudit.totalRequiredCredits) * 100)}%`
+												: '—'}
+									</span>
+									<span class="stat-lbl">
+										{degreeAudit.gpa && degreeAudit.gpa > 0 ? 'Cum GPA' : 'Degree %'}
+									</span>
+								</div>
+							</div>
+							{#if degreeAudit.totalCountedCredits != null && degreeAudit.totalRequiredCredits != null}
+								{@const ctpPct = Math.min(
+									100,
+									((degreeAudit.ctp ?? 0) / Math.max(1, degreeAudit.totalRequiredCredits)) * 100
+								)}
+								{@const totPct = Math.min(
+									100,
+									(degreeAudit.totalCountedCredits / Math.max(1, degreeAudit.totalRequiredCredits)) * 100
+								)}
+								<div class="audit-mini-meter">
+									<div class="audit-mini-meter-top mono tiny">
+										<span>Total Credits</span>
+										<strong>
+											{degreeAudit.totalCountedCredits}/{degreeAudit.totalRequiredCredits} cr
+										</strong>
+									</div>
+									<div class="audit-bar-track">
+										<div class="audit-bar-ip" style="width: {totPct}%"></div>
+										<div class="audit-bar-done" style="width: {ctpPct}%"></div>
+									</div>
+								</div>
+							{/if}
+							<div class="audit-side-kv mono tiny">
+								{#if degreeAudit.residencyCredits != null && degreeAudit.residencyRequired != null}
+									<span>
+										UM-AA Res:
+										<strong>{degreeAudit.residencyCredits}/{degreeAudit.residencyRequired}</strong>
+									</span>
+								{/if}
+								{#if degreeAudit.majorGpa != null}
+									<span>Major GPA: <strong>{degreeAudit.majorGpa.toFixed(3)}</strong></span>
+								{/if}
+							</div>
+							<div class="audit-side-actions">
+								<button
+									class="mini-btn"
+									class:active={canvasView === 'audit' && !onlyEligibleNext}
+									onclick={() => selectWorkspaceTab('audit')}
+								>
+									Checklist ({degreeAudit.summaryCounts.not_complete} left)
+								</button>
+								<button class="link-btn" onclick={clearDegreeAudit}>Clear audit</button>
+							</div>
+						</div>
+					{:else if flowchart}
 						<div class="stats-grid">
 							<div class="stat-box">
 								<span class="stat-val">{flowchart.progress.credits_completed}</span>
@@ -2083,23 +2335,23 @@
 								<span class="stat-lbl">In Progress</span>
 							</div>
 						</div>
+					{/if}
 
-						{#if flowchart.progress.rule_progress && flowchart.progress.rule_progress.length > 0}
-							<div class="cat-progress-list">
-								{#each flowchart.progress.rule_progress as rp}
-									<div class="cat-prog-row" title={rp.label}>
-										<span class="cat-prog-name">{rp.label}</span>
-										<span
-											class="mono tiny"
-											class:rule-done={rp.satisfied_now || rp.satisfied_projected}
-											class:muted={!rp.satisfied_now && !rp.satisfied_projected}
-										>
-											{rp.status_text}
-										</span>
-									</div>
-								{/each}
-							</div>
-						{/if}
+					{#if flowchart && flowchart.progress.rule_progress && flowchart.progress.rule_progress.length > 0}
+						<div class="cat-progress-list">
+							{#each flowchart.progress.rule_progress as rp}
+								<div class="cat-prog-row" title={rp.label}>
+									<span class="cat-prog-name">{rp.label}</span>
+									<span
+										class="mono tiny"
+										class:rule-done={rp.satisfied_now || rp.satisfied_projected}
+										class:muted={!rp.satisfied_now && !rp.satisfied_projected}
+									>
+										{rp.status_text}
+									</span>
+								</div>
+							{/each}
+						</div>
 					{/if}
 
 					<input
@@ -2235,7 +2487,18 @@
 		<main class="canvas-area">
 			<div class="canvas-toolbar">
 				<div class="canvas-title">
-					{#if flowchart}
+					{#if canvasView === 'audit' && !onlyEligibleNext}
+						<strong>
+							Degree Audit Checklist{#if auditPrimaryProgram} — {auditPrimaryProgram.program}{/if}
+						</strong>
+						{#if degreeAudit}
+							<span class="muted mono">
+								{degreeAudit.summaryCounts.complete} ✓ · {degreeAudit.summaryCounts.in_progress} ◔ · {degreeAudit.summaryCounts.not_complete} ◆
+							</span>
+						{:else}
+							<span class="muted mono">Upload SAA_STD_DS.pdf from Wolverine Access</span>
+						{/if}
+					{:else if flowchart}
 						<strong>{flowchart.title}</strong>
 						<span class="muted mono">
 							{#if onlyEligibleNext}
@@ -2267,7 +2530,20 @@
 							{assumeInProgressPass ? '✓ IP Counted as Done' : '◔ Count IP as Done'}
 						</button>
 					{/if}
-					{#if canvasView === 'diagram' && !onlyEligibleNext}
+					{#if canvasView === 'audit' && !onlyEligibleNext && degreeAudit}
+						{#if auditRemainingCourses.length > 0}
+							<button
+								class="mini-btn audit-flow-btn"
+								onclick={flowchartRemainingAudit}
+								title="Open a prerequisite arrow flowchart for all {auditRemainingCourses.length} unfinished catalog courses referenced in this audit"
+							>
+								Flowchart Remaining ({auditRemainingCourses.length})
+							</button>
+						{/if}
+						<button class="mini-btn" onclick={() => transcriptFileInput?.click()}>
+							Upload New PDF
+						</button>
+					{:else if canvasView === 'diagram' && !onlyEligibleNext}
 						<button
 							class="mini-btn"
 							onclick={() => (direction = direction === 'TD' ? 'LR' : 'TD')}
@@ -2299,7 +2575,7 @@
 				<div class="error-banner">{errorMessage || renderError}</div>
 			{/if}
 
-			{#if focusedSection && canvasView !== 'board'}
+			{#if focusedSection && canvasView !== 'board' && canvasView !== 'audit'}
 				<div class="section-focus-bar">
 					<div class="section-focus-info">
 						<span class="mono bold">Section Tree</span>
@@ -2308,7 +2584,7 @@
 					</div>
 					<div class="section-focus-actions">
 						<button class="mini-btn" onclick={() => clearFocusedSection(true)}>
-							← Back to Sections
+							{focusedSection.returnTo === 'audit' ? '← Back to Audit' : '← Back to Sections'}
 						</button>
 						<button class="mini-btn" onclick={saveFocusedSectionAsCustomPlan}>
 							Save as Custom Plan
@@ -2718,6 +2994,486 @@
 						<div class="empty-state">
 							No courses match the current section filter.
 						</div>
+					{/if}
+				</div>
+			{:else if canvasView === 'audit' && !(onlyEligibleNext && expandedEligibleList)}
+				<div class="audit-viewport">
+					{#if !degreeAudit}
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div
+							class="audit-empty-card"
+							class:drag-over={auditDragOver}
+							ondragover={(e) => {
+								e.preventDefault();
+								auditDragOver = true;
+							}}
+							ondragleave={() => (auditDragOver = false)}
+							ondrop={handleTranscriptDrop}
+						>
+							<h2 class="audit-empty-title">Import a UMich Degree Audit Checklist</h2>
+							<p class="audit-empty-sub">
+								Drop your official Wolverine Access <strong>Degree Audit Checklist Report</strong>
+								(<code>SAA_STD_DS.pdf</code> or <code>AuditChecklist_*.pdf</code>) here to inspect every
+								requirement, track Intellectual Breadth, Residency &amp; General Electives, map directed
+								transfer credits, and see live prerequisite eligibility for remaining classes.
+							</p>
+							<div class="audit-empty-actions">
+								<button
+									class="transcript-btn audit-upload-primary"
+									disabled={parsingTranscript}
+									onclick={() => transcriptFileInput?.click()}
+								>
+									{parsingTranscript ? 'Reading PDF…' : 'Upload Degree Audit Checklist (PDF)'}
+								</button>
+							</div>
+							{#if transcriptError}
+								<div class="transcript-err tiny" style="width: 100%; max-width: 460px;">
+									{transcriptError}
+								</div>
+							{/if}
+							<div class="audit-empty-hints tiny muted">
+								<div>
+									<strong>Where to get it:</strong> Wolverine Access → Student Business → Academic Progress /
+									Degree Audit → <em>Checklist Report (PDF)</em>.
+								</div>
+								<div>
+									<strong>100% private:</strong> Parsed locally in your browser with PDF.js and saved only
+									in your browser's local storage — your file, grades, and UMID are never sent to a server.
+								</div>
+							</div>
+						</div>
+					{:else}
+						<div class="audit-hero">
+							<div class="audit-hero-main">
+								<div class="audit-hero-title-row">
+									<h2>{auditPrimaryProgram?.program ?? activeProgram?.name ?? 'Degree Audit Checklist'}</h2>
+									{#if degreeAudit.requirementTerm}
+										<span class="meta-pill mono">Req Term: {degreeAudit.requirementTerm}</span>
+									{/if}
+									{#if degreeAudit.expectedGradTerm}
+										<span class="meta-pill mono">Expected Grad: {degreeAudit.expectedGradTerm}</span>
+									{/if}
+								</div>
+								<div class="audit-hero-meta mono tiny muted">
+									{#if degreeAudit.studentName}
+										<span>{degreeAudit.studentName}</span>
+									{/if}
+									{#if degreeAudit.uniqname}
+										<span>({degreeAudit.uniqname})</span>
+									{/if}
+									{#if degreeAudit.generatedOn}
+										<span>· Generated {degreeAudit.generatedOn}</span>
+									{/if}
+									<span>· Local only (stored in browser)</span>
+								</div>
+							</div>
+							<div class="audit-hero-actions">
+								{#if auditRemainingCourses.length > 0}
+									<button class="mini-btn audit-flow-btn" onclick={flowchartRemainingAudit}>
+										Flowchart Remaining ({auditRemainingCourses.length})
+									</button>
+								{/if}
+								<button class="mini-btn" onclick={() => transcriptFileInput?.click()}>
+									Replace PDF
+								</button>
+								<button class="link-btn" onclick={clearDegreeAudit}>Clear</button>
+							</div>
+						</div>
+
+						<div class="audit-kpi-grid">
+							<div class="audit-kpi-card">
+								<div class="audit-kpi-top mono tiny muted">
+									<span>Degree Credits</span>
+									<span>{degreeAudit.totalRequiredCredits ?? activeProgram?.total_credits ?? 128} req'd</span>
+								</div>
+								<div class="audit-kpi-val mono">
+									{degreeAudit.totalCountedCredits ??
+										(degreeAudit.ctp ?? 0) + (degreeAudit.inProgressCredits ?? 0)}
+									<span class="muted tiny">
+										/ {degreeAudit.totalRequiredCredits ?? activeProgram?.total_credits ?? 128} cr
+									</span>
+								</div>
+								{#if degreeAudit.totalRequiredCredits}
+									{@const req = Math.max(1, degreeAudit.totalRequiredCredits)}
+									{@const ctpW = Math.min(100, ((degreeAudit.ctp ?? 0) / req) * 100)}
+									{@const totW = Math.min(
+										100,
+										((degreeAudit.totalCountedCredits ??
+											(degreeAudit.ctp ?? 0) + (degreeAudit.inProgressCredits ?? 0)) /
+											req) *
+											100
+									)}
+									<div class="audit-bar-track">
+										<div class="audit-bar-ip" style="width: {totW}%"></div>
+										<div class="audit-bar-done" style="width: {ctpW}%"></div>
+									</div>
+								{/if}
+								<div class="audit-kpi-sub mono tiny muted">
+									{degreeAudit.ctp ?? 0} CTP + {degreeAudit.inProgressCredits ?? 0} IP
+								</div>
+							</div>
+
+							{#if degreeAudit.residencyCredits != null && degreeAudit.residencyRequired != null}
+								{@const resW = Math.min(
+									100,
+									(degreeAudit.residencyCredits / Math.max(1, degreeAudit.residencyRequired)) * 100
+								)}
+								<div class="audit-kpi-card">
+									<div class="audit-kpi-top mono tiny muted">
+										<span>UM-AA Residency</span>
+										<span>{degreeAudit.residencyRequired} cr min</span>
+									</div>
+									<div class="audit-kpi-val mono">
+										{degreeAudit.residencyCredits}
+										<span class="muted tiny">/ {degreeAudit.residencyRequired} cr</span>
+									</div>
+									<div class="audit-bar-track">
+										<div
+											class={degreeAudit.residencyCredits >= degreeAudit.residencyRequired
+												? 'audit-bar-done'
+												: 'audit-bar-ip'}
+											style="width: {resW}%"
+										></div>
+									</div>
+									<div class="audit-kpi-sub mono tiny muted">
+										{degreeAudit.residencyCredits >= degreeAudit.residencyRequired
+											? 'Meets Ann Arbor minimum'
+											: `${Math.max(0, degreeAudit.residencyRequired - degreeAudit.residencyCredits).toFixed(0)} cr needed`}
+									</div>
+								</div>
+							{/if}
+
+							{#if degreeAudit.upperTechResidencyCredits != null && degreeAudit.upperTechResidencyRequired != null}
+								{@const techW = Math.min(
+									100,
+									(degreeAudit.upperTechResidencyCredits /
+										Math.max(1, degreeAudit.upperTechResidencyRequired)) *
+										100
+								)}
+								<div class="audit-kpi-card">
+									<div class="audit-kpi-top mono tiny muted">
+										<span>300+ Tech Residency</span>
+										<span>CoE UM-AA</span>
+									</div>
+									<div class="audit-kpi-val mono">
+										{degreeAudit.upperTechResidencyCredits}
+										<span class="muted tiny">/ {degreeAudit.upperTechResidencyRequired} cr</span>
+									</div>
+									<div class="audit-bar-track">
+										<div
+											class={degreeAudit.upperTechResidencyCredits >=
+											degreeAudit.upperTechResidencyRequired
+												? 'audit-bar-done'
+												: 'audit-bar-ip'}
+											style="width: {techW}%"
+										></div>
+									</div>
+									<div class="audit-kpi-sub mono tiny muted">
+										{Math.max(
+											0,
+											degreeAudit.upperTechResidencyRequired - degreeAudit.upperTechResidencyCredits
+										).toFixed(0)} cr remaining
+									</div>
+								</div>
+							{/if}
+
+							<div class="audit-kpi-card">
+								<div class="audit-kpi-top mono tiny muted">
+									<span>GPA</span>
+									<span>2.00 min</span>
+								</div>
+								<div class="audit-kpi-val mono">
+									{degreeAudit.gpa && degreeAudit.gpa > 0 ? degreeAudit.gpa.toFixed(3) : '—'}
+									{#if degreeAudit.majorGpa != null}
+										<span class="muted tiny">· Maj {degreeAudit.majorGpa.toFixed(3)}</span>
+									{/if}
+								</div>
+								<div class="audit-kpi-sub mono tiny muted">
+									{degreeAudit.gpa && degreeAudit.gpa > 0
+										? 'Cumulative UM-AA GPA'
+										: 'No graded UM-AA terms yet'}
+								</div>
+							</div>
+
+							<div class="audit-kpi-card">
+								<div class="audit-kpi-top mono tiny muted">
+									<span>Checklist Items</span>
+									<span>{degreeAudit.summaryCounts.total} tracked</span>
+								</div>
+								<div class="audit-kpi-counts mono">
+									<span class="ast-complete">✓ {degreeAudit.summaryCounts.complete}</span>
+									<span class="ast-in_progress">◔ {degreeAudit.summaryCounts.in_progress}</span>
+									<span class="ast-not_complete">◆ {degreeAudit.summaryCounts.not_complete}</span>
+								</div>
+								{#if degreeAudit.summaryCounts.total > 0}
+									{@const t = degreeAudit.summaryCounts.total}
+									{@const cW = (degreeAudit.summaryCounts.complete / t) * 100}
+									{@const iW = ((degreeAudit.summaryCounts.complete + degreeAudit.summaryCounts.in_progress) / t) * 100}
+									<div class="audit-bar-track">
+										<div class="audit-bar-ip" style="width: {iW}%"></div>
+										<div class="audit-bar-done" style="width: {cW}%"></div>
+									</div>
+								{/if}
+								<div class="audit-kpi-sub mono tiny muted">
+									{degreeAudit.summaryCounts.complete} done · {degreeAudit.summaryCounts.in_progress} IP · {degreeAudit.summaryCounts.not_complete} left
+								</div>
+							</div>
+						</div>
+
+						{#if auditInProgressTerms.length > 0}
+							<div class="audit-terms-strip">
+								<span class="mono bold tiny muted">In Progress by Term:</span>
+								{#each auditInProgressTerms as [term, codes]}
+									<div class="audit-term-cluster">
+										<span class="audit-term-badge mono">{term}</span>
+										{#each codes as code}
+											<button
+												class="audit-term-course mono"
+												onclick={() => inspectCourse(code)}
+												title="Inspect {code}"
+											>
+												{code}
+											</button>
+										{/each}
+									</div>
+								{/each}
+							</div>
+						{/if}
+
+						<div class="board-bar">
+							<div class="board-bar-group">
+								<button
+									class="mini-btn"
+									class:active={auditStatusFilter === 'all'}
+									onclick={() => (auditStatusFilter = 'all')}
+								>
+									All ({degreeAudit.summaryCounts.total})
+								</button>
+								<button
+									class="mini-btn"
+									class:active={auditStatusFilter === 'not_complete'}
+									onclick={() => (auditStatusFilter = 'not_complete')}
+								>
+									◆ Not Complete ({degreeAudit.summaryCounts.not_complete})
+								</button>
+								<button
+									class="mini-btn"
+									class:active={auditStatusFilter === 'in_progress'}
+									onclick={() => (auditStatusFilter = 'in_progress')}
+								>
+									◔ In Progress ({degreeAudit.summaryCounts.in_progress})
+								</button>
+								<button
+									class="mini-btn"
+									class:active={auditStatusFilter === 'complete'}
+									onclick={() => (auditStatusFilter = 'complete')}
+								>
+									✓ Complete ({degreeAudit.summaryCounts.complete})
+								</button>
+							</div>
+							<div class="board-bar-group">
+								{#if auditStatusFilter === 'all'}
+									<label class="tiny-check eligible-filter-check">
+										<input type="checkbox" bind:checked={auditHideComplete} />
+										<span>Hide complete groups</span>
+									</label>
+								{/if}
+								<input
+									class="audit-filter-input mono"
+									type="search"
+									placeholder="Filter requirements, courses, terms…"
+									bind:value={auditSearch}
+								/>
+							</div>
+						</div>
+
+						{#if filteredAuditSections.length > 0}
+							<div class="audit-sections">
+								{#each filteredAuditSections as sec}
+									<section class="audit-section">
+										<div class="audit-section-head">
+											<h3>{sec.title}</h3>
+											{#if sec.metaLine}
+												<span class="meta-pill mono">{sec.metaLine}</span>
+											{/if}
+										</div>
+
+										<div class="audit-groups">
+											{#each sec.groups as grp}
+												{@const groupRefCourses = [
+													...new Set(
+														grp.rows
+															.filter((r) => !r.isNotUsedRow)
+															.flatMap((r) => r.referencedCourses)
+													)
+												]}
+												<div class="audit-group agroup-{grp.status}">
+													<div class="audit-group-head">
+														<span class="audit-status-pill astatus-{grp.status} mono">
+															{auditStatusSymbol(grp.status)} {auditStatusLabel(grp.status)}
+														</span>
+														<strong class="audit-group-title">{grp.title}</strong>
+														{#if grp.metaLine}
+															<span class="meta-pill mono">{grp.metaLine}</span>
+														{/if}
+														{#if groupRefCourses.length >= 2}
+															<button
+																class="board-section-tree-btn mono"
+																onclick={() => focusOnSection(grp.title, groupRefCourses, 'audit')}
+																title="Open prerequisite arrow tree for {groupRefCourses.length} courses in {grp.title}"
+															>
+																Tree ({groupRefCourses.length})
+															</button>
+														{/if}
+													</div>
+
+													<div class="audit-rows">
+														{#each grp.rows as row}
+															{@const showRefPills =
+																row.referencedCourses.length > 0 &&
+																(row.status === 'not_complete' || row.referencedCourses.length > 1)}
+															<div
+																class="audit-row arow-{row.status}"
+																class:arow-not-used={row.isNotUsedRow}
+															>
+																<div class="audit-row-left">
+																	<span
+																		class="audit-row-icon aicon-{row.status} mono"
+																		title={auditStatusLabel(row.status)}
+																	>
+																		{auditStatusSymbol(row.status)}
+																	</span>
+																	<div class="audit-row-desc">
+																		<div class="audit-row-label">{row.label}</div>
+																		{#if showRefPills}
+																			<div class="audit-ref-pills">
+																				{#each row.referencedCourses as refCode}
+																					{@const live = flowchart?.progress.courses[refCode]}
+																					{@const liveSt =
+																						live?.status ??
+																						(completedCourses.includes(refCode)
+																							? 'completed'
+																							: inProgressCourses.includes(refCode)
+																								? 'in_progress'
+																								: null)}
+																					<button
+																						class="audit-ref-chip mono {liveSt ? `aref-${liveSt}` : ''}"
+																						onclick={() => inspectCourse(refCode)}
+																						title={live?.missing_enforced
+																							? `${refCode} — Missing: ${live.missing_enforced}`
+																							: liveSt
+																								? `${refCode} (${liveSt.replace(/_/g, ' ')})`
+																								: `Inspect ${refCode}`}
+																					>
+																						{#if liveSt === 'completed'}✓{:else if liveSt === 'in_progress'}◔{:else if liveSt === 'eligible' || liveSt === 'eligible_with_coreq'}▶{:else if liveSt === 'locked'}🔒{/if}
+																						{refCode}
+																					</button>
+																				{/each}
+																				{#if row.referencedCourses.length > 1}
+																					<button
+																						class="audit-ref-tree-btn mono"
+																						onclick={() =>
+																							focusOnSection(
+																								row.label.slice(0, 60),
+																								row.referencedCourses,
+																								'audit'
+																							)}
+																						title="View prerequisite tree for these options"
+																					>
+																						Tree
+																					</button>
+																				{/if}
+																			</div>
+																		{/if}
+																	</div>
+																</div>
+
+																<div class="audit-row-right">
+																	{#if row.valueText}
+																		<div class="audit-row-val mono">
+																			{row.valueText}
+																		</div>
+																	{/if}
+																	{#if row.courses.length > 0}
+																		<div class="audit-course-list">
+																			{#each row.courses as c}
+																				{@const inspectTarget = c.mappedTo ?? (c.isDepartmentalX ? null : c.code)}
+																				<div
+																					class="audit-course-item"
+																					class:acourse-ip={c.inProgress}
+																				>
+																					<span class="audit-course-term mono muted">{c.term}</span>
+																					{#if inspectTarget}
+																						<button
+																							class="audit-course-code mono bold"
+																							onclick={() => inspectCourse(inspectTarget)}
+																							title={c.mappedTo
+																								? `Inspect equivalent ${c.mappedTo}`
+																								: `Inspect ${c.code}`}
+																						>
+																							{c.code}
+																						</button>
+																					{:else}
+																						<span class="audit-course-code mono bold muted">
+																							{c.code}
+																						</span>
+																					{/if}
+																					<span class="audit-course-title">
+																						{c.title}
+																						{#if c.subtitle}
+																							<span class="muted">({c.subtitle})</span>
+																						{/if}
+																					</span>
+																					{#if c.mappedTo}
+																						<span
+																							class="audit-map-pill mono"
+																							title="Mapped to {c.mappedTo} for prerequisites and requirement tracking"
+																						>
+																							→ {c.mappedTo}
+																						</span>
+																					{/if}
+																					<span class="audit-course-cr mono muted">
+																						{c.credits.toFixed(2)}
+																					</span>
+																					<span
+																						class="audit-grade-pill mono {c.inProgress
+																							? 'agrade-ip'
+																							: c.isTransfer
+																								? 'agrade-t'
+																								: row.isNotUsedRow
+																									? 'agrade-nu'
+																									: 'agrade-pass'}"
+																					>
+																						{c.inProgress ? 'IP' : c.grade}
+																					</span>
+																				</div>
+																			{/each}
+																		</div>
+																	{:else if !row.valueText}
+																		<span class="tiny muted mono">—</span>
+																	{/if}
+																	{#if row.notes.length > 0}
+																		<div class="audit-row-notes tiny muted">
+																			{#each row.notes as note}
+																				<div>↳ {note}</div>
+																			{/each}
+																		</div>
+																	{/if}
+																</div>
+															</div>
+														{/each}
+													</div>
+												</div>
+											{/each}
+										</div>
+									</section>
+								{/each}
+							</div>
+						{:else}
+							<div class="empty-state">
+								No audit requirements match the current filter.
+							</div>
+						{/if}
 					{/if}
 				</div>
 			{:else if !(onlyEligibleNext && expandedEligibleList)}
@@ -5485,7 +6241,719 @@
 		gap: 0.3rem;
 	}
 
+	.audit-tab-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+	}
+
+	.audit-tab-pill {
+		font-size: 0.65rem;
+		padding: 0.04rem 0.3rem;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--mp-green) 20%, transparent);
+		color: var(--mp-green);
+	}
+
+	.audit-tab-btn.active .audit-tab-pill {
+		background: rgba(0, 0, 0, 0.2);
+		color: inherit;
+	}
+
+	.audit-side-card {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+		padding: 0.5rem 0.55rem;
+		border-radius: 6px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 32%, var(--mp-border-subtle));
+	}
+
+	.audit-side-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.35rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-mini-meter {
+		display: flex;
+		flex-direction: column;
+		gap: 0.22rem;
+	}
+
+	.audit-mini-meter-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.35rem;
+	}
+
+	.audit-bar-track {
+		position: relative;
+		height: 6px;
+		border-radius: 999px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+		overflow: hidden;
+	}
+
+	.audit-bar-ip,
+	.audit-bar-done {
+		position: absolute;
+		top: 0;
+		left: 0;
+		bottom: 0;
+		border-radius: 999px;
+	}
+
+	.audit-bar-ip {
+		background: color-mix(in srgb, var(--mp-cyan) 72%, transparent);
+	}
+
+	.audit-bar-done {
+		background: var(--mp-green);
+	}
+
+	.audit-side-kv {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+		color: var(--mp-text-muted);
+	}
+
+	.audit-side-kv strong {
+		color: var(--mp-text);
+	}
+
+	.audit-side-actions {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+	}
+
+	.audit-flow-btn {
+		border-color: color-mix(in srgb, var(--mp-cyan) 50%, var(--mp-border));
+		background: color-mix(in srgb, var(--mp-cyan) 14%, var(--mp-bg));
+		color: var(--mp-cyan);
+		font-weight: 600;
+	}
+
+	.audit-flow-btn:hover {
+		background: color-mix(in srgb, var(--mp-cyan) 24%, var(--mp-bg));
+		border-color: var(--mp-cyan);
+	}
+
+	.audit-viewport {
+		flex: 1;
+		overflow-y: auto;
+		padding: 0.9rem 1rem 1.75rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.85rem;
+	}
+
+	.audit-empty-card {
+		margin: 2rem auto 0;
+		max-width: 580px;
+		width: 100%;
+		padding: 1.75rem 1.5rem;
+		border-radius: 12px;
+		border: 2px dashed var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		text-align: center;
+		gap: 0.9rem;
+		transition: border-color 0.15s ease, background-color 0.15s ease;
+	}
+
+	.audit-empty-card.drag-over {
+		border-color: var(--mp-cyan);
+		background: color-mix(in srgb, var(--mp-cyan) 10%, var(--mp-bg-elevated));
+	}
+
+	.audit-empty-title {
+		margin: 0;
+		font-size: 1.15rem;
+		color: var(--mp-text);
+	}
+
+	.audit-empty-sub {
+		margin: 0;
+		font-size: 0.86rem;
+		line-height: 1.55;
+		color: var(--mp-text-body);
+		max-width: 500px;
+	}
+
+	.audit-empty-actions {
+		width: 100%;
+		max-width: 300px;
+	}
+
+	.audit-upload-primary {
+		padding: 0.55rem 0.9rem;
+		font-size: 0.82rem;
+	}
+
+	.audit-empty-hints {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		text-align: left;
+		padding-top: 0.6rem;
+		border-top: 1px solid var(--mp-border-subtle);
+		width: 100%;
+		line-height: 1.45;
+	}
+
+	.audit-hero {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		padding: 0.75rem 0.95rem;
+		border-radius: 9px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+	}
+
+	.audit-hero-main {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+	}
+
+	.audit-hero-title-row {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-hero-title-row h2 {
+		margin: 0;
+		font-size: 1.02rem;
+		color: var(--mp-text);
+	}
+
+	.audit-hero-meta {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-hero-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-kpi-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+		gap: 0.55rem;
+	}
+
+	.audit-kpi-card {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		padding: 0.65rem 0.75rem;
+		border-radius: 8px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+	}
+
+	.audit-kpi-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.35rem;
+	}
+
+	.audit-kpi-val {
+		font-size: 1.12rem;
+		font-weight: 700;
+		color: var(--mp-text);
+	}
+
+	.audit-kpi-counts {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		font-size: 0.96rem;
+		font-weight: 700;
+	}
+
+	.ast-complete {
+		color: var(--mp-green);
+	}
+	.ast-in_progress {
+		color: var(--mp-cyan);
+	}
+	.ast-not_complete {
+		color: var(--mp-red);
+	}
+
+	.audit-kpi-sub {
+		margin-top: auto;
+	}
+
+	.audit-terms-strip {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+		padding: 0.52rem 0.75rem;
+		border-radius: 7px;
+		background: color-mix(in srgb, var(--mp-cyan) 7%, var(--mp-bg-elevated));
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 28%, var(--mp-border));
+	}
+
+	.audit-term-cluster {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-term-badge {
+		font-size: 0.68rem;
+		font-weight: 700;
+		padding: 0.1rem 0.38rem;
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--mp-cyan) 18%, transparent);
+		color: var(--mp-cyan);
+	}
+
+	.audit-term-course {
+		font-size: 0.7rem;
+		padding: 0.08rem 0.35rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		cursor: pointer;
+	}
+
+	.audit-term-course:hover {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+
+	.audit-filter-input {
+		font-size: 0.75rem;
+		padding: 0.26rem 0.55rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		min-width: 210px;
+	}
+
+	.audit-filter-input:focus {
+		outline: none;
+		border-color: var(--mp-cyan);
+	}
+
+	.audit-sections {
+		display: flex;
+		flex-direction: column;
+		gap: 0.9rem;
+	}
+
+	.audit-section {
+		padding: 0.8rem 0.9rem;
+		border-radius: 9px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		display: flex;
+		flex-direction: column;
+		gap: 0.65rem;
+	}
+
+	.audit-section-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-section-head h3 {
+		margin: 0;
+		font-family: var(--mono-font);
+		font-size: 0.84rem;
+		letter-spacing: 0.04em;
+		color: var(--mp-cyan);
+	}
+
+	.audit-groups {
+		display: flex;
+		flex-direction: column;
+		gap: 0.65rem;
+	}
+
+	.audit-group {
+		display: flex;
+		flex-direction: column;
+		gap: 0.42rem;
+		padding: 0.6rem 0.7rem;
+		border-radius: 7px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+	}
+
+	.agroup-complete {
+		border-color: color-mix(in srgb, var(--mp-green) 35%, var(--mp-border-subtle));
+	}
+
+	.agroup-in_progress {
+		border-color: color-mix(in srgb, var(--mp-cyan) 35%, var(--mp-border-subtle));
+	}
+
+	.audit-group-head {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-group-title {
+		font-size: 0.84rem;
+		color: var(--mp-text);
+		line-height: 1.35;
+	}
+
+	.audit-status-pill {
+		font-size: 0.66rem;
+		font-weight: 700;
+		padding: 0.08rem 0.4rem;
+		border-radius: 999px;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+
+	.astatus-complete {
+		background: color-mix(in srgb, var(--mp-green) 16%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-green) 42%, transparent);
+		color: var(--mp-green);
+	}
+
+	.astatus-in_progress {
+		background: color-mix(in srgb, var(--mp-cyan) 16%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 42%, transparent);
+		color: var(--mp-cyan);
+	}
+
+	.astatus-not_complete {
+		background: color-mix(in srgb, var(--mp-red) 15%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-red) 42%, transparent);
+		color: var(--mp-red);
+	}
+
+	.astatus-info {
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		color: var(--mp-text-muted);
+	}
+
+	.audit-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	.audit-row {
+		display: grid;
+		grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.15fr);
+		gap: 0.65rem;
+		align-items: start;
+		padding: 0.48rem 0.6rem;
+		border-radius: 6px;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-subtle);
+		border-left-width: 3px;
+	}
+
+	.arow-complete {
+		border-left-color: var(--mp-green);
+	}
+
+	.arow-in_progress {
+		border-left-color: var(--mp-cyan);
+	}
+
+	.arow-not_complete {
+		border-left-color: var(--mp-red);
+	}
+
+	.arow-info {
+		border-left-color: var(--mp-border-strong);
+	}
+
+	.arow-not-used {
+		opacity: 0.78;
+	}
+
+	.audit-row-left {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.45rem;
+		min-width: 0;
+	}
+
+	.audit-row-icon {
+		width: 18px;
+		height: 18px;
+		border-radius: 999px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 0.72rem;
+		font-weight: 700;
+		flex-shrink: 0;
+		margin-top: 0.06rem;
+	}
+
+	.aicon-complete {
+		background: color-mix(in srgb, var(--mp-green) 18%, transparent);
+		color: var(--mp-green);
+	}
+
+	.aicon-in_progress {
+		background: color-mix(in srgb, var(--mp-cyan) 18%, transparent);
+		color: var(--mp-cyan);
+	}
+
+	.aicon-not_complete {
+		background: color-mix(in srgb, var(--mp-red) 18%, transparent);
+		color: var(--mp-red);
+	}
+
+	.aicon-info {
+		background: var(--mp-bg);
+		color: var(--mp-text-muted);
+	}
+
+	.audit-row-desc {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		min-width: 0;
+	}
+
+	.audit-row-label {
+		font-size: 0.8rem;
+		line-height: 1.38;
+		color: var(--mp-text);
+	}
+
+	.audit-ref-pills {
+		display: flex;
+		align-items: center;
+		gap: 0.28rem;
+		flex-wrap: wrap;
+	}
+
+	.audit-ref-chip {
+		font-size: 0.68rem;
+		padding: 0.1rem 0.38rem;
+		border-radius: 4px;
+		border: 1px solid var(--mp-border);
+		background: var(--mp-bg);
+		color: var(--mp-text-body);
+		cursor: pointer;
+	}
+
+	.audit-ref-chip:hover {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+
+	.aref-completed {
+		border-color: color-mix(in srgb, var(--mp-green) 45%, transparent);
+		background: color-mix(in srgb, var(--mp-green) 12%, var(--mp-bg));
+		color: var(--mp-green);
+	}
+
+	.aref-in_progress {
+		border-color: color-mix(in srgb, var(--mp-cyan) 45%, transparent);
+		background: color-mix(in srgb, var(--mp-cyan) 12%, var(--mp-bg));
+		color: var(--mp-cyan);
+	}
+
+	.aref-eligible,
+	.aref-eligible_with_coreq {
+		border-color: color-mix(in srgb, var(--mp-yellow) 55%, transparent);
+		background: color-mix(in srgb, var(--mp-yellow) 14%, var(--mp-bg));
+		color: var(--mp-yellow);
+		font-weight: 600;
+	}
+
+	.aref-locked {
+		color: var(--mp-text-muted);
+	}
+
+	.audit-ref-tree-btn {
+		font-size: 0.65rem;
+		padding: 0.08rem 0.34rem;
+		border-radius: 4px;
+		border: 1px solid color-mix(in srgb, var(--mp-cyan) 40%, var(--mp-border));
+		background: transparent;
+		color: var(--mp-cyan);
+		cursor: pointer;
+	}
+
+	.audit-ref-tree-btn:hover {
+		background: color-mix(in srgb, var(--mp-cyan) 15%, transparent);
+	}
+
+	.audit-row-right {
+		display: flex;
+		flex-direction: column;
+		gap: 0.28rem;
+		min-width: 0;
+	}
+
+	.audit-row-val {
+		align-self: flex-end;
+		font-size: 0.78rem;
+		font-weight: 700;
+		padding: 0.08rem 0.42rem;
+		border-radius: 4px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		color: var(--mp-text);
+	}
+
+	.audit-course-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.22rem;
+	}
+
+	.audit-course-item {
+		display: flex;
+		align-items: baseline;
+		gap: 0.42rem;
+		flex-wrap: wrap;
+		font-size: 0.76rem;
+		padding: 0.16rem 0.32rem;
+		border-radius: 4px;
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border-subtle);
+	}
+
+	.audit-course-item.acourse-ip {
+		border-color: color-mix(in srgb, var(--mp-cyan) 32%, var(--mp-border-subtle));
+	}
+
+	.audit-course-term {
+		font-size: 0.68rem;
+		min-width: 3.7rem;
+		flex-shrink: 0;
+	}
+
+	.audit-course-code {
+		background: none;
+		border: none;
+		padding: 0;
+		font-size: 0.76rem;
+		color: var(--mp-cyan);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	button.audit-course-code:hover {
+		text-decoration: underline;
+	}
+
+	span.audit-course-code {
+		cursor: default;
+		color: var(--mp-text-muted);
+	}
+
+	.audit-course-title {
+		flex: 1;
+		min-width: 100px;
+		color: var(--mp-text-body);
+		line-height: 1.3;
+	}
+
+	.audit-map-pill {
+		font-size: 0.64rem;
+		padding: 0.04rem 0.3rem;
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--mp-purple) 15%, transparent);
+		border: 1px solid color-mix(in srgb, var(--mp-purple) 38%, transparent);
+		color: var(--mp-purple);
+		white-space: nowrap;
+	}
+
+	.audit-course-cr {
+		font-size: 0.7rem;
+		white-space: nowrap;
+		margin-left: auto;
+	}
+
+	.audit-grade-pill {
+		font-size: 0.66rem;
+		font-weight: 700;
+		min-width: 1.55rem;
+		text-align: center;
+		padding: 0.05rem 0.28rem;
+		border-radius: 4px;
+		white-space: nowrap;
+	}
+
+	.agrade-pass {
+		background: color-mix(in srgb, var(--mp-green) 16%, transparent);
+		color: var(--mp-green);
+	}
+
+	.agrade-t {
+		background: color-mix(in srgb, var(--mp-purple) 16%, transparent);
+		color: var(--mp-purple);
+	}
+
+	.agrade-ip {
+		background: color-mix(in srgb, var(--mp-cyan) 18%, transparent);
+		color: var(--mp-cyan);
+	}
+
+	.agrade-nu {
+		background: color-mix(in srgb, var(--mp-red) 15%, transparent);
+		color: var(--mp-red);
+	}
+
+	.audit-row-notes {
+		font-style: italic;
+		padding-left: 0.2rem;
+	}
+
 	@media (max-width: 960px) {
+		.audit-row {
+			grid-template-columns: 1fr;
+		}
+		.audit-row-val {
+			align-self: flex-start;
+		}
+		.audit-filter-input {
+			min-width: 0;
+			flex: 1;
+		}
 		.quick-search-wrap {
 			order: 3;
 			flex: 1 1 100%;
