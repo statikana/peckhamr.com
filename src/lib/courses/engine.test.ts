@@ -113,7 +113,8 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 
 		const si = await buildFlowchartAsync({ program: 'si', mode: 'track', track: 'ux_design' });
 		assert.ok(si.mermaid.includes('SI_487'));
-		assert.ok(si.mermaid.includes('SI_339'));
+		assert.ok(si.mermaid.includes('SI_497'));
+		assert.ok(si.mermaid.includes('SI_338'));
 	});
 
 	it('supports custom user-defined prerequisite links for any course plan', async () => {
@@ -216,9 +217,15 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 
 		const c470 = res.course_reasons['EECS 470'];
 		assert.ok(c470);
-		assert.ok(c470.reasons.some((r) => r.kind === 'capstone'));
+		assert.ok(!c470.reasons.some((r) => r.kind === 'capstone'), 'EECS 470 is no longer an MDE after FA25');
 		assert.ok(c470.reasons.some((r) => r.kind === 'min_credits' && r.detail.includes('10')));
 		assert.ok(c470.reasons.some((r) => r.kind === 'track' && r.detail.includes('Quantum')));
+
+		const c472 = res.course_reasons['EECS 472'];
+		assert.ok(c472);
+		assert.ok(c472.reasons.some((r) => r.kind === 'capstone'), 'EECS 472 is the WN26+ Architecture MDE Capstone');
+		assert.ok(c472.reasons.some((r) => r.kind === 'min_credits' && r.detail.includes('10')));
+		assert.ok(c472.reasons.some((r) => r.kind === 'track' && r.detail.includes('Quantum')));
 
 		const m214 = res.course_reasons['MATH 214'];
 		assert.ok(m214);
@@ -523,5 +530,117 @@ describe('courses engine (sharded full-UMich catalog)', () => {
 		assert.equal(prog.credits_completed, 3, 'Should count 3 credits once, never double-count cross-listed peer');
 		const probRule = prog.rule_progress?.find((r) => r.id === 'ce_prob_stats');
 		assert.ok(probRule?.satisfied_now, 'Completing STATS 425 should satisfy CE Prob & Stats via MATH 425 cross-listing');
+	});
+
+	it('verifies every track across all 22 UMich degree majors builds cleanly with valid catalog courses and updated 2026-2027 curricula', async () => {
+		const boot = await getBootstrapAsync();
+		const progMap = new Map(boot.programs.map((p) => [p.key, p]));
+
+		let trackCount = 0;
+		for (const prog of boot.programs) {
+			if (prog.key === 'custom') continue;
+			assert.ok(prog.tracks.length >= 2, `Expected >=2 tracks for ${prog.key}`);
+			for (const trk of prog.tracks) {
+				trackCount++;
+				for (const noteKey of Object.keys(trk.course_notes ?? {})) {
+					assert.ok(
+						trk.courses.includes(noteKey),
+						`Orphan course_note ${noteKey} in ${prog.key}.${trk.key}`
+					);
+				}
+				const res = await buildFlowchartAsync({ program: prog.key, mode: 'track', track: trk.key });
+				assert.ok(
+					res.graph.nodes.length >= 5,
+					`Expected >=5 nodes for ${prog.key}.${trk.key}, got ${res.graph.nodes.length}`
+				);
+				assert.ok(
+					res.graph.edges.length >= 5,
+					`Expected >=5 edges for ${prog.key}.${trk.key}, got ${res.graph.edges.length}`
+				);
+			}
+		}
+		assert.ok(trackCount >= 100, `Expected >=100 verified tracks across all majors, got ${trackCount}`);
+
+		// Verify every track has explicit track_kind + official_note provenance
+		for (const prog of boot.programs) {
+			if (prog.key === 'custom') continue;
+			for (const trk of prog.tracks) {
+				assert.ok(trk.track_kind, `Missing track_kind on ${prog.key}.${trk.key}`);
+				assert.ok(trk.official_note, `Missing official_note on ${prog.key}.${trk.key}`);
+			}
+		}
+
+		// Spot-check primary-source 2025-2027 curriculum rules across majors
+		const ce = progMap.get('ce')!;
+		assert.ok(ce.mde_courses.includes('EECS 472') && !ce.mde_courses.includes('EECS 470'));
+		assert.ok(!ce.mde_courses.includes('EECS 401'));
+
+		const ee = progMap.get('ee')!;
+		for (const m of ['EECS 411', 'EECS 413', 'EECS 425', 'EECS 427', 'EECS 430', 'EECS 438', 'EECS 452', 'EECS 472', 'EECS 473']) {
+			assert.ok(ee.mde_courses.includes(m), `EE should include MDE ${m}`);
+		}
+		assert.ok(ee.tracks.some((t) => t.key === 'power_energy'));
+		assert.ok(ee.tracks.some((t) => t.key === 'computers'));
+		assert.ok(ee.tracks.some((t) => t.key === 'biomedical'));
+		assert.ok(!ee.requirement_rules?.find((r) => r.id === 'ee_upper_electives')?.courses.includes('EECS 479'));
+
+		const csEng = progMap.get('cs_eng')!;
+		assert.equal(csEng.tracks.filter((t) => t.track_kind === 'official_track').length, 8);
+		assert.ok(csEng.tracks.every((t) => t.courses.includes('EECS 295')));
+		const csEngProf = await evaluateProgressAsync(['EECS 441', 'EECS 295', 'TCHNCLCM 497'], [], undefined, 'cs_eng');
+		assert.equal(csEngProf.senior_design_ready, true);
+
+		const dsEng = progMap.get('ds_eng')!;
+		assert.ok(dsEng.tracks.every((t) => t.courses.includes('STATS 485') && t.courses.includes('EECS 295')));
+
+		const econ = progMap.get('econ')!;
+		assert.deepEqual(econ.mde_courses, ['ECON 495']);
+		assert.equal(econ.tracks.find((t) => t.key === 'honors')?.track_kind, 'official_submajor');
+
+		const si = progMap.get('si')!;
+		assert.ok(si.requirement_rules?.find((r) => r.id === 'si_core_req')?.courses.includes('SI 261'));
+		assert.ok(!si.mde_courses.includes('SI 405'), 'SI 405 is Applied GenAI (selective), not capstone');
+		assert.ok(si.tracks.find((t) => t.key === 'info_analysis')?.courses.includes('SI 485'));
+		assert.ok(si.tracks.find((t) => t.key === 'info_analysis')?.courses.includes('SI 495'));
+		assert.ok(si.tracks.find((t) => t.key === 'ux_design')?.courses.includes('SI 487'));
+		assert.ok(si.tracks.find((t) => t.key === 'ux_design')?.courses.includes('SI 497'));
+
+		const rob = progMap.get('rob')!;
+		assert.deepEqual(
+			rob.tracks.map((t) => t.key),
+			['perception_reasoning', 'dynamics_control', 'hardware_sensors', 'hri', 'full_stack']
+		);
+		assert.ok(rob.tracks.every((t) => t.track_kind === 'official_concentration'));
+
+		const math = progMap.get('math')!;
+		for (const sub of ['pure_math', 'honors_math', 'applied_math', 'discrete_cs', 'quant_finance', 'actuarial', 'secondary_teaching']) {
+			assert.equal(math.tracks.find((t) => t.key === sub)?.track_kind, 'official_submajor');
+		}
+
+		const ross = progMap.get('ross_bba')!;
+		const rossCore = ross.requirement_rules?.find((r) => r.id === 'ross_core_req')?.courses ?? [];
+		assert.ok(rossCore.includes('BE 300') && rossCore.includes('BCOM 350'));
+		assert.ok(!ross.tracks.find((t) => t.key === 'finance')?.courses.includes('FIN 302'));
+
+		const enve = progMap.get('enve')!;
+		assert.deepEqual(enve.mde_courses, ['CEE 402']);
+
+		const clasp = progMap.get('clasp')!;
+		assert.equal(clasp.tracks.filter((t) => t.track_kind === 'mandatory_concentration').length, 4);
+
+		const che = progMap.get('che')!;
+		assert.equal(che.tracks.filter((t) => t.track_kind === 'official_concentration').length, 4);
+
+		const me = progMap.get('me')!;
+		assert.equal(me.tracks.filter((t) => t.track_kind === 'official_concentration').length, 3);
+		assert.ok(me.mde_courses.includes('MECHENG 450') && me.mde_courses.includes('MECHENG 455'));
+
+		const ioe = progMap.get('ioe')!;
+		assert.ok(ioe.requirement_rules?.find((r) => r.id === 'ioe_core_req')?.courses.includes('IOE 474'));
+		assert.equal(ioe.tracks.find((t) => t.key === 'financial_eng')?.track_kind, 'official_concentration');
+
+		const ners = progMap.get('ners')!;
+		assert.ok(ners.requirement_rules?.find((r) => r.id === 'ners_coe_core')?.courses.includes('NERS 320'));
+		assert.ok(ners.tracks.every((t) => t.courses.includes('NERS 491') && t.courses.includes('NERS 492')));
 	});
 });

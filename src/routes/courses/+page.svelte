@@ -195,6 +195,25 @@
 		return activeProgram.tracks.find((t) => t.key === selectedTrack) ?? activeProgram.tracks[0] ?? null;
 	});
 
+	function trackKindLabel(kind?: string): string {
+		switch (kind) {
+			case 'mandatory_concentration':
+				return 'Mandatory Conc.';
+			case 'official_concentration':
+				return 'Official Conc.';
+			case 'official_submajor':
+				return 'Official Submajor';
+			case 'official_pathway':
+				return 'Official Pathway';
+			case 'official_track':
+				return 'Official Track';
+			case 'suggested_focus':
+				return 'Focus Guide';
+			default:
+				return '';
+		}
+	}
+
 	let auditRemainingCourses = $derived.by(() => {
 		if (!degreeAudit) return [];
 		const activeSet = new Set([...completedCourses, ...inProgressCourses]);
@@ -1962,17 +1981,28 @@
 								<button
 									class="track-item"
 									class:active={selectedTrack === trk.key}
+									title={trk.official_note || trk.label}
 									onclick={() => {
 										focusedSection = null;
 										selectedTrack = trk.key;
 										mobileSidebarOpen = false;
 									}}
 								>
-									<span class="track-name">{trk.label}</span>
+									<span class="track-item-main">
+										<span class="track-name">{trk.label}</span>
+										{#if trk.track_kind}
+											<span class="track-kind-pill track-kind-{trk.track_kind}">
+												{trackKindLabel(trk.track_kind)}
+											</span>
+										{/if}
+									</span>
 									<span class="track-count">{trk.courses.length}</span>
 								</button>
 							{/each}
 						</div>
+						{#if activeTrackObj?.official_note}
+							<p class="track-official-note">{activeTrackObj.official_note}</p>
+						{/if}
 					</section>
 				{:else if mode === 'course'}
 					<section class="panel">
@@ -4282,6 +4312,53 @@
 		border-color: var(--mp-accent);
 		background: color-mix(in srgb, var(--mp-accent) 12%, var(--mp-bg-elevated));
 		font-weight: 600;
+	}
+
+	.track-item-main {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.18rem;
+		min-width: 0;
+	}
+
+	.track-kind-pill {
+		display: inline-block;
+		font-size: 0.64rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		padding: 0.06rem 0.34rem;
+		border-radius: 4px;
+		line-height: 1.3;
+		border: 1px solid var(--mp-border-subtle);
+		color: var(--mp-text-muted);
+		background: var(--mp-bg);
+	}
+
+	.track-kind-mandatory_concentration,
+	.track-kind-official_concentration,
+	.track-kind-official_submajor,
+	.track-kind-official_pathway {
+		color: var(--mp-accent);
+		border-color: color-mix(in srgb, var(--mp-accent) 40%, transparent);
+		background: color-mix(in srgb, var(--mp-accent) 10%, var(--mp-bg));
+	}
+
+	.track-kind-official_track {
+		color: #0ea5e9;
+		border-color: color-mix(in srgb, #0ea5e9 40%, transparent);
+		background: color-mix(in srgb, #0ea5e9 10%, var(--mp-bg));
+	}
+
+	.track-official-note {
+		margin: 0.5rem 0 0;
+		font-size: 0.72rem;
+		line-height: 1.4;
+		color: var(--mp-text-muted);
+		padding: 0.42rem 0.52rem;
+		border-radius: 6px;
+		border: 1px solid var(--mp-border-subtle);
+		background: var(--mp-bg);
 	}
 
 	.track-count {

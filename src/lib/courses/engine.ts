@@ -597,6 +597,10 @@ export function evaluateProgress(
 			const has400 = effectiveCompleted.has('EECS 400') || effectiveCompleted.has('EECS 496');
 			const hasTc = effectiveCompleted.has('TCHNCLCM 496');
 			targetNote = `MDE ${mdeCompleted.length}/1 · EECS 400 ${has400 ? '✓' : '○'} · TC 496 ${hasTc ? '✓' : '○'}`;
+		} else if (cat.courses.includes('EECS 295') && cat.courses.includes('TCHNCLCM 497')) {
+			const hasProf = effectiveCompleted.has('EECS 295') || effectiveCompleted.has('EECS 496');
+			const hasTc = effectiveCompleted.has('TCHNCLCM 497');
+			targetNote = `MDE ${mdeCompleted.length}/1 · EECS 295 ${hasProf ? '✓' : '○'} · TC 497 ${hasTc ? '✓' : '○'}`;
 		} else if (typeof cat.required_courses === 'number') {
 			targetNote = `${Math.min(done.length, cat.required_courses)}/${cat.required_courses} required`;
 		} else if (typeof cat.required_credits === 'number') {
@@ -625,11 +629,18 @@ export function evaluateProgress(
 		: 0;
 	const coreElReq = coreElCat?.required_courses ?? 2;
 	const hasEecs400 = prog.categories.some((c) => c.courses.includes('EECS 400'));
+	const hasEecs295 = prog.categories.some(
+		(c) => c.courses.includes('EECS 295') && c.courses.includes('TCHNCLCM 497')
+	);
 	const seniorDesignReady = hasEecs400
 		? mdeCompleted.length >= 1 &&
 			(effectiveCompleted.has('EECS 400') || effectiveCompleted.has('EECS 496')) &&
 			effectiveCompleted.has('TCHNCLCM 496')
-		: prog.mde_courses.length > 0 && mdeCompleted.length >= 1;
+		: hasEecs295
+			? mdeCompleted.length >= 1 &&
+				(effectiveCompleted.has('EECS 295') || effectiveCompleted.has('EECS 496')) &&
+				effectiveCompleted.has('TCHNCLCM 497')
+			: prog.mde_courses.length > 0 && mdeCompleted.length >= 1;
 
 	const ruleProgress: RuleProgress[] = evaluateRuleProgress(
 		prog,

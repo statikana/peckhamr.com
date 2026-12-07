@@ -170,9 +170,19 @@ export interface CategorySummary {
 	required_credits?: number | null;
 }
 
+export type TrackKind =
+	| 'mandatory_concentration'
+	| 'official_concentration'
+	| 'official_submajor'
+	| 'official_pathway'
+	| 'official_track'
+	| 'suggested_focus';
+
 export interface TrackSummary {
 	key: string;
 	label: string;
+	track_kind?: TrackKind;
+	official_note?: string;
 	courses: string[];
 	course_notes?: Record<string, string>;
 }
