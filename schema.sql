@@ -69,3 +69,21 @@ CREATE TABLE IF NOT EXISTS MagicChatMessages (
     message TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
+
+-- UMich Course Planner Optional Share Snapshots & Cloud Sync
+CREATE TABLE IF NOT EXISTS CoursePlanSnapshots (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT 'Shared Course Plan',
+    plan_json TEXT NOT NULL,
+    owner_id TEXT DEFAULT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS CourseUserPlans (
+    user_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT 'My Course Plan',
+    plan_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);

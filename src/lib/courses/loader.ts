@@ -3,6 +3,7 @@ import type {
 	CompactCourseIndexEntry,
 	CourseData,
 	CustomPrereqLink,
+	MinorsPayload,
 	PrereqExpr,
 	ProgramDefinition,
 	ShardedProgramsPayload
@@ -30,6 +31,7 @@ async function getCloudflareAssetsBinding(): Promise<AssetsBindingLike | null> {
 const DATA_PREFIX = '/courses-data';
 
 let programsCache: ShardedProgramsPayload | null = null;
+let minorsCache: MinorsPayload | null = null;
 let indexCache: CompactCourseIndexEntry[] | null = null;
 const subjectCache = new Map<string, Record<string, CourseData>>();
 
@@ -91,6 +93,18 @@ export async function loadProgramsPayload(
 		throw new Error('Failed to load sharded courses-data/programs.json');
 	}
 	programsCache = data;
+	return data;
+}
+
+export async function loadMinorsPayload(
+	assets?: AssetsBindingLike | null
+): Promise<MinorsPayload> {
+	if (minorsCache) return minorsCache;
+	const data = await readStaticJson<MinorsPayload>('minors.json', assets);
+	if (!data) {
+		return { schema_version: 1, programs: [] };
+	}
+	minorsCache = data;
 	return data;
 }
 
@@ -233,6 +247,7 @@ export async function loadCatalogSlice(params: {
 
 export function clearLoaderCache(): void {
 	programsCache = null;
+	minorsCache = null;
 	indexCache = null;
 	subjectCache.clear();
 }

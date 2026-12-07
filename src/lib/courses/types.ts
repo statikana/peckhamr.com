@@ -442,3 +442,159 @@ export interface BootstrapResponse {
 		offered_terms: string[];
 	}>;
 }
+
+// ---------------------------------------------------------------------------
+// 1.1 Multi-Semester 4-Year Roadmap Planner
+// ---------------------------------------------------------------------------
+
+export type SemesterSeason = 'FA' | 'WN' | 'SP' | 'SU';
+
+export interface RoadmapSemester {
+	/** Stable term identifier e.g. "FA26", "WN27", "SP27", "SU27" */
+	id: string;
+	/** Display label e.g. "Fall 2026" */
+	label: string;
+	season: SemesterSeason;
+	year: number;
+	courses: string[];
+}
+
+export type RoadmapIssueSeverity = 'error' | 'warning' | 'info';
+
+export type RoadmapIssueKind =
+	| 'prereq_order'
+	| 'cadence_mismatch'
+	| 'non_concurrency'
+	| 'senior_design_concurrency'
+	| 'sequential_capstone'
+	| 'credit_overload'
+	| 'credit_underload'
+	| 'duplicate_course'
+	| 'already_completed'
+	| 'high_workload';
+
+export interface RoadmapIssue {
+	severity: RoadmapIssueSeverity;
+	kind: RoadmapIssueKind;
+	semester_id: string | null;
+	course?: string;
+	related_courses?: string[];
+	message: string;
+}
+
+export interface RoadmapSemesterSummary {
+	id: string;
+	label: string;
+	season: SemesterSeason;
+	year: number;
+	courses: string[];
+	total_credits: number;
+	avg_workload_pct: number | null;
+	bottleneck_courses: string[];
+	issues: RoadmapIssue[];
+}
+
+export interface RoadmapValidationReport {
+	semesters: RoadmapSemesterSummary[];
+	issues: RoadmapIssue[];
+	error_count: number;
+	warning_count: number;
+	total_planned_credits: number;
+	unique_planned_courses: string[];
+	unplanned_target_courses: string[];
+}
+
+// ---------------------------------------------------------------------------
+// 1.2 Dual Major, Minor & CoE Supplemental Studies
+// ---------------------------------------------------------------------------
+
+export type SecondaryProgramKind = 'minor' | 'supplemental_studies';
+
+export interface SecondaryProgramDefinition {
+	key: string;
+	name: string;
+	kind: SecondaryProgramKind;
+	school: string;
+	department: string;
+	min_credits: number;
+	min_grade: string;
+	/** Maximum number of courses allowed to double-count with a primary major (null = department/college policy). */
+	max_shared_with_major: number | null;
+	/** Program keys that are officially ineligible to declare this credential. */
+	excluded_majors: string[];
+	official_source: string;
+	policy_notes: string[];
+	prerequisites: string[];
+	requirement_rules: RequirementRule[];
+}
+
+export interface MinorsPayload {
+	schema_version: number;
+	programs: SecondaryProgramDefinition[];
+}
+
+export interface DualPolicyNotice {
+	severity: 'error' | 'warning' | 'info';
+	code: string;
+	title: string;
+	detail: string;
+	affected_courses?: string[];
+}
+
+export interface DualProgramEvaluation {
+	primary_key: string;
+	primary_name: string;
+	secondary_type: 'major' | 'minor' | 'supplemental_studies';
+	secondary_key: string;
+	secondary_name: string;
+	secondary_school: string;
+	secondary_min_credits: number;
+	secondary_completed_credits: number;
+	secondary_in_progress_credits: number;
+	secondary_planned_credits: number;
+	secondary_rules: RuleProgress[];
+	/** Courses appearing in BOTH primary requirements/plan and secondary requirements. */
+	overlapping_courses: string[];
+	/** Courses already completed/in-progress/planned that count toward BOTH primary and secondary. */
+	active_shared_courses: string[];
+	/** Prerequisites shared by both programs. */
+	shared_prerequisites: string[];
+	/** Net additional unique courses needed solely for the secondary credential (excluding already satisfied/overlapping). */
+	additional_courses_needed: string[];
+	/** Net additional estimated credits beyond primary major. */
+	estimated_extra_credits: number;
+	max_shared_allowed: number | null;
+	policies: DualPolicyNotice[];
+}
+
+// ---------------------------------------------------------------------------
+// 1.3 Shareable Plan URLs & Optional Cloud Sync
+// ---------------------------------------------------------------------------
+
+export interface ShareablePlanPayload {
+	/** Schema version (currently 1) */
+	v: 1;
+	/** Optional plan label */
+	title?: string;
+	program: string;
+	mode: FlowchartMode;
+	track?: string | null;
+	course?: string | null;
+	secondary?: { type: 'major' | 'minor' | 'supplemental_studies'; key: string } | null;
+	completed: string[];
+	in_progress: string[];
+	custom_courses?: string[];
+	custom_title?: string;
+	custom_prereqs?: Record<string, CustomPrereqLink[]>;
+	roadmap?: Array<{ id: string; label?: string; courses: string[] }>;
+}
+
+export interface SharedPlanRecord {
+	id: string;
+	title: string;
+	plan: ShareablePlanPayload;
+	created_at: number;
+	updated_at: number;
+	owner_id?: string | null;
+	is_public: boolean;
+}

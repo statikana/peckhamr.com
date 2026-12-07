@@ -1,0 +1,879 @@
+{
+  "schema_version": 1,
+  "programs": [
+    {
+      "key": "cs_minor",
+      "name": "Minor in Computer Science",
+      "kind": "minor",
+      "school": "LSA / CSE",
+      "department": "EECS (CSE Division)",
+      "min_credits": 15,
+      "min_grade": "C",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["cs_eng", "cs_lsa", "ce", "ds_eng", "ds_lsa"],
+      "official_source": "U-M CSE Computer Science Minor Program Guide (cse.engin.umich.edu)",
+      "policy_notes": [
+        "All courses for the CS minor must be completed with a grade of C or better.",
+        "Students majoring in Computer Science (Eng/LSA), Computer Engineering, or Data Science (Eng/LSA) cannot declare the CS minor.",
+        "LSA policy permits at most 1 course to double-count between a minor and major requirements (CoE students should verify home-department double-counting limits; e.g., EE majors may share EECS 280)."
+      ],
+      "prerequisites": ["MATH 115", "EECS 183", "ENGR 101", "ENGR 151"],
+      "requirement_rules": [
+        {
+          "id": "cs_minor_discrete",
+          "label": "Discrete Mathematics",
+          "kind": "choose_n",
+          "required_count": 1,
+          "min_grade": "C",
+          "courses": ["EECS 203", "MATH 465", "MATH 565"],
+          "note": "EECS 203 (or MATH 465 / MATH 565)."
+        },
+        {
+          "id": "cs_minor_core",
+          "label": "Programming & Data Structures Core",
+          "kind": "required_all",
+          "min_grade": "C",
+          "courses": ["EECS 280", "EECS 281"],
+          "note": "Both EECS 280 and EECS 281 required with C or better."
+        },
+        {
+          "id": "cs_minor_ulcs",
+          "label": "Approved CS Minor Elective (ULCS)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "min_grade": "C",
+          "courses": [
+            "EECS 370",
+            "EECS 376",
+            "EECS 388",
+            "EECS 442",
+            "EECS 445",
+            "EECS 477",
+            "EECS 481",
+            "EECS 482",
+            "EECS 484",
+            "EECS 485",
+            "EECS 487",
+            "EECS 489",
+            "EECS 490",
+            "EECS 492",
+            "EECS 493"
+          ],
+          "note": "At least 1 approved upper-level CS elective (typically requires EECS 281)."
+        }
+      ]
+    },
+    {
+      "key": "math_minor",
+      "name": "Minor in Mathematics",
+      "kind": "minor",
+      "school": "LSA",
+      "department": "Department of Mathematics",
+      "min_credits": 15,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["math"],
+      "official_source": "U-M LSA Department of Mathematics Minor Guidelines (lsa.umich.edu/math)",
+      "policy_notes": [
+        "Requires at least 5 courses (15+ credits): 1–3 Basic courses (at most 1 from each area: Multivariable Calc, Linear Algebra, Diff Eq) plus 2–4 Upper-Level courses.",
+        "All courses (including prerequisites) must be passed with C- or better; no Pass/Fail; at least 9 credits in-residence through U-M Math.",
+        "LSA students may double-count at most 1 course with a major; CoE home-unit students are exempt from the LSA 1-course cap (check CoE advisor for technical elective overlap)."
+      ],
+      "prerequisites": ["MATH 115", "MATH 116"],
+      "requirement_rules": [
+        {
+          "id": "math_minor_basic",
+          "label": "Basic Math Courses (1–3 courses, max 1 per area)",
+          "kind": "choose_n",
+          "required_count": 2,
+          "min_grade": "C-",
+          "courses": [
+            "MATH 205",
+            "MATH 215",
+            "MATH 285",
+            "MATH 214",
+            "MATH 217",
+            "MATH 417",
+            "MATH 419",
+            "MATH 216",
+            "MATH 286",
+            "MATH 316"
+          ],
+          "note": "Max 3 total Basic courses and max 1 per area (Multivariable: 205/215/285; Linear Algebra: 214/217/417/419; Differential Equations: 216/286/316)."
+        },
+        {
+          "id": "math_minor_upper",
+          "label": "Upper-Level Math Electives (2–4 courses)",
+          "kind": "choose_n",
+          "required_count": 3,
+          "min_grade": "C-",
+          "courses": [
+            "MATH 351",
+            "MATH 412",
+            "MATH 420",
+            "MATH 425",
+            "MATH 451",
+            "MATH 465",
+            "MATH 471",
+            "MATH 565"
+          ],
+          "note": "At least 2 upper-level courses (total of 5 courses across Basic + Upper-Level)."
+        }
+      ]
+    },
+    {
+      "key": "business_minor",
+      "name": "Minor in Business",
+      "kind": "minor",
+      "school": "Ross School of Business",
+      "department": "Stephen M. Ross School of Business",
+      "min_credits": 15,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["ross_bba"],
+      "official_source": "U-M Ross School of Business Minor in Business Curriculum (michiganross.umich.edu)",
+      "policy_notes": [
+        "15 credits minimum taken for a letter grade with >=2.000 minor GPA. ECON 101 must be completed by graduation.",
+        "Competitive admission (typically spring of sophomore year, 55+ credits, MATH 105+ and First-Year Writing completed).",
+        "Core consists of 4 business areas (12 cr) plus >=3 credits of 300/400-level Ross electives (or ES 250 / additional core course)."
+      ],
+      "prerequisites": ["ECON 101", "MATH 115", "ENGR 100"],
+      "requirement_rules": [
+        {
+          "id": "ross_minor_acc",
+          "label": "Accounting Core",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["ACC 302", "ACC 471"],
+          "note": "ACC 302 or ACC 471."
+        },
+        {
+          "id": "ross_minor_fin_to",
+          "label": "Finance or Tech & Operations Core",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["FIN 302", "TO 302"],
+          "note": "FIN 302 or TO 302."
+        },
+        {
+          "id": "ross_minor_mkt_mo",
+          "label": "Marketing or Management & Orgs Core",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["MKT 302", "MO 302"],
+          "note": "MKT 302 or MO 302."
+        },
+        {
+          "id": "ross_minor_strat_abl",
+          "label": "Strategy or Action-Based Learning Core",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["STRATEGY 302", "ES 395", "BA 445", "MO 463"],
+          "note": "STRATEGY 302 or an approved Action-Based Learning (ABL) course."
+        },
+        {
+          "id": "ross_minor_elec",
+          "label": "Ross 300/400-Level Business Elective (>=3 cr)",
+          "kind": "min_credits",
+          "required_credits": 3,
+          "courses": [
+            "ES 250",
+            "BL 300",
+            "FIN 302",
+            "TO 302",
+            "MKT 302",
+            "MO 302",
+            "STRATEGY 302",
+            "FIN 317",
+            "FIN 320",
+            "MKT 310",
+            "TO 313",
+            "TO 414"
+          ],
+          "note": "At least 3 credits of 300/400-level Ross electives, ES 250, or an additional core course."
+        }
+      ]
+    },
+    {
+      "key": "ee_minor",
+      "name": "Minor in Electrical Engineering",
+      "kind": "minor",
+      "school": "CoE",
+      "department": "EECS (ECE Division)",
+      "min_credits": 15,
+      "min_grade": "C",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["ee", "ce"],
+      "official_source": "U-M ECE Electrical Engineering Minor Program Guide (ece.engin.umich.edu)",
+      "policy_notes": [
+        "Minimum 15 credits of approved EECS/EE coursework passed with C or better (no Pass/Fail).",
+        "Not open to Electrical Engineering (EE) or Computer Engineering (CE) majors.",
+        "Requires EECS 215 gateway (BIOMEDE 211 / EECS 314 substitute only with an additional approved EECS course) and at least one 400-level EECS elective."
+      ],
+      "prerequisites": ["MATH 115", "MATH 116", "PHYSICS 140", "ENGR 101"],
+      "requirement_rules": [
+        {
+          "id": "ee_minor_gateway",
+          "label": "Gateway Circuits Course",
+          "kind": "required_all",
+          "min_grade": "C",
+          "courses": ["EECS 215"],
+          "note": "Mandatory EECS 215 gateway (4 cr)."
+        },
+        {
+          "id": "ee_minor_foundations",
+          "label": "ECE Core / Stream-Setter Course(s)",
+          "kind": "choose_n",
+          "required_count": 2,
+          "min_grade": "C",
+          "courses": ["EECS 216", "EECS 230", "EECS 270", "EECS 311", "EECS 312", "EECS 320", "EECS 330", "EECS 351", "EECS 373"],
+          "note": "Core ECE foundations leading into your chosen upper-level stream."
+        },
+        {
+          "id": "ee_minor_400",
+          "label": "400-Level ECE Technical Elective",
+          "kind": "choose_n",
+          "required_count": 1,
+          "min_grade": "C",
+          "courses": [
+            "EECS 411",
+            "EECS 413",
+            "EECS 414",
+            "EECS 421",
+            "EECS 423",
+            "EECS 430",
+            "EECS 452",
+            "EECS 460",
+            "EECS 463",
+            "EECS 470"
+          ],
+          "note": "At least one 400-level EECS course (total >=15 minor credits)."
+        }
+      ]
+    },
+    {
+      "key": "econ_minor",
+      "name": "Minor in Economics",
+      "kind": "minor",
+      "school": "LSA",
+      "department": "Department of Economics",
+      "min_credits": 17,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["econ"],
+      "official_source": "U-M LSA Department of Economics Minor Requirements (lsa.umich.edu/econ)",
+      "policy_notes": [
+        "Prerequisites ECON 101, ECON 102, and MATH 115 (or equivalent) each require a grade of C or better.",
+        "Requires 17 credits of 300/400-level ECON courses including ECON 401 (C- or better), ECON 402 (C- or better), and >=9 elective credits.",
+        "At least 3 elective credits must be in a 400-level ECON course having ECON 401 or ECON 402 as a prerequisite; >=9 credits in residence."
+      ],
+      "prerequisites": ["ECON 101", "ECON 102", "MATH 115"],
+      "requirement_rules": [
+        {
+          "id": "econ_minor_theory",
+          "label": "Intermediate Economic Theory Core",
+          "kind": "required_all",
+          "min_grade": "C-",
+          "courses": ["ECON 401", "ECON 402"],
+          "note": "ECON 401 and ECON 402 (C- or better each)."
+        },
+        {
+          "id": "econ_minor_400_prereq",
+          "label": "400-Level Elective (401/402 Prereq)",
+          "kind": "min_credits",
+          "required_credits": 3,
+          "min_grade": "C-",
+          "courses": [
+            "ECON 409",
+            "ECON 412",
+            "ECON 431",
+            "ECON 432",
+            "ECON 435",
+            "ECON 441",
+            "ECON 442",
+            "ECON 451",
+            "ECON 452",
+            "ECON 481"
+          ],
+          "note": "At least 3 credits of 400-level ECON with ECON 401 or 402 prerequisite."
+        },
+        {
+          "id": "econ_minor_electives",
+          "label": "Upper-Level Economics Electives (9 cr total)",
+          "kind": "min_credits",
+          "required_credits": 9,
+          "min_grade": "C-",
+          "courses": [
+            "ECON 310",
+            "ECON 320",
+            "ECON 340",
+            "ECON 380",
+            "ECON 395",
+            "ECON 409",
+            "ECON 412",
+            "ECON 431",
+            "ECON 432",
+            "ECON 435",
+            "ECON 441",
+            "ECON 442",
+            "ECON 451",
+            "ECON 452",
+            "ECON 481"
+          ],
+          "note": "9 additional credits of 300/400-level ECON (total >=17 cr including 401 & 402)."
+        }
+      ]
+    },
+    {
+      "key": "stats_minor",
+      "name": "Minor in Statistics",
+      "kind": "minor",
+      "school": "LSA",
+      "department": "Department of Statistics",
+      "min_credits": 15,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["ds_eng", "ds_lsa"],
+      "official_source": "U-M LSA Department of Statistics Minor Guidelines (lsa.umich.edu/stats)",
+      "policy_notes": [
+        "Prerequisite: Calculus II (MATH 116 / 121 / 156 / 176 / 186).",
+        "Not open to Statistics or Data Science majors.",
+        "At least 4 of the 5 minor courses (>=15 cr) must be taken in residence through U-M Statistics. STATS 412 counts only as Intro Stats, not as an elective."
+      ],
+      "prerequisites": ["MATH 116"],
+      "requirement_rules": [
+        {
+          "id": "stats_minor_intro",
+          "label": "Introductory Statistics",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["DATASCI 101", "STATS 250", "STATS 280", "STATS 412"],
+          "note": "Choose 1 introductory statistics course (STATS 412 cannot double as an elective)."
+        },
+        {
+          "id": "stats_minor_comp",
+          "label": "Statistical Computing",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["STATS 306", "DATASCI 306", "DATASCI 406"],
+          "note": "STATS/DATASCI 306 or DATASCI 406."
+        },
+        {
+          "id": "stats_minor_reg",
+          "label": "Linear Regression / Applied Methods",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["STATS 401", "DATASCI 413", "STATS 413"],
+          "note": "STATS 401 or STATS/DATASCI 413."
+        },
+        {
+          "id": "stats_minor_elec",
+          "label": "Advanced Statistics Electives (2 courses)",
+          "kind": "choose_n",
+          "required_count": 2,
+          "courses": [
+            "DATASCI 315",
+            "DATASCI 406",
+            "STATS 415",
+            "DATASCI 415",
+            "STATS 425",
+            "STATS 426",
+            "STATS 449",
+            "DATASCI 451",
+            "DATASCI 470"
+          ],
+          "note": "At least 2 approved advanced electives (e.g., STATS 425, 426, 415, DATASCI 315, 451, 470)."
+        }
+      ]
+    },
+    {
+      "key": "ds_minor",
+      "name": "Minor in Data Science",
+      "kind": "minor",
+      "school": "LSA",
+      "department": "Department of Statistics / CSE",
+      "min_credits": 15,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["ds_eng", "ds_lsa"],
+      "official_source": "U-M LSA Data Science Minor Requirements (lsa.umich.edu/stats)",
+      "policy_notes": [
+        "Minimum 15 credits (>=12 credits in residence at U-M Ann Arbor).",
+        "Not open to Data Science (Eng or LSA) majors.",
+        "At most 1 course counted toward the 15-credit minor may double-count toward a student's major requirements/prerequisites."
+      ],
+      "prerequisites": ["DATASCI 101", "MATH 115", "MATH 116"],
+      "requirement_rules": [
+        {
+          "id": "ds_minor_ds306",
+          "label": "Core Data Science",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["DATASCI 306", "STATS 306"],
+          "note": "DATASCI 306 (formerly STATS 306)."
+        },
+        {
+          "id": "ds_minor_prog",
+          "label": "Computer Science Programming Core",
+          "kind": "required_all",
+          "courses": ["EECS 280"],
+          "note": "EECS 280."
+        },
+        {
+          "id": "ds_minor_linalg",
+          "label": "Linear Algebra Pillar",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["MATH 214", "MATH 217", "MATH 417", "ROB 101"],
+          "note": "MATH 214, MATH 217, MATH 417, or ROB 101."
+        },
+        {
+          "id": "ds_minor_stats",
+          "label": "Statistical Modeling Pillar",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["STATS 401", "STATS 413", "DATASCI 413", "IOE 366", "ECON 452"],
+          "note": "STATS 401, STATS/DATASCI 413, IOE 366, or ECON 452."
+        }
+      ]
+    },
+    {
+      "key": "physics_minor",
+      "name": "Minor in Physics",
+      "kind": "minor",
+      "school": "LSA",
+      "department": "Department of Physics",
+      "min_credits": 18,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": [],
+      "official_source": "U-M LSA Department of Physics Minor Program Guide (lsa.umich.edu/physics)",
+      "policy_notes": [
+        "Requires >=18 PHYSICS credits (>=9 credits in residence). Not open to Physics or Engineering Physics majors.",
+        "Per LSA policy, AP/IB test credits waive introductory courses but do NOT count toward the 18-credit minor minimum — replace with 300/400-level PHYSICS courses.",
+        "No Pass/Fail courses allowed."
+      ],
+      "prerequisites": ["MATH 115", "MATH 116", "MATH 215"],
+      "requirement_rules": [
+        {
+          "id": "phys_minor_intro",
+          "label": "Mechanics & E&M Sequence + Labs",
+          "kind": "choose_n",
+          "required_count": 4,
+          "courses": [
+            "PHYSICS 140",
+            "PHYSICS 141",
+            "PHYSICS 160",
+            "PHYSICS 161",
+            "PHYSICS 240",
+            "PHYSICS 241",
+            "PHYSICS 260",
+            "PHYSICS 261"
+          ],
+          "note": "PHYSICS 140/141 (or 160/161) and PHYSICS 240/241 (or 260/261)."
+        },
+        {
+          "id": "phys_minor_intermediate",
+          "label": "Theoretical Methods & Modern Physics",
+          "kind": "required_all",
+          "courses": ["PHYSICS 316", "PHYSICS 390", "PHYSICS 391"],
+          "note": "PHYSICS 316 (or advisor-approved 340 equivalent), PHYSICS 390, and PHYSICS 391."
+        },
+        {
+          "id": "phys_minor_upper",
+          "label": "Upper-Level Physics Electives (to reach 18 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["PHYSICS 340", "PHYSICS 401", "PHYSICS 405", "PHYSICS 406", "PHYSICS 453"],
+          "note": "Additional 300/400-level PHYSICS credits as needed to reach 18 U-M credits."
+        }
+      ]
+    },
+    {
+      "key": "mdp_minor",
+      "name": "Minor in Multidisciplinary Design (MDP)",
+      "kind": "minor",
+      "school": "CoE",
+      "department": "Multidisciplinary Design Program",
+      "min_credits": 15,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": [],
+      "official_source": "U-M College of Engineering Multidisciplinary Design Minor (mdp.engin.umich.edu)",
+      "policy_notes": [
+        "Open to undergraduate students across CoE, LSA, Ross, SI, Stamps, and SPH (>=2.0 GPA).",
+        "Requires >=15 credits across 4 pillars: Intro Design-Build-Test (>=2 cr), Multi-Term Project (>=7 cr via ENGR 355/455), Connections course outside major (3–4 cr), and Mentorship (ENGR 456, 2 cr)."
+      ],
+      "prerequisites": [],
+      "requirement_rules": [
+        {
+          "id": "mdp_dbt",
+          "label": "Introductory Design-Build-Test (>=2 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["ENGR 255", "ENGR 100", "MECHENG 250", "EECS 183"],
+          "note": "ENGR 255 or approved introductory DBT experience."
+        },
+        {
+          "id": "mdp_project",
+          "label": "Multi-Term Design Project (>=7 cr across 2+ terms)",
+          "kind": "choose_n",
+          "required_count": 2,
+          "courses": ["ENGR 355", "ENGR 455"],
+          "note": "Typically ENGR 355 and ENGR 455 across 2+ semesters (7+ credits total)."
+        },
+        {
+          "id": "mdp_mentor",
+          "label": "Mentorship & Leadership (2 cr)",
+          "kind": "required_all",
+          "courses": ["ENGR 456"],
+          "note": "ENGR 456 (2 cr, P/F mentoring course)."
+        }
+      ]
+    },
+    {
+      "key": "entr_minor",
+      "name": "Minor in Entrepreneurship",
+      "kind": "minor",
+      "school": "CoE / Innovate Blue",
+      "department": "Center for Entrepreneurship",
+      "min_credits": 15,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": [],
+      "official_source": "U-M Innovate Blue Entrepreneurship Minor (entrepreneurship.umich.edu)",
+      "policy_notes": [
+        "Open to any U-M undergraduate with sophomore standing+; no application required; minimum 15 credits and >=2.0 minor GPA.",
+        "Non-BBA students take ES 212 or UC 214 (Ross BBA students take ES 250).",
+        "Practicum requires senior standing and completion of Core + Ideation."
+      ],
+      "prerequisites": [],
+      "requirement_rules": [
+        {
+          "id": "entr_core",
+          "label": "Entrepreneurship Core (2–3 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["ES 212", "UC 214", "ES 250"],
+          "note": "ES 212 or UC 214 for non-BBA students; ES 250 for Ross BBA students."
+        },
+        {
+          "id": "entr_ideation",
+          "label": "Ideation Course (2–3 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["ENTR 410"],
+          "note": "ENTR 410 (Finding Your Venture) or approved ideation course."
+        },
+        {
+          "id": "entr_elec",
+          "label": "Entrepreneurship Electives (6–7 cr)",
+          "kind": "min_credits",
+          "required_credits": 6,
+          "courses": ["ENTR 407", "ENTR 408", "ENTR 409", "EECS 441", "ES 250", "ES 395"],
+          "note": "6–7 credits from approved multidisciplinary entrepreneurship electives (ENTR 407 E-Hour is 1 cr P/F)."
+        },
+        {
+          "id": "entr_practicum",
+          "label": "Senior Practicum (3 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["ENTR 411", "ENTR 470", "ENTR 480"],
+          "note": "3-credit experiential practicum (senior standing; after Core & Ideation)."
+        }
+      ]
+    },
+    {
+      "key": "mse_minor",
+      "name": "Minor in Materials Science & Engineering",
+      "kind": "minor",
+      "school": "CoE",
+      "department": "Materials Science & Engineering",
+      "min_credits": 19,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["mse"],
+      "official_source": "U-M CoE Bulletin — MSE Minor (New Plan effective Aug 26, 2024)",
+      "policy_notes": [
+        "New Plan (only plan for declarations after Aug 25, 2024): minimum 5 courses / 19 credits.",
+        "Includes 4 mandatory MSE core courses plus a 5th course (typically MATSCIE 242, or department-approved substitute depending on major).",
+        "Watch term cadence: MATSCIE 330 & 350 are Fall-only; MATSCIE 335 & 242 are Winter-only."
+      ],
+      "prerequisites": ["MATH 115", "MATH 116", "CHEM 130", "PHYSICS 140"],
+      "requirement_rules": [
+        {
+          "id": "mse_minor_intro",
+          "label": "Introductory Materials",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["MATSCIE 220", "MATSCIE 250"],
+          "note": "MATSCIE 220 or MATSCIE 250."
+        },
+        {
+          "id": "mse_minor_core",
+          "label": "MSE Core Sequence",
+          "kind": "required_all",
+          "courses": ["MATSCIE 330", "MATSCIE 335", "MATSCIE 350"],
+          "note": "MATSCIE 330 (Fall), MATSCIE 350 (Fall), MATSCIE 335 (Winter)."
+        },
+        {
+          "id": "mse_minor_fifth",
+          "label": "5th MSE Course (Major-Dependent)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": [
+            "MATSCIE 242",
+            "MATSCIE 400",
+            "MATSCIE 410",
+            "MATSCIE 412",
+            "MATSCIE 440",
+            "MATSCIE 454",
+            "MATSCIE 465",
+            "MATSCIE 470",
+            "MATSCIE 514"
+          ],
+          "note": "MATSCIE 242 (recommended for most majors) or approved MSE technical elective."
+        }
+      ]
+    },
+    {
+      "key": "enve_minor",
+      "name": "Minor in Environmental Engineering",
+      "kind": "minor",
+      "school": "CoE",
+      "department": "Civil & Environmental Engineering",
+      "min_credits": 16,
+      "min_grade": "C",
+      "max_shared_with_major": 1,
+      "excluded_majors": ["cee", "enve"],
+      "official_source": "U-M CoE Bulletin — Environmental Engineering Minor (bulletin.engin.umich.edu/cee/)",
+      "policy_notes": [
+        "Minimum 16 credit hours (3 core courses + 2 electives), all completed with a grade of C or better.",
+        "Not open to Civil Engineering or Environmental Engineering majors."
+      ],
+      "prerequisites": ["MATH 115", "MATH 116", "CHEM 130"],
+      "requirement_rules": [
+        {
+          "id": "enve_minor_core",
+          "label": "Environmental Engineering Core",
+          "kind": "required_all",
+          "min_grade": "C",
+          "courses": ["CEE 265", "CEE 365"],
+          "note": "CEE 265 and CEE 365."
+        },
+        {
+          "id": "enve_minor_fluids",
+          "label": "Fluid Mechanics Core",
+          "kind": "choose_n",
+          "required_count": 1,
+          "min_grade": "C",
+          "courses": ["CEE 325", "MECHENG 320", "CHE 341", "NERS 344", "NAVARCH 320", "BIOMEDE 331", "MATSCIE 335"],
+          "note": "CEE 325 or approved CoE Fluid Mechanics equivalent."
+        },
+        {
+          "id": "enve_minor_elec",
+          "label": "Environmental Engineering Electives (2 courses)",
+          "kind": "choose_n",
+          "required_count": 2,
+          "min_grade": "C",
+          "courses": ["CEE 465", "CEE 480", "CEE 481", "CEE 482", "CEE 563"],
+          "note": "Choose 2 approved CEE 400/500-level environmental electives."
+        }
+      ]
+    },
+    {
+      "key": "ai_smart_cities_minor",
+      "name": "Minor in AI and Smart Cities",
+      "kind": "minor",
+      "school": "CoE",
+      "department": "Civil & Environmental Engineering",
+      "min_credits": 15,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": [],
+      "official_source": "U-M CoE Bulletin — Minor in AI and Smart Cities (bulletin.engin.umich.edu/cee/)",
+      "policy_notes": [
+        "Open to all U-M undergraduates meeting prerequisites (MATH 215 and PHYSICS 240); >=15 credits with C- or better and >=2.0 minor GPA.",
+        "Students may not double-count more than one of CEE 375, CEE 450, and CEE 567 toward both the minor and their major (unless counted as a general elective)."
+      ],
+      "prerequisites": ["MATH 215", "PHYSICS 240"],
+      "requirement_rules": [
+        {
+          "id": "aisc_core",
+          "label": "Smart Infrastructure & AI Core (9 cr)",
+          "kind": "required_all",
+          "min_grade": "C-",
+          "courses": ["CEE 375", "CEE 471", "CEE 554"],
+          "note": "CEE 375, CEE 471, and CEE 554 (9 credits)."
+        },
+        {
+          "id": "aisc_elec",
+          "label": "Smart Cities Electives (>=6 cr)",
+          "kind": "min_credits",
+          "required_credits": 6,
+          "min_grade": "C-",
+          "courses": ["CEE 307", "URP 423", "ARCH 423", "ENVIRON 420", "CEE 450", "EECS 444", "CEE 567", "CEE 504"],
+          "note": "At least 6 credits from approved Smart Cities electives."
+        }
+      ]
+    },
+    {
+      "key": "pise_supp",
+      "name": "Program in Sustainable Engineering (PISE)",
+      "kind": "supplemental_studies",
+      "school": "CoE",
+      "department": "Civil & Environmental Engineering",
+      "min_credits": 9,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": [],
+      "official_source": "U-M CoE Bulletin — Concentrations and Supplemental Studies",
+      "policy_notes": [
+        "Official CoE Supplemental Studies notation on transcript (9 credits; designed to fit inside 128 B.S.E. credits).",
+        "CoE Supplemental Studies policy: at most 1 course may be shared with departmental major requirements; NO course may be shared with an academic minor; AP/Pass-Fail credits do not count.",
+        "Courses may count toward CoE Intellectual Breadth and General Electives."
+      ],
+      "prerequisites": [],
+      "requirement_rules": [
+        {
+          "id": "pise_foundation",
+          "label": "Sustainable Engineering Foundation (3 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["CEE 265", "MECHENG 499"],
+          "note": "CEE 265 (Sustainable Engineering Principles) or MECHENG 499 (Sustainable Engineering & Design)."
+        },
+        {
+          "id": "pise_coe_elec",
+          "label": "CoE Sustainable Engineering Elective (3 cr)",
+          "kind": "min_credits",
+          "required_credits": 3,
+          "courses": ["CEE 307", "CEE 365", "CEE 465", "CEE 567", "CHE 496", "MECHENG 499"],
+          "note": "3 credits of approved CoE sustainable engineering coursework."
+        },
+        {
+          "id": "pise_non_coe_elec",
+          "label": "Non-CoE Sustainability Elective (3 cr)",
+          "kind": "min_credits",
+          "required_credits": 3,
+          "courses": ["ENVIRON 207", "ENVIRON 208", "ENVIRON 310", "ENVIRON 420", "ECON 437", "ECON 471"],
+          "note": "3 credits outside CoE focusing on sustainability at the intersection of technology & society."
+        }
+      ]
+    },
+    {
+      "key": "pghd_supp",
+      "name": "Program in Global Health Design (PGHD)",
+      "kind": "supplemental_studies",
+      "school": "CoE",
+      "department": "CoE Office of Undergraduate Education",
+      "min_credits": 9,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": [],
+      "official_source": "U-M CoE Bulletin — Concentrations and Supplemental Studies",
+      "policy_notes": [
+        "Official CoE Supplemental Studies ('Specialized Study in Global Health Design', 9 credits; fits inside 128 credits).",
+        "CoE Supplemental Studies policy: at most 1 course may be shared with major requirements; NO course may be shared with a minor; AP/Pass-Fail excluded.",
+        "Requires 300+ Global Health-themed Design Foundations course (3 cr) + Non-CoE Global Health Foundations (3 cr) + Depth course (3 cr)."
+      ],
+      "prerequisites": [],
+      "requirement_rules": [
+        {
+          "id": "pghd_design",
+          "label": "Global Health Project Design Foundations (300+, 3 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["BIOMEDE 450", "MECHENG 450", "ENGR 355", "ENGR 455"],
+          "note": "300+ level design course with a Global Health-themed project."
+        },
+        {
+          "id": "pghd_foundations",
+          "label": "Non-CoE Global Health Foundations (3 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["PUBHLTH 200", "PUBHLTH 350", "PUBHLTH 360", "PUBHLTH 382", "SOC 475"],
+          "note": "Approved global health foundations course outside CoE."
+        },
+        {
+          "id": "pghd_depth",
+          "label": "Global Health Depth Course (3 cr)",
+          "kind": "choose_n",
+          "required_count": 1,
+          "courses": ["PUBHLTH 305", "PUBHLTH 310", "PUBHLTH 383", "PUBHLTH 410", "PUBHLTH 413", "BIOSTAT 449"],
+          "note": "3-credit depth course (inside or outside CoE) deepening global health design skillset."
+        }
+      ]
+    },
+    {
+      "key": "fphss_supp",
+      "name": "Fundamentals of Public Health Supplemental Studies (FPHSS)",
+      "kind": "supplemental_studies",
+      "school": "CoE / SPH",
+      "department": "School of Public Health & CoE",
+      "min_credits": 10,
+      "min_grade": "C-",
+      "max_shared_with_major": 1,
+      "excluded_majors": [],
+      "official_source": "U-M CoE Bulletin — Fundamentals of Public Health Supplemental Studies",
+      "policy_notes": [
+        "10-credit sequence requiring sophomore standing (25+ cr), >=3.0 GPA, and PUBHLTH 200 passed with B (3.0) or better.",
+        "At least 7 of the 10 credits must be from School of Public Health (PUBHLTH / BIOSTAT) classes; at most 3 credits outside SPH.",
+        "CoE Supplemental Studies policy: at most 1 course may be shared with major requirements; NO overlap allowed with a minor."
+      ],
+      "prerequisites": [],
+      "requirement_rules": [
+        {
+          "id": "fphss_core",
+          "label": "Public Health Core (4 cr, B or better)",
+          "kind": "required_all",
+          "min_grade": "B",
+          "courses": ["PUBHLTH 200"],
+          "note": "PUBHLTH 200 (4 credits) must be completed with 3.0 (B) or better."
+        },
+        {
+          "id": "fphss_sciences",
+          "label": "Public Health Sciences Elective (>=3 cr)",
+          "kind": "min_credits",
+          "required_credits": 3,
+          "courses": [
+            "BIOSTAT 449",
+            "ENVIRON 310",
+            "HISTORY 285",
+            "MOVESCI 471",
+            "PUBHLTH 305",
+            "PUBHLTH 310",
+            "PUBHLTH 311",
+            "PUBHLTH 370",
+            "PUBHLTH 383",
+            "PUBHLTH 401",
+            "PUBHLTH 413",
+            "PUBHLTH 460"
+          ],
+          "note": "At least 3 credits from official FPHSS Public Health Sciences approved list."
+        },
+        {
+          "id": "fphss_community",
+          "label": "Community & Global Public Health Elective (>=3 cr)",
+          "kind": "min_credits",
+          "required_credits": 3,
+          "courses": [
+            "MOVESCI 451",
+            "PUBHLTH 300",
+            "PUBHLTH 308",
+            "PUBHLTH 313",
+            "PUBHLTH 350",
+            "PUBHLTH 360",
+            "PUBHLTH 382",
+            "PUBHLTH 405",
+            "PUBHLTH 410",
+            "PUBHLTH 414",
+            "SOC 475",
+            "WGS 365"
+          ],
+          "note": "At least 3 credits from official FPHSS Community & Global Public Health approved list."
+        }
+      ]
+    }
+  ]
+}
