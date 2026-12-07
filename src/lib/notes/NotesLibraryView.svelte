@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { DomainSectionGroup, NoteSummaryItem } from './organization';
+	import type { CourseSectionGroup, NoteSummaryItem } from './organization';
 
 	interface Props {
-		domains: DomainSectionGroup[];
+		courses: CourseSectionGroup[];
 		focusCourseKey: string;
 		starredNotes: NoteSummaryItem[];
 		recentNotes: NoteSummaryItem[];
@@ -15,7 +15,7 @@
 	}
 
 	let {
-		domains,
+		courses,
 		focusCourseKey,
 		starredNotes,
 		recentNotes,
@@ -29,17 +29,11 @@
 
 	const focusedCourse = $derived.by(() => {
 		if (!focusCourseKey) return null;
-		for (const d of domains) {
-			const hit = d.courses.find((c) => c.meta.key === focusCourseKey);
-			if (hit) return hit;
-		}
-		return null;
+		return courses.find((c) => c.meta.key === focusCourseKey) || null;
 	});
 
 	function defaultPrefixForCourse(courseKey: string): string {
-		if (courseKey === 'auto-suite') return 'Auto Suite/Reports/';
-		if (courseKey === 'backpack') return 'backpack/';
-		if (courseKey === 'career') return 'career/';
+		if (courseKey === 'classes') return 'quantum/notes/';
 		return `${courseKey}/notes/`;
 	}
 </script>
@@ -99,8 +93,8 @@
 	{:else}
 		<div class="library-header">
 			<div>
-				<div class="library-kicker">OBSIDIAN VAULT LIBRARY</div>
-				<h1 class="library-title">Organized Course &amp; Knowledge Index</h1>
+				<div class="library-kicker">CLASS NOTES LIBRARY</div>
+				<h1 class="library-title">UMich Courses &amp; Study Index</h1>
 			</div>
 			<div class="library-actions">
 				{#if syncUnlocked}
@@ -140,46 +134,44 @@
 			</section>
 		{/if}
 
-		{#each domains as dom}
-			<section class="domain-overview">
-				<h2 class="strip-heading">{dom.label} ({dom.totalCount})</h2>
-				<div class="courses-grid">
-					{#each dom.courses as course}
-						<div class="course-card">
-							<div class="course-card-top">
-								<div>
-									<div class="course-card-code accent-{course.meta.accent}">{course.meta.code}</div>
-									<h3 class="course-card-name">{course.meta.name}</h3>
-								</div>
+		<section class="domain-overview">
+			<h2 class="strip-heading">UMich Classes ({courses.reduce((s, c) => s + c.totalCount, 0)})</h2>
+			<div class="courses-grid">
+				{#each courses as course}
+					<div class="course-card">
+						<div class="course-card-top">
+							<div>
+								<div class="course-card-code accent-{course.meta.accent}">{course.meta.code}</div>
+								<h3 class="course-card-name">{course.meta.name}</h3>
+							</div>
+							<button
+								type="button"
+								class="lib-btn"
+								onclick={() => onFocusCourse(course.meta.key)}
+							>
+								Browse ({course.totalCount})
+							</button>
+						</div>
+						<div class="course-card-counts">
+							{#each course.subfolders as sf}
+								<span class="sf-pill">{sf.label}: {sf.items.length}</span>
+							{/each}
+						</div>
+						<div class="course-card-highlights">
+							{#each course.subfolders[0]?.items.slice(0, 3) || [] as item}
 								<button
 									type="button"
-									class="lib-btn"
-									onclick={() => onFocusCourse(course.meta.key)}
+									class="highlight-link"
+									onclick={() => onSelectNote(item.note.path)}
 								>
-									Browse ({course.totalCount})
+									{item.note.title}
 								</button>
-							</div>
-							<div class="course-card-counts">
-								{#each course.subfolders as sf}
-									<span class="sf-pill">{sf.label}: {sf.items.length}</span>
-								{/each}
-							</div>
-							<div class="course-card-highlights">
-								{#each course.subfolders[0]?.items.slice(0, 3) || [] as item}
-									<button
-										type="button"
-										class="highlight-link"
-										onclick={() => onSelectNote(item.note.path)}
-									>
-										{item.note.title}
-									</button>
-								{/each}
-							</div>
+							{/each}
 						</div>
-					{/each}
-				</div>
-			</section>
-		{/each}
+					</div>
+				{/each}
+			</div>
+		</section>
 	{/if}
 </div>
 

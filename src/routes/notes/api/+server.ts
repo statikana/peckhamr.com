@@ -3,6 +3,7 @@ import { env as cfEnv } from 'cloudflare:workers';
 import {
 	extractFrontmatterMeta,
 	inferCourseFromPath,
+	isAllowedClassNotePath,
 	normalizeNotePath
 } from '../../../lib/notes/organization.ts';
 
@@ -249,16 +250,18 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			getMetaMap(db),
 			countPendingEdits(db)
 		]);
-		const notes = (notesRes.results || []).map((r) => ({
-			path: r.path,
-			course: r.course,
-			title: r.title,
-			sha256: r.sha256,
-			size_bytes: r.size_bytes,
-			updated_at: r.updated_at,
-			doc_date: r.doc_date || '',
-			tags: parseTagsJson(r.tags_json)
-		}));
+		const notes = (notesRes.results || [])
+			.filter((r) => isAllowedClassNotePath(r.path, r.course))
+			.map((r) => ({
+				path: r.path,
+				course: r.course,
+				title: r.title,
+				sha256: r.sha256,
+				size_bytes: r.size_bytes,
+				updated_at: r.updated_at,
+				doc_date: r.doc_date || '',
+				tags: parseTagsJson(r.tags_json)
+			}));
 		return jsonResponse({
 			ok: true,
 			role: 'read-only',
@@ -327,14 +330,14 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 
 	if (action === 'note') {
 		const reqPath = sanitizeClassPath(url.searchParams.get('path') || '');
-		if (!reqPath) {
-			return jsonResponse({ ok: false, error: 'Missing path parameter' }, 400);
+		if (!reqPath || !isAllowedClassNotePath(reqPath)) {
+			return jsonResponse({ ok: false, error: 'Note not found' }, 404);
 		}
 		const note = await db
 			.prepare('SELECT * FROM PublicNotes WHERE path = ?')
 			.bind(reqPath)
 			.first<Record<string, unknown>>();
-		if (!note) {
+		if (!note || !isAllowedClassNotePath(String(note.path || ''), String(note.course || ''))) {
 			return jsonResponse({ ok: false, error: `Note not found: ${reqPath}` }, 404);
 		}
 		return jsonResponse({
@@ -409,7 +412,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		const allRes = await db
 			.prepare('SELECT path, course, title, content, updated_at FROM PublicNotes')
 			.all<{ path: string; course: string; title: string; content: string; updated_at: number }>();
-		const rows = allRes.results || [];
+		const rows = (allRes.results || []).filter((r) => isAllowedClassNotePath(r.path, r.course));
 
 		if (action === 'search') {
 			const scoredNotes: Array<{

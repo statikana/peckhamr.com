@@ -7,7 +7,6 @@
 		classifyNote,
 		getCourseMeta,
 		getPrevNextNotes,
-		type NoteDomain,
 		type NoteSortMode,
 		type NoteSummaryItem
 	} from '../../lib/notes/organization';
@@ -81,7 +80,6 @@
 	let theme = $state<'light' | 'dark'>('light');
 
 	// Organization state
-	let domainFilter = $state<'all' | NoteDomain>('all');
 	let kindFilter = $state<'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred'>('all');
 	let tagFilter = $state('');
 	let quickFilter = $state('');
@@ -305,7 +303,6 @@
 
 	const organizedTree = $derived.by(() =>
 		buildOrganizedTree(notesList, {
-			domainFilter,
 			kindFilter,
 			tagFilter,
 			quickFilter,
@@ -1747,10 +1744,7 @@
 				katexReady = true;
 			}
 			const params = new URLSearchParams(window.location.search);
-			if (params.get('hub') === '1' || params.get('note') === 'Auto Suite/Auto Hub.md') {
-				showAutoSuiteHub = true;
-				runHubAiSearch();
-			} else if (params.get('view') === 'library') {
+			if (params.get('view') === 'library') {
 				showLibrary = true;
 			}
 		}
@@ -1855,20 +1849,6 @@
 			</button>
 			<button
 				class="tool-btn"
-				class:active={showAutoSuiteHub}
-				onclick={() => {
-					showAutoSuiteHub = !showAutoSuiteHub;
-					if (showAutoSuiteHub) {
-						showLibrary = false;
-						editMode = false;
-						if (hubAiResults.length === 0) runHubAiSearch();
-					}
-				}}
-			>
-				auto suite
-			</button>
-			<button
-				class="tool-btn"
 				class:active={syncUnlocked}
 				onclick={() => {
 					modalError = '';
@@ -1898,18 +1878,17 @@
 	</header>
 
 	<div class="workspace">
-		<!-- Left Sidebar: organized hierarchical vault tree -->
+		<!-- Left Sidebar: organized hierarchical class notes tree -->
 		<NotesSidebar
 			open={mobileSidebarOpen}
 			loading={loadingTree}
 			totalNotes={notesList.length}
 			totalMatched={organizedTree.totalMatched}
-			domains={organizedTree.domains}
+			courses={organizedTree.courses}
 			recentNotes={recentNotesList}
 			allTags={organizedTree.allTags}
 			{selectedPath}
 			starredPaths={starredSet}
-			{domainFilter}
 			{kindFilter}
 			{tagFilter}
 			{quickFilter}
@@ -1927,9 +1906,10 @@
 			}}
 			onOpenNewNote={() => {
 				modalError = '';
-				modalNewPrefix = currentClassification
-					? `${currentClassification.courseKey === 'auto-suite' ? 'Auto Suite/Reports/' : currentClassification.courseKey === 'backpack' ? 'backpack/' : currentClassification.courseKey === 'career' ? 'career/' : `${currentClassification.courseKey}/notes/`}`
-					: 'quantum/notes/';
+				modalNewPrefix =
+					currentClassification && currentClassification.courseKey !== 'classes'
+						? `${currentClassification.courseKey}/notes/`
+						: 'quantum/notes/';
 				modalMode = 'new';
 			}}
 			onOpenSyncModal={() => {
@@ -1937,7 +1917,6 @@
 				modalMode = 'sync';
 				if (syncUnlocked) fetchRecentEdits();
 			}}
-			onDomainChange={(d) => (domainFilter = d)}
 			onKindChange={(k) => (kindFilter = k)}
 			onTagChange={(t) => (tagFilter = t)}
 			onQuickFilterChange={(q) => (quickFilter = q)}
@@ -1955,7 +1934,7 @@
 
 			{#if showLibrary}
 				<NotesLibraryView
-					domains={fullOrganizedTree.domains}
+					courses={fullOrganizedTree.courses}
 					focusCourseKey={libraryFocusCourse}
 					starredNotes={starredNotesList}
 					recentNotes={recentNotesList}
@@ -1970,7 +1949,7 @@
 					}}
 					onCloseLibrary={() => (showLibrary = false)}
 				/>
-			{:else if showAutoSuiteHub || (currentNote && currentNote.path === 'Auto Suite/Auto Hub.md' && !showRaw && !editMode)}
+			{:else if showAutoSuiteHub}
 				<div class="hub-container">
 					<div class="hub-header">
 						<div>

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type {
-		DomainSectionGroup,
-		NoteDomain,
+		CourseSectionGroup,
 		NoteSortMode,
 		NoteSummaryItem
 	} from './organization';
@@ -19,12 +18,11 @@
 		loading: boolean;
 		totalNotes: number;
 		totalMatched: number;
-		domains: DomainSectionGroup[];
+		courses: CourseSectionGroup[];
 		recentNotes: NoteSummaryItem[];
 		allTags: Array<{ tag: string; count: number }>;
 		selectedPath: string;
 		starredPaths: ReadonlySet<string>;
-		domainFilter: 'all' | NoteDomain;
 		kindFilter: 'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred';
 		tagFilter: string;
 		quickFilter: string;
@@ -36,7 +34,6 @@
 		onOpenLibrary: (courseKey?: string) => void;
 		onOpenNewNote: () => void;
 		onOpenSyncModal: () => void;
-		onDomainChange: (d: 'all' | NoteDomain) => void;
 		onKindChange: (k: 'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred') => void;
 		onTagChange: (t: string) => void;
 		onQuickFilterChange: (q: string) => void;
@@ -48,12 +45,11 @@
 		loading,
 		totalNotes,
 		totalMatched,
-		domains,
+		courses,
 		recentNotes,
 		allTags,
 		selectedPath,
 		starredPaths,
-		domainFilter,
 		kindFilter,
 		tagFilter,
 		quickFilter,
@@ -65,7 +61,6 @@
 		onOpenLibrary,
 		onOpenNewNote,
 		onOpenSyncModal,
-		onDomainChange,
 		onKindChange,
 		onTagChange,
 		onQuickFilterChange,
@@ -99,7 +94,7 @@
 	}
 
 	function collapseOrExpandAll() {
-		const allCourseKeys = domains.flatMap((d) => d.courses.map((c) => c.meta.key));
+		const allCourseKeys = courses.map((c) => c.meta.key);
 		const anyExpanded = allCourseKeys.some((k) => !collapsedCourses[k]);
 		const next: Record<string, boolean> = {};
 		for (const k of allCourseKeys) next[k] = anyExpanded;
@@ -147,9 +142,9 @@
 				class="library-toggle"
 				class:active={showLibrary}
 				onclick={() => onOpenLibrary()}
-				title="Browse organized Vault Library overview"
+				title="Browse organized Class Notes Library overview"
 			>
-				<span>vault</span>
+				<span>classes/</span>
 				<span class="count-pill">{totalMatched === totalNotes ? totalNotes : `${totalMatched}/${totalNotes}`}</span>
 			</button>
 			<div class="sidebar-top-actions">
@@ -206,27 +201,6 @@
 				<option value="recent">Recent</option>
 				<option value="alpha">A–Z</option>
 			</select>
-		</div>
-
-		<!-- Domain Tabs -->
-		<div class="domain-tabs" role="tablist" aria-label="Vault sections">
-			{#each [
-				{ id: 'all', label: 'All' },
-				{ id: 'classes', label: 'Classes' },
-				{ id: 'tools', label: 'Auto' },
-				{ id: 'personal', label: 'Personal' }
-			] as tab}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={domainFilter === tab.id}
-					class="domain-tab"
-					class:active={domainFilter === tab.id}
-					onclick={() => onDomainChange(tab.id as 'all' | NoteDomain)}
-				>
-					{tab.label}
-				</button>
-			{/each}
 		</div>
 
 		<!-- Kind Filter Pills -->
@@ -319,18 +293,17 @@
 		</div>
 	{/if}
 
-	<!-- Hierarchical Organized Tree -->
+	<!-- Hierarchical Organized Class Tree -->
 	{#if loading}
-		<div class="sidebar-empty">Loading vault tree...</div>
-	{:else if domains.length === 0}
+		<div class="sidebar-empty">Loading classes/...</div>
+	{:else if courses.length === 0}
 		<div class="sidebar-empty">
-			No notes match the current filter.
-			{#if quickFilter || tagFilter || kindFilter !== 'all' || domainFilter !== 'all'}
+			No class notes match the current filter.
+			{#if quickFilter || tagFilter || kindFilter !== 'all'}
 				<button
 					type="button"
 					class="reset-filters-btn"
 					onclick={() => {
-						onDomainChange('all');
 						onKindChange('all');
 						onTagChange('');
 						onQuickFilterChange('');
@@ -341,91 +314,82 @@
 			{/if}
 		</div>
 	{:else}
-		<nav class="tree-nav" aria-label="Vault directory tree">
-			{#each domains as dom}
-				<div class="domain-block">
-					<div class="domain-heading">
-						<span>{dom.label}</span>
-						<span class="domain-count">{dom.totalCount}</span>
+		<nav class="tree-nav" aria-label="Class notes directory tree">
+			{#each courses as course}
+				{@const cCollapsed = isCourseCollapsed(course.meta.key)}
+				<div class="course-group">
+					<div class="course-header-wrap">
+						<button
+							type="button"
+							class="course-header"
+							onclick={() => (collapsedCourses[course.meta.key] = !cCollapsed)}
+						>
+							<span class="caret">{cCollapsed ? '▸' : '▾'}</span>
+							<span class="course-dot accent-{course.meta.accent}"></span>
+							<span class="course-title-stack">
+								<span class="course-code">{course.meta.code}</span>
+								<span class="course-subname">{course.meta.name}</span>
+							</span>
+							<span class="course-count">{course.totalCount}</span>
+						</button>
+						<button
+							type="button"
+							class="course-dash-btn"
+							onclick={() => onOpenLibrary(course.meta.key)}
+							title="Open {course.meta.code} overview"
+						>
+							⊞
+						</button>
 					</div>
 
-					{#each dom.courses as course}
-						{@const cCollapsed = isCourseCollapsed(course.meta.key)}
-						<div class="course-group">
-							<div class="course-header-wrap">
-								<button
-									type="button"
-									class="course-header"
-									onclick={() => (collapsedCourses[course.meta.key] = !cCollapsed)}
-								>
-									<span class="caret">{cCollapsed ? '▸' : '▾'}</span>
-									<span class="course-dot accent-{course.meta.accent}"></span>
-									<span class="course-title-stack">
-										<span class="course-code">{course.meta.code}</span>
-										<span class="course-subname">{course.meta.name}</span>
-									</span>
-									<span class="course-count">{course.totalCount}</span>
-								</button>
-								<button
-									type="button"
-									class="course-dash-btn"
-									onclick={() => onOpenLibrary(course.meta.key)}
-									title="Open {course.meta.code} overview"
-								>
-									⊞
-								</button>
-							</div>
+					{#if !cCollapsed}
+						<div class="course-subfolders">
+							{#each course.subfolders as sf}
+								{@const sfCollapsed = isSubfolderCollapsed(course.meta.key, sf.key)}
+								{@const showSubHeader = course.subfolders.length > 1}
+								<div class="subfolder-block">
+									{#if showSubHeader}
+										<button
+											type="button"
+											class="subfolder-header"
+											onclick={() => toggleSubfolder(course.meta.key, sf.key)}
+										>
+											<span class="caret">{sfCollapsed ? '▸' : '▾'}</span>
+											<span class="subfolder-name">{sf.label}</span>
+											<span class="subfolder-count">{sf.items.length}</span>
+										</button>
+									{/if}
 
-							{#if !cCollapsed}
-								<div class="course-subfolders">
-									{#each course.subfolders as sf}
-										{@const sfCollapsed = isSubfolderCollapsed(course.meta.key, sf.key)}
-										{@const showSubHeader = course.subfolders.length > 1 || sf.key !== 'plans'}
-										<div class="subfolder-block">
-											{#if showSubHeader}
+									{#if !sfCollapsed || !showSubHeader}
+										<div class="subfolder-items">
+											{#each sf.items as item}
 												<button
 													type="button"
-													class="subfolder-header"
-													onclick={() => toggleSubfolder(course.meta.key, sf.key)}
+													class="note-item"
+													class:selected={!showLibrary && selectedPath === item.note.path}
+													onclick={() => onSelectNote(item.note.path)}
+													title={item.vaultDisplayPath}
 												>
-													<span class="caret">{sfCollapsed ? '▸' : '▾'}</span>
-													<span class="subfolder-name">{sf.label}</span>
-													<span class="subfolder-count">{sf.items.length}</span>
+													<span class="note-item-row">
+														<span class="note-item-title">{item.note.title}</span>
+														{#if starredPaths.has(item.note.path)}
+															<span class="star-mark" aria-label="Starred">★</span>
+														{/if}
+													</span>
+													<span class="note-item-sub">
+														{item.displayRel.replace(/\.md$/i, '')}
+														{#if item.note.doc_date}
+															· {item.note.doc_date}
+														{/if}
+													</span>
 												</button>
-											{/if}
-
-											{#if !sfCollapsed || !showSubHeader}
-												<div class="subfolder-items">
-													{#each sf.items as item}
-														<button
-															type="button"
-															class="note-item"
-															class:selected={!showLibrary && selectedPath === item.note.path}
-															onclick={() => onSelectNote(item.note.path)}
-															title={item.vaultDisplayPath}
-														>
-															<span class="note-item-row">
-																<span class="note-item-title">{item.note.title}</span>
-																{#if starredPaths.has(item.note.path)}
-																	<span class="star-mark" aria-label="Starred">★</span>
-																{/if}
-															</span>
-															<span class="note-item-sub">
-																{item.displayRel.replace(/\.md$/i, '')}
-																{#if item.note.doc_date}
-																	· {item.note.doc_date}
-																{/if}
-															</span>
-														</button>
-													{/each}
-												</div>
-											{/if}
+											{/each}
 										</div>
-									{/each}
+									{/if}
 								</div>
-							{/if}
+							{/each}
 						</div>
-					{/each}
+					{/if}
 				</div>
 			{/each}
 		</nav>
@@ -601,32 +565,6 @@
 		font-size: 0.69rem;
 	}
 
-	.domain-tabs {
-		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: 2px;
-		background: var(--mp-bg);
-		border: 1px solid var(--mp-border);
-		border-radius: 4px;
-		padding: 2px;
-	}
-
-	.domain-tab {
-		background: transparent;
-		border: none;
-		border-radius: 3px;
-		padding: 0.2rem 0.2rem;
-		color: var(--mp-text-muted);
-		font-family: var(--mono-font, ui-monospace, monospace);
-		font-size: 0.68rem;
-		cursor: pointer;
-	}
-	.domain-tab.active {
-		background: var(--mp-bg-subtle);
-		color: var(--mp-text);
-		font-weight: 700;
-	}
-
 	.kind-pills {
 		display: flex;
 		flex-wrap: wrap;
@@ -789,27 +727,6 @@
 		flex: 1;
 		overflow-y: auto;
 		padding: 0.45rem 0 1.5rem;
-	}
-
-	.domain-block {
-		margin-bottom: 0.6rem;
-	}
-
-	.domain-heading {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 0.32rem 0.75rem 0.2rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
-		font-size: 0.64rem;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--mp-text-faint);
-	}
-
-	.domain-count {
-		font-weight: 500;
 	}
 
 	.course-group {

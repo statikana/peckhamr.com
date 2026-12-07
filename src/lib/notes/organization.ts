@@ -1,16 +1,4 @@
-export type NoteDomain = 'classes' | 'tools' | 'personal';
-
-export type NoteKind =
-	| 'overview'
-	| 'lecture'
-	| 'homework'
-	| 'topic'
-	| 'crib'
-	| 'tool'
-	| 'report'
-	| 'tab'
-	| 'career'
-	| 'plan';
+export type NoteKind = 'overview' | 'lecture' | 'homework' | 'topic' | 'crib';
 
 export type NoteSortMode = 'smart' | 'recent' | 'alpha';
 
@@ -29,14 +17,12 @@ export interface CourseMeta {
 	key: string;
 	code: string;
 	name: string;
-	domain: NoteDomain;
 	accent: 'purple' | 'cyan' | 'green' | 'yellow' | 'orange' | 'red' | 'muted';
 	order: number;
 }
 
 export interface ClassifiedNote {
 	note: NoteSummaryItem;
-	domain: NoteDomain;
 	courseKey: string;
 	subfolderKey: string;
 	subfolderLabel: string;
@@ -61,13 +47,6 @@ export interface CourseSectionGroup {
 	subfolders: SubfolderGroup[];
 }
 
-export interface DomainSectionGroup {
-	domain: NoteDomain;
-	label: string;
-	totalCount: number;
-	courses: CourseSectionGroup[];
-}
-
 export interface FrontmatterMeta {
 	title: string;
 	date: string;
@@ -76,11 +55,17 @@ export interface FrontmatterMeta {
 }
 
 export const COURSE_CATALOG: Record<string, CourseMeta> = {
+	classes: {
+		key: 'classes',
+		code: 'ALL CLASSES',
+		name: 'Master Class Index',
+		accent: 'red',
+		order: 0
+	},
 	quantum: {
 		key: 'quantum',
 		code: 'EECS 498',
 		name: 'Quantum Photonics',
-		domain: 'classes',
 		accent: 'purple',
 		order: 1
 	},
@@ -88,7 +73,6 @@ export const COURSE_CATALOG: Record<string, CourseMeta> = {
 		key: 'physics',
 		code: 'PHYSICS 240',
 		name: 'Electricity & Magnetism',
-		domain: 'classes',
 		accent: 'cyan',
 		order: 2
 	},
@@ -96,7 +80,6 @@ export const COURSE_CATALOG: Record<string, CourseMeta> = {
 		key: 'stats',
 		code: 'STATS 412',
 		name: 'Probability & Statistics',
-		domain: 'classes',
 		accent: 'green',
 		order: 3
 	},
@@ -104,7 +87,6 @@ export const COURSE_CATALOG: Record<string, CourseMeta> = {
 		key: 'german',
 		code: 'GERMAN 375',
 		name: 'Celtic & Nordic Mythology',
-		domain: 'classes',
 		accent: 'yellow',
 		order: 4
 	},
@@ -112,71 +94,51 @@ export const COURSE_CATALOG: Record<string, CourseMeta> = {
 		key: 'eecs280',
 		code: 'EECS 280',
 		name: 'Programming & Data Structures',
-		domain: 'classes',
 		accent: 'orange',
 		order: 5
-	},
-	'auto-suite': {
-		key: 'auto-suite',
-		code: 'AUTO SUITE',
-		name: 'Automation Tools & Reports',
-		domain: 'tools',
-		accent: 'red',
-		order: 20
-	},
-	backpack: {
-		key: 'backpack',
-		code: 'BACKPACK',
-		name: 'Degree Plans & Flowcharts',
-		domain: 'personal',
-		accent: 'cyan',
-		order: 30
-	},
-	career: {
-		key: 'career',
-		code: 'CAREER',
-		name: 'Portfolio & Cover Letters',
-		domain: 'personal',
-		accent: 'green',
-		order: 31
 	}
 };
 
-export const DOMAIN_LABELS: Record<NoteDomain, string> = {
-	classes: 'UMich Classes',
-	tools: 'Auto Suite & Docs',
-	personal: 'Planning & Career'
-};
+const BLOCKED_ROOT_FILES = new Set(['home.md', 'agents.md']);
+const BLOCKED_PREFIXES = ['auto suite/', 'backpack/', 'career/', 'tasknotes/'];
+const BLOCKED_COURSES = new Set(['auto-suite', 'auto suite', 'backpack', 'career', 'tasknotes']);
 
-export const VAULT_ROOT_PREFIXES = ['Auto Suite/', 'backpack/', 'career/'] as const;
-export const VAULT_ROOT_FILES = new Set(['Home.md', 'AGENTS.md']);
+/**
+ * Return true iff a normalized note path belongs to Ryan's public class notes (`classes/`).
+ * Explicitly blocks career, backpack, Auto Suite, TaskNotes, Home.md, and AGENTS.md.
+ */
+export function isAllowedClassNotePath(rawPath: string, course?: string): boolean {
+	if (course && BLOCKED_COURSES.has(course.trim().toLowerCase())) {
+		return false;
+	}
+	const clean = String(rawPath || '')
+		.trim()
+		.replace(/\\/g, '/')
+		.replace(/^\/+/, '')
+		.replace(/^classes\//i, '');
+	if (!clean) return false;
+	const low = clean.toLowerCase();
+	if (BLOCKED_ROOT_FILES.has(low)) return false;
+	if (BLOCKED_PREFIXES.some((prefix) => low.startsWith(prefix))) return false;
+	return true;
+}
 
 export function getCourseMeta(courseSlug: string): CourseMeta {
-	const key = (courseSlug || 'general').trim().toLowerCase();
+	const key = (courseSlug || 'classes').trim().toLowerCase();
 	if (COURSE_CATALOG[key]) return COURSE_CATALOG[key];
-	if (key === 'general' || key === 'index') {
-		return {
-			key: 'auto-suite',
-			code: 'AUTO SUITE',
-			name: 'Automation Tools & Reports',
-			domain: 'tools',
-			accent: 'red',
-			order: 20
-		};
-	}
+	if (key === 'general' || key === 'index') return COURSE_CATALOG.classes;
 	return {
 		key,
 		code: key.toUpperCase(),
 		name: key.replace(/[-_]+/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()),
-		domain: 'classes',
 		accent: 'muted',
 		order: 15
 	};
 }
 
 /**
- * Validate and normalize a note path for both web API and local Obsidian sync-back.
- * Rejects path traversal, dotfiles, hidden dirs, and non-markdown extensions.
+ * Validate and normalize a class note path for both web API and local Obsidian sync-back.
+ * Rejects path traversal, dotfiles, non-markdown files, and non-class folders (career, backpack, Auto Suite).
  */
 export function normalizeNotePath(rawPath: string): string | null {
 	let p = String(rawPath || '')
@@ -195,33 +157,25 @@ export function normalizeNotePath(rawPath: string): string | null {
 		if (seg.startsWith('.')) return null;
 		if (/[<>:"|?*]/.test(seg)) return null;
 	}
-	return segments.join('/');
+	const normalized = segments.join('/');
+	if (!isAllowedClassNotePath(normalized)) return null;
+	return normalized;
 }
 
 /**
- * Infer canonical `course` bucket from a normalized note path.
+ * Infer canonical `course` bucket from a normalized class note path.
  */
 export function inferCourseFromPath(normPath: string): string {
-	if (VAULT_ROOT_FILES.has(normPath) || normPath === 'INDEX.md' || normPath.startsWith('Auto Suite/')) {
-		return 'auto-suite';
-	}
-	if (normPath.startsWith('backpack/')) return 'backpack';
-	if (normPath.startsWith('career/')) return 'career';
-	const first = normPath.split('/')[0] || 'general';
-	return first.toLowerCase();
+	if (!normPath.includes('/')) return 'classes';
+	return normPath.split('/')[0].toLowerCase();
 }
 
 /**
- * Display the true path inside `/home/ryan/obsidian/umich/`.
+ * Display the true path inside `/home/ryan/obsidian/umich/classes/`.
  */
 export function toVaultDisplayPath(notePath: string): string {
-	if (
-		VAULT_ROOT_FILES.has(notePath) ||
-		VAULT_ROOT_PREFIXES.some((prefix) => notePath.startsWith(prefix))
-	) {
-		return notePath;
-	}
-	return `classes/${notePath}`;
+	const clean = notePath.replace(/^classes\//i, '');
+	return `classes/${clean}`;
 }
 
 /**
@@ -322,129 +276,17 @@ function titleCaseSegment(seg: string): string {
 
 export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 	const p = note.path;
-	const pLow = p.toLowerCase();
+	const inferred = inferCourseFromPath(p);
 	const courseKey =
-		note.course && note.course !== 'general'
+		note.course && note.course !== 'general' && !BLOCKED_COURSES.has(note.course.toLowerCase())
 			? note.course.toLowerCase()
-			: inferCourseFromPath(p);
+			: inferred;
 	const meta = getCourseMeta(courseKey);
 	const vaultDisplayPath = toVaultDisplayPath(p);
 	const fileName = p.split('/').pop() || p;
 	const stem = fileName.replace(/\.md$/i, '');
 	const stemLow = stem.toLowerCase();
 
-	// Auto Suite & root vault docs
-	if (meta.key === 'auto-suite') {
-		if (p.startsWith('Auto Suite/Tools/')) {
-			return {
-				note,
-				domain: 'tools',
-				courseKey: meta.key,
-				subfolderKey: 'tools',
-				subfolderLabel: 'Tools',
-				subfolderOrder: 1,
-				kind: 'tool',
-				kindLabel: 'tool',
-				displayRel: p.slice('Auto Suite/Tools/'.length),
-				vaultDisplayPath,
-				isIndex: false
-			};
-		}
-		if (p.startsWith('Auto Suite/Reports/')) {
-			return {
-				note,
-				domain: 'tools',
-				courseKey: meta.key,
-				subfolderKey: 'reports',
-				subfolderLabel: 'Reports & Benchmarks',
-				subfolderOrder: 2,
-				kind: 'report',
-				kindLabel: 'report',
-				displayRel: p.slice('Auto Suite/Reports/'.length),
-				vaultDisplayPath,
-				isIndex: false
-			};
-		}
-		if (p.startsWith('Auto Suite/Guitar Tabs/')) {
-			return {
-				note,
-				domain: 'tools',
-				courseKey: meta.key,
-				subfolderKey: 'tabs',
-				subfolderLabel: 'Guitar Tabs',
-				subfolderOrder: 3,
-				kind: 'tab',
-				kindLabel: 'tab',
-				displayRel: p.slice('Auto Suite/Guitar Tabs/'.length),
-				vaultDisplayPath,
-				isIndex: false
-			};
-		}
-		return {
-			note,
-			domain: 'tools',
-			courseKey: meta.key,
-			subfolderKey: 'hub',
-			subfolderLabel: 'Vault Hub & Docs',
-			subfolderOrder: 0,
-			kind: 'overview',
-			kindLabel: 'hub',
-			displayRel: p.replace(/^Auto Suite\//, ''),
-			vaultDisplayPath,
-			isIndex: stemLow === 'home' || stemLow === 'auto hub' || stemLow === 'index'
-		};
-	}
-
-	// Career
-	if (meta.key === 'career') {
-		if (pLow.startsWith('career/cover letters/')) {
-			return {
-				note,
-				domain: 'personal',
-				courseKey: 'career',
-				subfolderKey: 'cover-letters',
-				subfolderLabel: 'Cover Letters',
-				subfolderOrder: 1,
-				kind: 'career',
-				kindLabel: 'cover letter',
-				displayRel: p.slice('career/cover letters/'.length),
-				vaultDisplayPath,
-				isIndex: false
-			};
-		}
-		return {
-			note,
-			domain: 'personal',
-			courseKey: 'career',
-			subfolderKey: 'general',
-			subfolderLabel: 'Notes & Prep',
-			subfolderOrder: 0,
-			kind: 'career',
-			kindLabel: 'career',
-			displayRel: p.replace(/^career\//i, ''),
-			vaultDisplayPath,
-			isIndex: stemLow === 'portfolio'
-		};
-	}
-
-	// Backpack / Academic Planning
-	if (meta.key === 'backpack') {
-		return {
-			note,
-			domain: 'personal',
-			courseKey: 'backpack',
-			subfolderKey: 'plans',
-			subfolderLabel: 'Degree Guides & Plans',
-			subfolderOrder: 0,
-			kind: 'plan',
-			kindLabel: 'plan',
-			displayRel: p.replace(/^backpack\//i, ''),
-			vaultDisplayPath,
-			isIndex: stemLow === 'graduation plan'
-		};
-	}
-
-	// Academic Class folders: `<course>/<sub?>/<file>.md`
 	const parts = p.split('/');
 	const subDir = parts.length >= 3 ? parts[1].toLowerCase() : '';
 	const rest = parts.length >= 2 ? parts.slice(1).join('/') : p;
@@ -452,7 +294,6 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 	if (subDir === 'notes') {
 		return {
 			note,
-			domain: 'classes',
 			courseKey: meta.key,
 			subfolderKey: 'notes',
 			subfolderLabel: 'Lecture Notes',
@@ -468,7 +309,6 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 	if (subDir === 'homework') {
 		return {
 			note,
-			domain: 'classes',
 			courseKey: meta.key,
 			subfolderKey: 'homework',
 			subfolderLabel: 'Homework & Exams',
@@ -484,7 +324,6 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 	if (subDir === 'topics') {
 		return {
 			note,
-			domain: 'classes',
 			courseKey: meta.key,
 			subfolderKey: 'topics',
 			subfolderLabel: 'Topic Hubs',
@@ -500,7 +339,6 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 	if (subDir) {
 		return {
 			note,
-			domain: 'classes',
 			courseKey: meta.key,
 			subfolderKey: subDir,
 			subfolderLabel: titleCaseSegment(parts[1]),
@@ -522,7 +360,6 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 
 	return {
 		note,
-		domain: 'classes',
 		courseKey: meta.key,
 		subfolderKey: 'overview',
 		subfolderLabel: 'Overview & Crib Sheets',
@@ -558,7 +395,6 @@ export function compareClassifiedNotes(
 	if (a.kind === 'crib' && b.kind !== 'crib') return -1;
 	if (b.kind === 'crib' && a.kind !== 'crib') return 1;
 
-	// Within lecture notes: put dated `lecture_YYYY_MM_DD` after numbered `Lecture 1..N` or sorted naturally by date
 	const aDated = /^lecture_\d{4}_\d{2}_\d{2}/i.test(a.displayRel);
 	const bDated = /^lecture_\d{4}_\d{2}_\d{2}/i.test(b.displayRel);
 	if (aDated !== bDated) return aDated ? 1 : -1;
@@ -570,7 +406,6 @@ export function compareClassifiedNotes(
 }
 
 export interface BuildTreeOptions {
-	domainFilter?: 'all' | NoteDomain;
 	kindFilter?: 'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred';
 	tagFilter?: string;
 	quickFilter?: string;
@@ -579,7 +414,7 @@ export interface BuildTreeOptions {
 }
 
 export interface OrganizedTreeResult {
-	domains: DomainSectionGroup[];
+	courses: CourseSectionGroup[];
 	flatOrdered: ClassifiedNote[];
 	allTags: Array<{ tag: string; count: number }>;
 	totalMatched: number;
@@ -589,15 +424,15 @@ export function buildOrganizedTree(
 	notes: NoteSummaryItem[],
 	opts: BuildTreeOptions = {}
 ): OrganizedTreeResult {
-	const domainFilter = opts.domainFilter || 'all';
 	const kindFilter = opts.kindFilter || 'all';
 	const tagFilter = (opts.tagFilter || '').trim().toLowerCase();
 	const quickFilter = (opts.quickFilter || '').trim().toLowerCase();
 	const sortMode = opts.sortMode || 'smart';
 	const starredPaths = opts.starredPaths || new Set<string>();
 
+	const classNotesOnly = notes.filter((n) => isAllowedClassNotePath(n.path, n.course));
 	const tagCounts = new Map<string, number>();
-	const classifiedAll = notes.map((n) => {
+	const classifiedAll = classNotesOnly.map((n) => {
 		for (const t of n.tags || []) {
 			const tl = t.toLowerCase();
 			tagCounts.set(tl, (tagCounts.get(tl) || 0) + 1);
@@ -606,7 +441,6 @@ export function buildOrganizedTree(
 	});
 
 	const filtered = classifiedAll.filter((item) => {
-		if (domainFilter !== 'all' && item.domain !== domainFilter) return false;
 		if (kindFilter === 'starred') {
 			if (!starredPaths.has(item.note.path)) return false;
 		} else if (kindFilter === 'crib') {
@@ -626,14 +460,10 @@ export function buildOrganizedTree(
 		return true;
 	});
 
-	const domainOrder: NoteDomain[] = ['classes', 'tools', 'personal'];
-	const domainMap = new Map<NoteDomain, Map<string, Map<string, SubfolderGroup>>>();
-
+	const courseMap = new Map<string, Map<string, SubfolderGroup>>();
 	for (const item of filtered) {
-		if (!domainMap.has(item.domain)) domainMap.set(item.domain, new Map());
-		const cMap = domainMap.get(item.domain)!;
-		if (!cMap.has(item.courseKey)) cMap.set(item.courseKey, new Map());
-		const sMap = cMap.get(item.courseKey)!;
+		if (!courseMap.has(item.courseKey)) courseMap.set(item.courseKey, new Map());
+		const sMap = courseMap.get(item.courseKey)!;
 		if (!sMap.has(item.subfolderKey)) {
 			sMap.set(item.subfolderKey, {
 				key: item.subfolderKey,
@@ -645,50 +475,34 @@ export function buildOrganizedTree(
 		sMap.get(item.subfolderKey)!.items.push(item);
 	}
 
-	const domains: DomainSectionGroup[] = [];
+	const courses: CourseSectionGroup[] = [];
 	const flatOrdered: ClassifiedNote[] = [];
 
-	for (const dom of domainOrder) {
-		const cMap = domainMap.get(dom);
-		if (!cMap || cMap.size === 0) continue;
+	const sortedCourseKeys = Array.from(courseMap.keys()).sort((a, b) => {
+		const ma = getCourseMeta(a);
+		const mb = getCourseMeta(b);
+		if (ma.order !== mb.order) return ma.order - mb.order;
+		return ma.code.localeCompare(mb.code);
+	});
 
-		const courses: CourseSectionGroup[] = [];
-		let domTotal = 0;
-
-		const sortedCourseKeys = Array.from(cMap.keys()).sort((a, b) => {
-			const ma = getCourseMeta(a);
-			const mb = getCourseMeta(b);
-			if (ma.order !== mb.order) return ma.order - mb.order;
-			return ma.code.localeCompare(mb.code);
+	for (const cKey of sortedCourseKeys) {
+		const sMap = courseMap.get(cKey)!;
+		const subfolders = Array.from(sMap.values()).sort((a, b) => {
+			if (a.order !== b.order) return a.order - b.order;
+			return a.label.localeCompare(b.label);
 		});
 
-		for (const cKey of sortedCourseKeys) {
-			const sMap = cMap.get(cKey)!;
-			const subfolders = Array.from(sMap.values()).sort((a, b) => {
-				if (a.order !== b.order) return a.order - b.order;
-				return a.label.localeCompare(b.label);
-			});
-
-			let courseTotal = 0;
-			for (const sf of subfolders) {
-				sf.items.sort((a, b) => compareClassifiedNotes(a, b, sortMode));
-				courseTotal += sf.items.length;
-				flatOrdered.push(...sf.items);
-			}
-			domTotal += courseTotal;
-
-			courses.push({
-				meta: getCourseMeta(cKey),
-				totalCount: courseTotal,
-				subfolders
-			});
+		let courseTotal = 0;
+		for (const sf of subfolders) {
+			sf.items.sort((a, b) => compareClassifiedNotes(a, b, sortMode));
+			courseTotal += sf.items.length;
+			flatOrdered.push(...sf.items);
 		}
 
-		domains.push({
-			domain: dom,
-			label: DOMAIN_LABELS[dom],
-			totalCount: domTotal,
-			courses
+		courses.push({
+			meta: getCourseMeta(cKey),
+			totalCount: courseTotal,
+			subfolders
 		});
 	}
 
@@ -697,7 +511,7 @@ export function buildOrganizedTree(
 		.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 
 	return {
-		domains,
+		courses,
 		flatOrdered,
 		allTags,
 		totalMatched: filtered.length
@@ -731,10 +545,6 @@ export const NEW_NOTE_FOLDER_PRESETS = [
 	{ label: 'STATS 412 — Topic Hubs', prefix: 'stats/topics/' },
 	{ label: 'GERMAN 375 — Lecture Notes', prefix: 'german/notes/' },
 	{ label: 'GERMAN 375 — Homework', prefix: 'german/homework/' },
-	{ label: 'EECS 280 — Course Folder', prefix: 'eecs280/' },
-	{ label: 'Auto Suite — Reports', prefix: 'Auto Suite/Reports/' },
-	{ label: 'Auto Suite — Tools', prefix: 'Auto Suite/Tools/' },
-	{ label: 'Backpack — Degree Plans', prefix: 'backpack/' },
-	{ label: 'Career — General', prefix: 'career/' },
-	{ label: 'Career — Cover Letters', prefix: 'career/cover letters/' }
+	{ label: 'GERMAN 375 — Topic Hubs', prefix: 'german/topics/' },
+	{ label: 'EECS 280 — Course Folder', prefix: 'eecs280/' }
 ] as const;
