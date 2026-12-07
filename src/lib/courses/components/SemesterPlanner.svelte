@@ -47,6 +47,18 @@
 	} = $props();
 
 	let report = $state<RoadmapValidationReport | null>(null);
+	let criticalPath = $state<{
+		min_semesters_remaining: number;
+		critical_chain: Array<{
+			code: string;
+			title: string;
+			credits: string;
+			offered_terms: string[];
+			offering_cadence?: string;
+			in_progress: boolean;
+		}>;
+		top_bottlenecks: Array<{ code: string; title: string; unlocks_count: number }>;
+	} | null>(null);
 	let validating = $state(false);
 	let autoBuilding = $state(false);
 	let errorMsg = $state('');
@@ -105,24 +117,40 @@
 		validating = true;
 		errorMsg = '';
 		try {
-			const res = await fetch(apiPath('/api/roadmap'), {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					action: 'validate',
-					program: program?.key ?? null,
-					semesters,
-					completed: completedCourses,
-					in_progress: inProgressCourses,
-					target_courses: targetCourses,
-					custom_prereqs: customPrereqs,
-					atlas_overrides: atlasOverrides
+			const [valRes, cpRes] = await Promise.all([
+				fetch(apiPath('/api/roadmap'), {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						action: 'validate',
+						program: program?.key ?? null,
+						semesters,
+						completed: completedCourses,
+						in_progress: inProgressCourses,
+						target_courses: targetCourses,
+						custom_prereqs: customPrereqs,
+						atlas_overrides: atlasOverrides
+					})
+				}),
+				fetch(apiPath('/api/whatif'), {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						action: 'critical_path',
+						program: program?.key ?? null,
+						target_courses: [...new Set([...targetCourses, ...semesters.flatMap((s) => s.courses)])],
+						completed: completedCourses,
+						in_progress: inProgressCourses
+					})
 				})
-			});
-			if (!res.ok) throw new Error(`Validation failed (${res.status})`);
-			const data = (await res.json()) as { report: RoadmapValidationReport };
+			]);
+			if (!valRes.ok) throw new Error(`Validation failed (${valRes.status})`);
+			const data = (await valRes.json()) as { report: RoadmapValidationReport };
 			if (seq === validateSeq) {
 				report = data.report;
+				if (cpRes.ok) {
+					criticalPath = (await cpRes.json()) as typeof criticalPath;
+				}
 			}
 		} catch (err) {
 			if (seq === validateSeq) {
@@ -423,6 +451,39 @@
 		<div class="planner-alert ok">
 			<span>{statusBanner}</span>
 			<button type="button" onclick={() => (statusBanner = '')}>✕</button>
+		</div>
+	{/if}
+
+	{#if criticalPath && criticalPath.critical_chain.length > 0}
+		<div class="critpath-card">
+			<div class="critpath-head">
+				<span class="critpath-title">
+					⛓ Critical-Path Prerequisite Bottleneck
+					<span class="critpath-badge mono">
+						Min {criticalPath.min_semesters_remaining} future term{criticalPath.min_semesters_remaining === 1 ? '' : 's'}
+					</span>
+				</span>
+				<span class="tiny-muted">Delaying any class in this chain delays graduation by 1 term</span>
+			</div>
+			<div class="critpath-chain">
+				{#each criticalPath.critical_chain as node, i}
+					{#if i > 0}
+						<span class="critpath-arrow mono" aria-hidden="true">→</span>
+					{/if}
+					<button
+						type="button"
+						class="critpath-node mono"
+						class:ip={node.in_progress}
+						title={node.title || node.code}
+						onclick={() => onInspectCourse(node.code)}
+					>
+						<span>{node.in_progress ? '◔ ' : ''}{node.code}</span>
+						{#if node.offering_cadence && /only/i.test(node.offering_cadence)}
+							<span class="critpath-cad">{node.offering_cadence}</span>
+						{/if}
+					</button>
+				{/each}
+			</div>
 		</div>
 	{/if}
 
@@ -1249,5 +1310,82 @@
 	.tiny-muted {
 		font-size: 0.72rem;
 		color: var(--mp-text-faint);
+	}
+
+	.critpath-card {
+		background: color-mix(in srgb, var(--mp-purple) 8%, var(--mp-bg-elevated));
+		border: 1px solid color-mix(in srgb, var(--mp-purple) 36%, var(--mp-border));
+		border-radius: 8px;
+		padding: 0.65rem 0.85rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.critpath-head {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.4rem;
+	}
+
+	.critpath-title {
+		font-size: 0.8rem;
+		font-weight: 700;
+		color: var(--mp-text);
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+	}
+
+	.critpath-badge {
+		font-size: 0.7rem;
+		padding: 0.1rem 0.45rem;
+		border-radius: 99px;
+		background: color-mix(in srgb, var(--mp-purple) 18%, var(--mp-bg-subtle));
+		color: var(--mp-purple);
+		border: 1px solid color-mix(in srgb, var(--mp-purple) 40%, transparent);
+	}
+
+	.critpath-chain {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.critpath-arrow {
+		color: var(--mp-text-faint);
+		font-size: 0.8rem;
+	}
+
+	.critpath-node {
+		padding: 0.22rem 0.52rem;
+		border-radius: 5px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg-elevated);
+		color: var(--mp-text);
+		font-size: 0.74rem;
+		font-weight: 600;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.critpath-node:hover {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+
+	.critpath-node.ip {
+		border-color: var(--mp-yellow);
+		color: var(--mp-yellow);
+	}
+
+	.critpath-cad {
+		font-size: 0.64rem;
+		color: var(--mp-orange);
 	}
 </style>

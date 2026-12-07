@@ -2963,6 +2963,7 @@
 							{apiPath}
 							onInspectCourse={(code: string) => inspectCourse(code)}
 							onSendToRoadmap={sendCoursesToRoadmap}
+							onSwitchPrimaryMajor={handleProgramChange}
 							onPersist={persistState}
 						/>
 					{:else}

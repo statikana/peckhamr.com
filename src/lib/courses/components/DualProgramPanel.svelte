@@ -5,6 +5,7 @@
 		ProgramDefinition,
 		SecondaryProgramDefinition
 	} from '../types.ts';
+	import type { WhatIfMajorSummary } from '../whatIf.ts';
 
 	let {
 		primaryProgram,
@@ -19,6 +20,7 @@
 		apiPath,
 		onInspectCourse,
 		onSendToRoadmap,
+		onSwitchPrimaryMajor,
 		onPersist
 	}: {
 		primaryProgram: ProgramDefinition | null;
@@ -30,13 +32,17 @@
 		apiPath: (path: string) => string;
 		onInspectCourse: (code: string) => void;
 		onSendToRoadmap: (courses: string[]) => void;
+		onSwitchPrimaryMajor?: (programKey: string) => void;
 		onPersist: () => void;
 	} = $props();
 
+	let panelMode = $state<'pair' | 'whatif'>('pair');
 	let secondaryCatalog = $state<SecondaryProgramDefinition[]>([]);
 	let loadingCatalog = $state(true);
 	let evaluation = $state<DualProgramEvaluation | null>(null);
 	let evaluating = $state(false);
+	let whatIfMajors = $state<WhatIfMajorSummary[]>([]);
+	let loadingWhatIf = $state(false);
 	let errorMsg = $state('');
 	let filterKind = $state<'all' | 'minor' | 'supplemental_studies' | 'major'>('all');
 
@@ -125,23 +131,132 @@
 		evaluation = null;
 		onPersist();
 	}
+
+	$effect(() => {
+		if (panelMode !== 'whatif') return;
+		const sig = JSON.stringify({ c: completedCourses, ip: inProgressCourses });
+		void sig;
+		loadingWhatIf = true;
+		void (async () => {
+			try {
+				const res = await fetch(apiPath('/api/whatif'), {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						action: 'majors',
+						completed: completedCourses,
+						in_progress: inProgressCourses
+					})
+				});
+				if (res.ok) {
+					const data = (await res.json()) as { majors?: WhatIfMajorSummary[] };
+					whatIfMajors = data.majors ?? [];
+				}
+			} catch {
+				// ignore
+			} finally {
+				loadingWhatIf = false;
+			}
+		})();
+	});
 </script>
 
 <section class="dual-shell">
 	<div class="dual-head">
 		<div>
-			<h2>Dual Major, Minor &amp; CoE Supplemental Studies</h2>
+			<h2>Dual Major, Minor &amp; What-If Major Comparison</h2>
 			<p class="dual-sub">
-				Pair <strong>{primaryProgram?.name ?? 'your primary major'}</strong> with any of 13 verified U-M minors,
-				3 CoE Supplemental Studies (9–10 cr), or a second degree major to check real double-counting caps &amp; net extra credits.
+				Pair <strong>{primaryProgram?.name ?? 'your primary major'}</strong> with 13 verified U-M minors,
+				3 CoE Supplemental Studies, or a second major — or compare your progress across all 22 U-M degrees at once.
 			</p>
 		</div>
-		{#if secondarySelection}
-			<button type="button" class="dual-btn ghost" onclick={clearSecondary}>
-				Change / Clear Secondary
+		<div class="mode-switch-row">
+			<button
+				type="button"
+				class="tab-pill"
+				class:active={panelMode === 'pair'}
+				onclick={() => (panelMode = 'pair')}
+			>
+				Dual / Minor / Supplemental
 			</button>
-		{/if}
+			<button
+				type="button"
+				class="tab-pill"
+				class:active={panelMode === 'whatif'}
+				onclick={() => (panelMode = 'whatif')}
+			>
+				⚡ What-If: All 22 Majors
+			</button>
+			{#if panelMode === 'pair' && secondarySelection}
+				<button type="button" class="dual-btn ghost" onclick={clearSecondary}>
+					Clear Secondary
+				</button>
+			{/if}
+		</div>
 	</div>
+
+	{#if panelMode === 'whatif'}
+		<div class="whatif-panel">
+			{#if loadingWhatIf}
+				<div class="muted-msg">Evaluating your completed &amp; in-progress courses against all 22 UMich majors…</div>
+			{:else}
+				<div class="whatif-grid">
+					{#each whatIfMajors as m (m.key)}
+						{@const isCurrent = primaryProgram?.key === m.key}
+						<div class="whatif-card" class:current={isCurrent}>
+							<div class="whatif-top">
+								<div>
+									<strong>{m.name}</strong>
+									<div class="cred-meta mono">{m.school} · {m.total_credits} cr · {m.track_count} tracks</div>
+								</div>
+								<span class="whatif-pct mono">{m.completion_pct}%</span>
+							</div>
+							<div class="whatif-bar">
+								<div class="whatif-fill" style="width: {m.completion_pct}%"></div>
+							</div>
+							<div class="whatif-stats mono">
+								<span>{m.rules_satisfied}/{m.rules_total} rules met</span>
+								<span>· {m.matched_courses.length} matched ({m.matched_credits} cr)</span>
+							</div>
+							{#if m.missing_core_courses.length > 0}
+								<div class="whatif-missing">
+									<span class="tiny-lbl">Key remaining core:</span>
+									<div class="chip-row">
+										{#each m.missing_core_courses.slice(0, 5) as code}
+											<button type="button" class="course-pill mono" onclick={() => onInspectCourse(code)}>
+												{code}
+											</button>
+										{/each}
+									</div>
+								</div>
+							{/if}
+							<div class="whatif-actions">
+								{#if isCurrent}
+									<span class="current-tag mono">Active Primary Major</span>
+								{:else}
+									{#if onSwitchPrimaryMajor}
+										<button type="button" class="dual-btn" onclick={() => onSwitchPrimaryMajor(m.key)}>
+											Switch Primary
+										</button>
+									{/if}
+									<button
+										type="button"
+										class="dual-btn primary"
+										onclick={() => {
+											selectSecondary('major', m.key);
+											panelMode = 'pair';
+										}}
+									>
+										Pair as Dual →
+									</button>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</div>
+	{:else}
 
 	<!-- Selector Bar / Quick Picker -->
 	<div class="dual-picker-card">
@@ -364,6 +479,7 @@
 				</ul>
 			</div>
 		{/if}
+	{/if}
 	{/if}
 </section>
 
@@ -743,5 +859,94 @@
 
 	.mono {
 		font-family: var(--mono-font, ui-monospace, monospace);
+	}
+
+	.mode-switch-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		align-items: center;
+	}
+
+	.whatif-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+		gap: 0.75rem;
+	}
+
+	.whatif-card {
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border);
+		border-radius: 8px;
+		padding: 0.8rem 0.9rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.whatif-card.current {
+		border-color: var(--mp-cyan);
+		background: color-mix(in srgb, var(--mp-cyan) 7%, var(--mp-bg-elevated));
+	}
+
+	.whatif-top {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 0.5rem;
+		font-size: 0.86rem;
+		color: var(--mp-text);
+	}
+
+	.whatif-pct {
+		font-size: 1rem;
+		font-weight: 700;
+		color: var(--mp-cyan);
+		flex-shrink: 0;
+	}
+
+	.whatif-bar {
+		height: 6px;
+		border-radius: 99px;
+		background: var(--mp-bg-subtle);
+		overflow: hidden;
+	}
+
+	.whatif-fill {
+		height: 100%;
+		background: linear-gradient(90deg, var(--mp-green), var(--mp-cyan));
+	}
+
+	.whatif-stats {
+		font-size: 0.72rem;
+		color: var(--mp-text-muted);
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+	}
+
+	.whatif-missing {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+	}
+
+	.tiny-lbl {
+		font-size: 0.7rem;
+		color: var(--mp-text-faint);
+	}
+
+	.whatif-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-top: auto;
+		padding-top: 0.25rem;
+	}
+
+	.current-tag {
+		font-size: 0.72rem;
+		color: var(--mp-cyan);
+		font-weight: 700;
 	}
 </style>
