@@ -30,3 +30,11 @@ dist
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# LaTeX build artifacts
+*.aux
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+static/*.log
+static/*.out

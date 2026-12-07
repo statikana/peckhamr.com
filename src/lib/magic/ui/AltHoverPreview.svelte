@@ -1,9 +1,9 @@
 <script lang="ts">
 	import ManaText from '../ManaText.svelte';
-	import { cardAbilityDisplayText } from '../compiler/support.ts';
+	import { cardPrintedOracleText } from '../compiler/displayText.ts';
 	import type { CardContinuousBreakdown } from '../engine.ts';
 	import type { ScryfallCard } from '../types.ts';
-	import { FACE_DOWN_ART_URI } from './promptViewModel.ts';
+	import { FACE_DOWN_ART_URI } from './cardArtConstants.ts';
 
 	let {
 		card,
@@ -59,7 +59,7 @@
 		return { x, y, sideMode, placeLeft };
 	});
 
-	const rulesText = $derived(card ? cardAbilityDisplayText(card) : '');
+	const rulesText = $derived(card ? cardPrintedOracleText(card) : '');
 	const displayImage = $derived(
 		imageUrlOverride || (card?.id === 'face_down' ? FACE_DOWN_ART_URI : card?.imageUrl || FACE_DOWN_ART_URI)
 	);

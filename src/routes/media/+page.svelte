@@ -211,7 +211,7 @@
 		try {
 			const res = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
 			if (res.ok) {
-				const data = await res.json();
+				const data = (await res.json()) as { ok?: boolean; device?: typeof device };
 				if (data.ok && data.device) {
 					device = data.device;
 				}
@@ -251,9 +251,8 @@
 	async function getPdfJs(): Promise<any> {
 		if (!_pdfJsPromise) {
 			_pdfJsPromise = (async () => {
-				const pdfjs = await import(
-					/* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs'
-				);
+				const pdfjsUrl = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
+				const pdfjs: any = await import(/* @vite-ignore */ pdfjsUrl);
 				pdfjs.GlobalWorkerOptions.workerSrc =
 					'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
 				return pdfjs;
@@ -705,10 +704,10 @@
 			return { jpegBytes, imgW, imgH, pageW, pageH, drawW, drawH, offX, offY };
 		});
 
-		const chunks: Uint8Array[] = [];
+		const chunks: BlobPart[] = [];
 		let byteOffset = 0;
 		const pushBytes = (arr: Uint8Array) => {
-			chunks.push(arr);
+			chunks.push(new Uint8Array(arr));
 			byteOffset += arr.byteLength;
 		};
 		const pushStr = (s: string) => pushBytes(enc.encode(s));
@@ -1219,7 +1218,7 @@
 					},
 					body: file
 				});
-				const data = await res.json();
+				const data = (await res.json()) as Record<string, any>;
 				if (data.ok) {
 					if (data.transcript) activeTranscript = data.transcript;
 					if (data.srt) activeSrt = data.srt;
@@ -1271,14 +1270,14 @@
 					size_bytes: file.size
 				})
 			});
-			const upData = await upRes.json();
-			if (!upData.ok) throw new Error(upData.error || 'queue failed');
+			const upData = (await upRes.json()) as { ok?: boolean; error?: string; id?: string };
+			if (!upData.ok || !upData.id) throw new Error(upData.error || 'queue failed');
 			const dropId = upData.id;
 
 			for (let attempt = 0; attempt < 45; attempt++) {
 				await new Promise((r) => setTimeout(r, 2000));
 				const stRes = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
-				const stData = await stRes.json();
+				const stData = (await stRes.json()) as { drops?: any[] };
 				const found = (stData.drops || []).find((d: any) => d.id === dropId);
 				if (found && found.status === 'converted') {
 					let meta: any = {};

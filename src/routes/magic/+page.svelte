@@ -1,17 +1,13 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Component } from 'svelte';
 	import { page } from '$app/state';
 	import { appUrl } from '../../lib/apps';
-	import ArenaTable from '../../lib/magic/ArenaTable.svelte';
-	import { inspectCardContinuousBreakdown } from '../../lib/magic/engine';
+	import type { CardContinuousBreakdown } from '../../lib/magic/engine';
 	import AltHoverPreview from '../../lib/magic/ui/AltHoverPreview.svelte';
 	import ActivePodPanel from '../../lib/magic/ui/lobby/ActivePodPanel.svelte';
 	import AuthGatePanel from '../../lib/magic/ui/lobby/AuthGatePanel.svelte';
 	import DeckImportModal from '../../lib/magic/ui/lobby/DeckImportModal.svelte';
-	import DeckInspectorModal, {
-		type DeckCardUpdateParams
-	} from '../../lib/magic/ui/lobby/DeckInspectorModal.svelte';
-	import DeckManagerPanel from '../../lib/magic/ui/lobby/DeckManagerPanel.svelte';
+	import type { DeckCardUpdateParams } from '../../lib/magic/ui/lobby/DeckInspectorModal.svelte';
 	import LobbyHubPanel, {
 		type LobbySummaryItem
 	} from '../../lib/magic/ui/lobby/LobbyHubPanel.svelte';
@@ -98,13 +94,52 @@
 	// Raw, not deep: the lobby is always replaced whole (never mutated in place), and the table runs
 	// engine code over gameState, which is far slower through deep reactive proxies.
 	let activeLobby = $state.raw<MagicLobby | null>(null);
+	let ArenaTableComponent = $state.raw<Component<any> | null>(null);
+	let DeckManagerPanelComponent = $state.raw<Component<any> | null>(null);
+	let DeckInspectorModalComponent = $state.raw<Component<any> | null>(null);
+	let inspectContinuousFn = $state.raw<
+		((card: ScryfallCard, gameState?: any) => CardContinuousBreakdown | null) | null
+	>(null);
+
 	const pageHoverBreakdown = $derived(
-		hoveredCard
-			? inspectCardContinuousBreakdown(hoveredCard, activeLobby?.gameState || undefined)
+		hoveredCard && activeLobby?.gameState && inspectContinuousFn
+			? inspectContinuousFn(hoveredCard, activeLobby.gameState)
 			: null
 	);
 	let lobbyChat = $state<MagicChatMessage[]>([]);
 	let inMatchView = $state(false);
+
+	$effect(() => {
+		if (inMatchView && activeLobby?.gameState && user && !ArenaTableComponent) {
+			void import('../../lib/magic/ArenaTable.svelte').then((m) => {
+				ArenaTableComponent = m.default;
+			});
+		}
+	});
+
+	$effect(() => {
+		if (activeTab === 'decks' && !DeckManagerPanelComponent) {
+			void import('../../lib/magic/ui/lobby/DeckManagerPanel.svelte').then((m) => {
+				DeckManagerPanelComponent = m.default;
+			});
+		}
+	});
+
+	$effect(() => {
+		if (inspectedDeck && !DeckInspectorModalComponent) {
+			void import('../../lib/magic/ui/lobby/DeckInspectorModal.svelte').then((m) => {
+				DeckInspectorModalComponent = m.default;
+			});
+		}
+	});
+
+	$effect(() => {
+		if (altHeld && hoveredCard && activeLobby?.gameState && !inspectContinuousFn) {
+			void import('../../lib/magic/engine').then((m) => {
+				inspectContinuousFn = m.inspectCardContinuousBreakdown;
+			});
+		}
+	});
 	let actionInFlight = $state(false);
 	let advanceInFlight = $state(false);
 	let serverClockOffsetMs = 0;
@@ -994,18 +1029,22 @@
 			<button type="button" onclick={() => (errorMsg = '')}>Close</button>
 		</div>
 	{/if}
-	<ArenaTable
-		gameState={activeLobby.gameState}
-		{user}
-		lobbyCode={activeLobby.code}
-		chatMessages={lobbyChat}
-		{theme}
-		botPaused={activeLobby.botResumeAt != null}
-		onToggleTheme={toggleTheme}
-		onGameAction={dispatchGameAction}
-		onSendChat={sendPodChat}
-		onLeaveMatch={() => (inMatchView = false)}
-	/>
+	{#if ArenaTableComponent}
+		<ArenaTableComponent
+			gameState={activeLobby.gameState}
+			{user}
+			lobbyCode={activeLobby.code}
+			chatMessages={lobbyChat}
+			{theme}
+			botPaused={activeLobby.botResumeAt != null}
+			onToggleTheme={toggleTheme}
+			onGameAction={dispatchGameAction}
+			onSendChat={sendPodChat}
+			onLeaveMatch={() => (inMatchView = false)}
+		/>
+	{:else}
+		<div class="loading-box">Loading Commander Arena engine...</div>
+	{/if}
 {:else}
 	<div class="magic-shell">
 		<MagicTopBar
@@ -1086,18 +1125,22 @@
 				/>
 			{/if}
 		{:else if activeTab === 'decks'}
-			<DeckManagerPanel
-				{userDecks}
-				{preconDecks}
-				onOpenImportModal={() => {
-					showImportModal = true;
-					if (!importDecklist) loadSampleDecklistIntoImporter();
-				}}
-				onInspectDeck={openDeckInspector}
-				onDeleteDeck={deleteDeck}
-				onClonePrecon={(preconId) => clonePrecon(preconId, false)}
-				onHoverCard={handleCardHover}
-			/>
+			{#if DeckManagerPanelComponent}
+				<DeckManagerPanelComponent
+					{userDecks}
+					{preconDecks}
+					onOpenImportModal={() => {
+						showImportModal = true;
+						if (!importDecklist) loadSampleDecklistIntoImporter();
+					}}
+					onInspectDeck={openDeckInspector}
+					onDeleteDeck={deleteDeck}
+					onClonePrecon={(preconId: string) => clonePrecon(preconId, false)}
+					onHoverCard={handleCardHover}
+				/>
+			{:else}
+				<div class="loading-box">Loading Deck Manager...</div>
+			{/if}
 		{/if}
 	</div>
 
@@ -1112,25 +1155,27 @@
 		onSubmit={submitDeckImport}
 	/>
 
-	<DeckInspectorModal
-		deck={inspectedDeck}
-		bind:cardsPerRow={inspectCardsPerRow}
-		bind:statusMsg={inspectStatusMsg}
-		bind:errorMsg={inspectErrorMsg}
-		{addingCardBusy}
-		{searchingScryfallBusy}
-		searchResults={addCardSearchResults}
-		onClose={() => {
-			inspectedDeck = null;
-			addCardSearchResults = [];
-		}}
-		onClonePrecon={(preconId) => clonePrecon(preconId, true)}
-		onSearchScryfall={fetchScryfallDropdownResults}
-		onClearSearchResults={clearScryfallDropdownResults}
-		onAddCard={selectCardFromDropdown}
-		onUpdateCard={updateInspectedCard}
-		onHoverCard={handleCardHover}
-	/>
+	{#if inspectedDeck && DeckInspectorModalComponent}
+		<DeckInspectorModalComponent
+			deck={inspectedDeck}
+			bind:cardsPerRow={inspectCardsPerRow}
+			bind:statusMsg={inspectStatusMsg}
+			bind:errorMsg={inspectErrorMsg}
+			{addingCardBusy}
+			{searchingScryfallBusy}
+			searchResults={addCardSearchResults}
+			onClose={() => {
+				inspectedDeck = null;
+				addCardSearchResults = [];
+			}}
+			onClonePrecon={(preconId: string) => clonePrecon(preconId, true)}
+			onSearchScryfall={fetchScryfallDropdownResults}
+			onClearSearchResults={clearScryfallDropdownResults}
+			onAddCard={selectCardFromDropdown}
+			onUpdateCard={updateInspectedCard}
+			onHoverCard={handleCardHover}
+		/>
+	{/if}
 {/if}
 
 <style>

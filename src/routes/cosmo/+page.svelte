@@ -158,9 +158,13 @@
 		try {
 			const res = await fetch(appUrl('cosmo', '/api?action=state'), { cache: 'no-store' });
 			if (!res.ok) return;
-			const data = await res.json();
+			const data = (await res.json()) as {
+				ok?: boolean;
+				device?: typeof device;
+				drops?: typeof drops;
+			};
 			if (data.ok) {
-				device = data.device;
+				if (data.device) device = data.device;
 				drops = data.drops || [];
 				if (!clipboardDirty && data.device?.shared_clipboard !== undefined) {
 					clipboardInput = data.device.shared_clipboard;
@@ -304,7 +308,7 @@
 						size_bytes: prepared.size
 					})
 				});
-				const out = await res.json();
+				const out = (await res.json()) as { ok?: boolean; error?: string };
 				if (!out.ok) throw new Error(out.error || 'upload failed');
 			}
 
@@ -333,7 +337,7 @@
 					source: 'web_device'
 				})
 			});
-			const data = await res.json();
+			const data = (await res.json()) as { ok?: boolean };
 			if (data.ok) {
 				clipboardDirty = false;
 				statusMsg = 'clipboard pushed';

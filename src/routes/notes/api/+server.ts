@@ -69,7 +69,7 @@ async function ensureNotesSchema(db: D1Database): Promise<void> {
 	]);
 }
 
-function base64ToUint8Array(b64: string): Uint8Array {
+function base64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
 	const bin = atob(b64);
 	const out = new Uint8Array(bin.length);
 	for (let i = 0; i < bin.length; i++) {

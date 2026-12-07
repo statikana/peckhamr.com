@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  verify:
+    name: Typecheck, Validate Catalog, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & Svelte diagnostics
+        run: npm run check
+
+      - name: Validate UMich courses catalog integrity
+        run: npm run courses:validate
+
+      - name: Run core unit tests
+        run: npm run test:core
+
+      - name: Run Magic architecture ratchet
+        run: node --test src/lib/magic/architecture.test.ts
+
+      - name: Build production Cloudflare Worker bundle
+        run: npm run build

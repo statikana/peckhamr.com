@@ -245,7 +245,12 @@
 					`/api?action=ask_ai&q=${encodeURIComponent(q)}&course=${encodeURIComponent(hubAiCourse)}`
 				)
 			);
-			const data = await res.json();
+			const data = (await res.json()) as {
+				ok?: boolean;
+				answer_markdown?: string;
+				routed_topics?: RoutedTopic[];
+				hits?: SearchHit[];
+			};
 			if (data.ok) {
 				hubAiAnswerMarkdown = data.answer_markdown || '';
 				hubAiRoutedTopics = data.routed_topics || [];
@@ -764,7 +769,12 @@
 					`/api?action=ask_ai&q=${encodeURIComponent(q)}&course=${encodeURIComponent(c)}&context_path=${encodeURIComponent(currentNote.path)}`
 				)
 			);
-			const data = await res.json();
+			const data = (await res.json()) as {
+				ok?: boolean;
+				answer_markdown?: string;
+				routed_topics?: RoutedTopic[];
+				hits?: SearchHit[];
+			};
 			if (data.ok && data.answer_markdown) {
 				noteTutorAnswerMd = data.answer_markdown;
 			} else {
@@ -1184,7 +1194,7 @@
 		loadingTree = true;
 		try {
 			const res = await fetch(appUrl('notes', '/api?action=tree'));
-			const data = await res.json();
+			const data = (await res.json()) as { ok?: boolean; notes?: NoteSummary[] };
 			if (data.ok && Array.isArray(data.notes)) {
 				notesList = data.notes;
 				if (!selectedPath && notesList.length > 0) {
@@ -1211,7 +1221,7 @@
 		loadingNote = true;
 		try {
 			const res = await fetch(appUrl('notes', `/api?action=note&path=${encodeURIComponent(path)}`));
-			const data = await res.json();
+			const data = (await res.json()) as { ok?: boolean; note?: NoteFull };
 			if (data.ok && data.note) {
 				currentNote = data.note;
 				if (pushUrl && typeof window !== 'undefined') {
@@ -1240,7 +1250,12 @@
 		searchTimer = setTimeout(async () => {
 			try {
 				const res = await fetch(appUrl('notes', `/api?action=search&q=${encodeURIComponent(q)}`));
-				const data = await res.json();
+				const data = (await res.json()) as {
+				ok?: boolean;
+				answer_markdown?: string;
+				routed_topics?: RoutedTopic[];
+				hits?: SearchHit[];
+			};
 				if (data.ok) {
 					searchHits = data.hits || [];
 				}
@@ -1575,7 +1590,7 @@
 											{/if}
 										</div>
 										<!-- svelte-ignore a11y_click_events_have_key_events -->
-										<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+										<!-- svelte-ignore a11y_no_static_element_interactions -->
 										<div class="markdown-body hub-rag-snippet-md" onclick={handleArticleClick}>
 											{@html renderMarkdownToHtml(
 												[
@@ -1701,7 +1716,7 @@
 					{#if noteTutorOpen && noteTutorAnswerMd}
 						<div class="web-note-tutor-drawer">
 							<!-- svelte-ignore a11y_click_events_have_key_events -->
-							<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+							<!-- svelte-ignore a11y_no_static_element_interactions -->
 							<div class="markdown-body hub-ai-rendered" onclick={handleArticleClick}>
 								{@html noteTutorRenderedHtml}
 							</div>
@@ -2197,6 +2212,7 @@
 		line-height: 1.25;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
