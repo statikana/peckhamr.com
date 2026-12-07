@@ -1,7 +1,57 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import favicon from '/src/assets/favicon.ico';
+	import ToolLauncher from '../lib/ToolLauncher.svelte';
 
 	let { children } = $props();
+	let launcherOpen = $state(false);
+	let theme = $state<'light' | 'dark'>('light');
+
+	function syncThemeFromDomOrStorage() {
+		try {
+			const attr = document.documentElement.getAttribute('data-theme');
+			const saved = localStorage.getItem('peckhamr-theme');
+			const next = attr === 'dark' || saved === 'dark' ? 'dark' : 'light';
+			theme = next;
+			document.documentElement.setAttribute('data-theme', next);
+		} catch {}
+	}
+
+	function toggleGlobalTheme() {
+		const next: 'light' | 'dark' = theme === 'light' ? 'dark' : 'light';
+		theme = next;
+		document.documentElement.setAttribute('data-theme', next);
+		try {
+			localStorage.setItem('peckhamr-theme', next);
+		} catch {}
+		window.dispatchEvent(new CustomEvent('peckhamr:theme-change', { detail: next }));
+	}
+
+	onMount(() => {
+		syncThemeFromDomOrStorage();
+		const onOpenLauncher = () => {
+			launcherOpen = true;
+		};
+		const onStorage = (e: StorageEvent) => {
+			if (e.key === 'peckhamr-theme' && (e.newValue === 'dark' || e.newValue === 'light')) {
+				theme = e.newValue;
+				document.documentElement.setAttribute('data-theme', e.newValue);
+				window.dispatchEvent(new CustomEvent('peckhamr:theme-change', { detail: e.newValue }));
+			}
+		};
+		const onThemeEvt = (e: Event) => {
+			const next = (e as CustomEvent<string>).detail;
+			if (next === 'dark' || next === 'light') theme = next;
+		};
+		window.addEventListener('peckhamr:open-launcher', onOpenLauncher);
+		window.addEventListener('storage', onStorage);
+		window.addEventListener('peckhamr:theme-change', onThemeEvt);
+		return () => {
+			window.removeEventListener('peckhamr:open-launcher', onOpenLauncher);
+			window.removeEventListener('storage', onStorage);
+			window.removeEventListener('peckhamr:theme-change', onThemeEvt);
+		};
+	});
 </script>
 
 <svelte:head>
@@ -102,3 +152,4 @@
 </style>
 
 {@render children()}
+<ToolLauncher bind:open={launcherOpen} {theme} onToggleTheme={toggleGlobalTheme} />

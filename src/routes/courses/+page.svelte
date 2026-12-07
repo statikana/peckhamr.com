@@ -5,6 +5,7 @@
 	import CourseDetailDrawer from '../../lib/courses/components/CourseDetailDrawer.svelte';
 	import CourseTopbar, { type WorkspaceTab } from '../../lib/courses/components/CourseTopbar.svelte';
 	import DegreeAuditPanel from '../../lib/courses/components/DegreeAuditPanel.svelte';
+	import EligibleNextPanel from '../../lib/courses/components/EligibleNextPanel.svelte';
 	import RequirementsBoard from '../../lib/courses/components/RequirementsBoard.svelte';
 	import {
 		getRemainingAuditCourses,
@@ -94,8 +95,37 @@
 		key: string;
 	} | null>(null);
 	let shareModalOpen = $state(false);
+	let shortcutsOpen = $state(false);
 	let sharedPreviewMeta = $state<{ title: string; source: 'hash' | 'short' } | null>(null);
 	let savedLocalBackup = $state<ShareablePlanPayload | null>(null);
+	let mermaidLoading = false;
+
+	function ensureMermaidLoaded() {
+		if (typeof window === 'undefined' || mermaidReady || mermaidLoading) return;
+		if ((window as unknown as { mermaid?: unknown }).mermaid) {
+			mermaidReady = true;
+			return;
+		}
+		mermaidLoading = true;
+		const script = document.createElement('script');
+		script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js';
+		script.async = true;
+		script.onload = () => {
+			mermaidReady = true;
+			mermaidLoading = false;
+		};
+		script.onerror = () => {
+			mermaidLoading = false;
+			renderError = 'Failed to load Mermaid renderer from CDN.';
+		};
+		document.head.appendChild(script);
+	}
+
+	$effect(() => {
+		if ((canvasView === 'diagram' || (onlyEligibleNext && !expandedEligibleList)) && !mermaidReady) {
+			ensureMermaidLoaded();
+		}
+	});
 
 	// Lazy-loaded heavy view components
 	let SemesterPlannerComponent = $state.raw<Component<any> | null>(null);
@@ -761,20 +791,52 @@
 	$effect(() => {
 		if (typeof window === 'undefined') return;
 		const onKeyDown = (e: KeyboardEvent) => {
+			const inInput =
+				e.target instanceof HTMLInputElement ||
+				e.target instanceof HTMLTextAreaElement ||
+				e.target instanceof HTMLSelectElement ||
+				(e.target instanceof HTMLElement && e.target.isContentEditable);
+
 			if (e.key === 'Escape') {
 				exportMenuOpen = false;
 				quickSearchOpen = false;
-			} else if (
-				e.key === '/' &&
-				!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)
-			) {
+				shortcutsOpen = false;
+				if (!shareModalOpen && inspectedCourse) inspectedCourse = null;
+				return;
+			}
+			if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+			if (e.key === '/') {
 				e.preventDefault();
 				quickSearchOpen = true;
 				quickSearchInputEl?.focus();
+			} else if (e.key === '?') {
+				e.preventDefault();
+				shortcutsOpen = !shortcutsOpen;
+			} else if (e.key === '1') {
+				selectWorkspaceTab('board');
+			} else if (e.key === '2') {
+				selectWorkspaceTab('diagram');
+			} else if (e.key === '3') {
+				selectWorkspaceTab('planner');
+			} else if (e.key === '4') {
+				selectWorkspaceTab('dual');
+			} else if (e.key === '5') {
+				selectWorkspaceTab('audit');
+			} else if (e.key === '6') {
+				selectWorkspaceTab('next');
 			}
 		};
+		const onThemeChange = (e: Event) => {
+			const next = (e as CustomEvent<string>).detail;
+			if (next === 'dark' || next === 'light') theme = next;
+		};
 		window.addEventListener('keydown', onKeyDown);
-		return () => window.removeEventListener('keydown', onKeyDown);
+		window.addEventListener('peckhamr:theme-change', onThemeChange);
+		return () => {
+			window.removeEventListener('keydown', onKeyDown);
+			window.removeEventListener('peckhamr:theme-change', onThemeChange);
+		};
 	});
 
 	function apiPath(path: string): string {
@@ -785,6 +847,7 @@
 		theme = next === 'dark' ? 'dark' : 'light';
 		if (typeof document !== 'undefined') {
 			document.documentElement.setAttribute('data-theme', theme);
+			window.dispatchEvent(new CustomEvent('peckhamr:theme-change', { detail: theme }));
 		}
 		try {
 			localStorage.setItem('peckhamr-theme', theme);
@@ -941,10 +1004,6 @@
 			const cleanUrl = `${window.location.origin}${window.location.pathname}`;
 			window.history.replaceState({}, '', cleanUrl);
 		}
-	}
-
-	function atlasCourseUrl(code: string): string {
-		return `https://atlas.ai.umich.edu/courses/${encodeURIComponent(code.replace(/\s+/g, ''))}/`;
 	}
 
 	function formatImportanceTooltip(imp: ImportanceScore): string {
@@ -1860,12 +1919,6 @@
 
 <svelte:head>
 	<title>UMich Course & Degree Flowcharts — peckhamr.com/courses</title>
-	<script
-		src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"
-		onload={() => {
-			mermaidReady = true;
-		}}
-	></script>
 </svelte:head>
 
 <div class="shell courses-shell">
@@ -2699,213 +2752,23 @@
 			{/if}
 
 			{#if onlyEligibleNext && flowchart}
-				<div class="eligible-strip" class:expanded={expandedEligibleList}>
-					<div class="eligible-strip-head">
-						<div class="eligible-strip-title">
-							<strong>
-								Eligible Next Semester ({visibleEligibleNext.length}{#if hideSatisfiedAndAdvisory && hiddenOptionalCount > 0}
-									of {flowchart.eligible_next.length}{/if})
-							</strong>
-							<span class="muted tiny">
-								Assuming {inProgressCourses.length} in-progress
-								{inProgressCourses.length === 1 ? 'class passes' : 'classes pass'} · click any card for full catalog details
-							</span>
-						</div>
-						<div class="eligible-strip-controls">
-							<button
-								class="mini-btn"
-								class:active={mode === 'track'}
-								onclick={() => (mode = 'track')}
-							>
-								Track
-							</button>
-							<button
-								class="mini-btn"
-								class:active={mode === 'full'}
-								onclick={() => (mode = 'full')}
-							>
-								Full Major
-							</button>
-							{#if bootstrap && bootstrap.terms.length > 0}
-								<span class="sep">|</span>
-								<button
-									class="mini-btn"
-									class:active={nextTermFilter === ''}
-									onclick={() => (nextTermFilter = '')}
-								>
-									All Terms
-								</button>
-								{#each bootstrap.terms as t}
-									<button
-										class="mini-btn"
-										class:active={nextTermFilter === t.badge}
-										onclick={() => (nextTermFilter = t.badge)}
-									>
-										{t.badge}
-									</button>
-								{/each}
-							{/if}
-							{#if hiddenOptionalCount > 0}
-								<span class="sep">|</span>
-								<label class="tiny-check eligible-filter-check">
-									<input type="checkbox" bind:checked={hideSatisfiedAndAdvisory} />
-									<span>Hide satisfied/advisory ({hiddenOptionalCount})</span>
-								</label>
-							{/if}
-							<button
-								class="mini-btn"
-								class:active={!expandedEligibleList}
-								onclick={() => (expandedEligibleList = !expandedEligibleList)}
-								title="Show or hide the trimmed prerequisite graph below the list"
-							>
-								{expandedEligibleList ? 'Show Graph' : 'Hide Graph'}
-							</button>
-						</div>
-					</div>
-					{#if eligibleNextGroups.length > 0}
-						<div class="eligible-groups">
-							{#each eligibleNextGroups as group}
-								<div class="eligible-group">
-									<div class="eligible-group-head">
-										<span class="necessity-dot nec-{group.key}"></span>
-										<strong class="eligible-group-title">{group.title} ({group.items.length})</strong>
-										<span class="muted tiny">{group.hint}</span>
-									</div>
-									<div class="eligible-cards">
-										{#each group.items as item}
-											{@const atlasMajorPct = item.atlas_stats?.major_take_pct?.[selectedProgram]}
-											<div
-												class="eligible-card nec-border-{item.necessity}"
-												class:selected={inspectedCourse?.code === item.code}
-											>
-												<button
-													class="eligible-card-hit"
-													onclick={() => inspectCourse(item.code)}
-												>
-													<div class="eligible-card-top">
-														<div class="eligible-card-id">
-															<span class="mono bold card-code">{item.code}</span>
-															{#if item.title}
-																<span class="card-title">{item.title}</span>
-															{/if}
-														</div>
-														<div class="eligible-card-badges">
-															{#if item.importance}
-																<span
-																	class="imp-pill imp-{item.importance.tier}"
-																	title={formatImportanceTooltip(item.importance)}
-																>
-																	{item.importance.score}/100 · {item.importance.tier_label}
-																</span>
-															{/if}
-															{#if item.credits}
-																<span class="meta-pill mono">{item.credits} cr</span>
-															{/if}
-															{#if item.offered_terms.length > 0}
-																<span class="meta-pill mono">{item.offered_terms.join(' · ')}</span>
-															{/if}
-															{#if item.is_mde}
-																<span class="mde-pill">{activeProgram?.capstone_badge ?? '★'}</span>
-															{/if}
-															{#if item.status === 'eligible_with_coreq'}
-																<span class="coreq-pill">co-req: {item.needed_coreqs.join(', ')}</span>
-															{/if}
-														</div>
-													</div>
-													<div class="reason-list">
-														{#each item.reasons as r}
-															<div class="reason-row">
-																<span
-																	class="reason-badge reason-{r.kind}"
-																	class:reason-satisfied={r.satisfied === true}
-																>
-																	{r.badge}
-																</span>
-																<span class="reason-text">
-																	{r.detail}
-																	{#if r.min_grade}
-																		<span class="reason-meta mono">[Min {r.min_grade}]</span>
-																	{/if}
-																	{#if r.rollover_note}
-																		<span class="reason-rollover">↳ {r.rollover_note}</span>
-																	{/if}
-																</span>
-															</div>
-														{/each}
-													</div>
-													{#if item.unlocks_in_track && (item.unlocks_in_track.direct.length > 0 || item.unlocks_in_track.transitive.length > 0)}
-														<div class="card-track-unlocks">
-															<span class="reason-badge reason-track">
-																Unlocks in {item.unlocks_in_track.track_label?.replace(/\s+Track$/i, '') ?? 'Track'}
-															</span>
-															<span class="reason-text mono tiny">
-																{#if item.unlocks_in_track.direct.length > 0}
-																	{item.unlocks_in_track.direct
-																		.map(
-																			(u) =>
-																				`${u.code}${u.kind === 'advisory' ? ' (adv)' : u.coreq ? ' (co-req)' : ''}`
-																		)
-																		.join(', ')}
-																{/if}
-																{#if item.unlocks_in_track.transitive.length > 0}
-																	{#if item.unlocks_in_track.direct.length > 0}
-																		{' · '}
-																	{/if}
-																	<span class="muted">
-																		indirect:
-																		{item.unlocks_in_track.transitive
-																			.map((u) => `${u.code} (via ${u.via?.join('→')})`)
-																			.join(', ')}
-																	</span>
-																{/if}
-															</span>
-														</div>
-													{/if}
-												</button>
-												<div class="eligible-card-foot mono">
-													<div class="card-stats-row">
-														{#if item.enrollment_capacity && item.enrollment_capacity > 0}
-															<span class="stat-tag" title="Official UMich Schedule of Classes lecture capacity">
-																{item.enrollment_capacity} seats/term
-															</span>
-														{/if}
-														{#if item.wait_total && item.wait_total > 0}
-															<span class="stat-tag warn">{item.wait_total} waitlisted</span>
-														{/if}
-														{#if item.atlas_stats?.median_grade}
-															<span class="stat-tag atlas-tag">Median {item.atlas_stats.median_grade}</span>
-														{/if}
-														{#if typeof item.atlas_stats?.workload_pct === 'number'}
-															<span class="stat-tag atlas-tag">Workload {item.atlas_stats.workload_pct}%</span>
-														{/if}
-														{#if typeof atlasMajorPct === 'number'}
-															<span class="stat-tag atlas-tag">
-																{atlasMajorPct}% of {selectedProgram.toUpperCase()}
-															</span>
-														{/if}
-													</div>
-													<a
-														class="atlas-link"
-														href={atlasCourseUrl(item.code)}
-														target="_blank"
-														rel="noopener noreferrer"
-														title="Open {item.code} profile on UMich Atlas (grades, workload, evaluations)"
-													>
-														Atlas ↗
-													</a>
-												</div>
-											</div>
-										{/each}
-									</div>
-								</div>
-							{/each}
-						</div>
-					{:else}
-						<div class="muted tiny">
-							No remaining eligible courses match this filter{nextTermFilter ? ` for ${nextTermFilter}` : ''}.
-						</div>
-					{/if}
-				</div>
+				<EligibleNextPanel
+					{bootstrap}
+					{flowchart}
+					{activeProgram}
+					{selectedProgram}
+					{inProgressCourses}
+					{visibleEligibleNext}
+					{eligibleNextGroups}
+					{hiddenOptionalCount}
+					inspectedCourseCode={inspectedCourse?.code ?? null}
+					bind:mode
+					bind:nextTermFilter
+					bind:hideSatisfiedAndAdvisory
+					bind:expandedEligibleList
+					{formatImportanceTooltip}
+					onInspectCourse={(code) => inspectCourse(code)}
+				/>
 			{/if}
 
 			{#if canvasView === 'code'}
@@ -3087,5 +2950,32 @@
 				persistState();
 			}}
 		/>
+	{/if}
+
+	{#if shortcutsOpen}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<div class="shortcuts-backdrop" onclick={() => (shortcutsOpen = false)}>
+			<div
+				class="shortcuts-dialog"
+				role="dialog"
+				tabindex="-1"
+				aria-modal="true"
+				aria-label="Keyboard shortcuts"
+				onclick={(e) => e.stopPropagation()}
+			>
+				<div class="shortcuts-head">
+					<strong>Keyboard Shortcuts</strong>
+					<button class="icon-btn" onclick={() => (shortcutsOpen = false)}>×</button>
+				</div>
+				<div class="shortcuts-grid mono">
+					<span><kbd>/</kbd></span><span>Search 9,378 UMich courses</span>
+					<span><kbd>⌘K</kbd></span><span>Global peckhamr.com tools launcher</span>
+					<span><kbd>1</kbd>–<kbd>6</kbd></span><span>Sections · Flowchart · Roadmap · Minors/Dual · Audit · Next</span>
+					<span><kbd>?</kbd></span><span>Toggle this shortcut guide</span>
+					<span><kbd>Esc</kbd></span><span>Close drawer or overlay</span>
+				</div>
+			</div>
+		</div>
 	{/if}
 </div>

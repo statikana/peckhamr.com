@@ -3044,4 +3044,48 @@
 		color: var(--mp-text-muted);
 		font-size: 0.9rem;
 	}
+
+	.shortcuts-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 110;
+		background: rgba(12, 13, 18, 0.52);
+		backdrop-filter: blur(3px);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1rem;
+	}
+
+	.shortcuts-dialog {
+		width: min(440px, 100%);
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 8px;
+		padding: 0.9rem 1rem 1.05rem;
+		box-shadow: 0 18px 44px rgba(0, 0, 0, 0.3);
+	}
+
+	.shortcuts-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		margin-bottom: 0.7rem;
+	}
+
+	.shortcuts-grid {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 0.45rem 0.85rem;
+		font-size: 0.78rem;
+		align-items: center;
+	}
+
+	.shortcuts-grid kbd {
+		padding: 0.1rem 0.35rem;
+		border: 1px solid var(--mp-border-strong);
+		border-radius: 3px;
+		background: var(--mp-bg-subtle);
+		color: var(--mp-cyan);
+	}
 }

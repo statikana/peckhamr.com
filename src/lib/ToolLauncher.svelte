@@ -29,10 +29,19 @@
 
 	const items = $derived<ToolItem[]>([
 		{
+			id: 'home',
+			label: 'Home',
+			path: '/',
+			hint: 'Ryan Peckham — portfolio & experience',
+			category: 'Site',
+			keywords: 'home main index portfolio ryan peckham about',
+			href: appUrl('home', '/')
+		},
+		{
 			id: 'courses',
 			label: 'UMich Courses',
 			path: '/courses',
-			hint: 'Flowcharts, degree audit & 4-yr roadmap',
+			hint: 'Flowcharts, degree audit, minors & 4-yr roadmap',
 			category: 'Tools',
 			keywords: 'umich courses planner degree audit flowchart roadmap minors eecs',
 			href: appUrl('courses', '/')

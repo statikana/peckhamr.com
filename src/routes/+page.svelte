@@ -3,11 +3,9 @@
     import { page } from "$app/state";
     import { appUrl } from "../lib/apps";
     import Terminal from "../Terminal.svelte";
-    import ToolLauncher from "../lib/ToolLauncher.svelte";
 
     let activeSection = $state("experience"); // see sections[id]
     let terminalOpen = $state(false);
-    let launcherOpen = $state(false);
     let theme = $state("light"); //  light or dark
 
     const sections = [
@@ -21,10 +19,17 @@
         theme = nextTheme === "dark" ? "dark" : "light";
         if (typeof document !== "undefined") {
             document.documentElement.setAttribute("data-theme", theme);
+            window.dispatchEvent(new CustomEvent("peckhamr:theme-change", { detail: theme }));
         }
         try {
             localStorage.setItem("peckhamr-theme", theme);
         } catch (e) {}
+    }
+
+    function openToolsMenu() {
+        if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("peckhamr:open-launcher"));
+        }
     }
 
     function toggleTheme() {
@@ -55,7 +60,16 @@
             if (el) observer.observe(el);
         }
 
-        return () => observer.disconnect();
+        const onThemeChange = (e) => {
+            const next = e?.detail;
+            if (next === "dark" || next === "light") theme = next;
+        };
+        window.addEventListener("peckhamr:theme-change", onThemeChange);
+
+        return () => {
+            observer.disconnect();
+            window.removeEventListener("peckhamr:theme-change", onThemeChange);
+        };
     });
 </script>
 
@@ -100,7 +114,7 @@
             <button
                 type="button"
                 class="tool-launcher-trigger"
-                onclick={() => (launcherOpen = true)}
+                onclick={openToolsMenu}
                 aria-label="Open tools menu"
                 title="Quick launcher for web tools (⌘K / Ctrl+K)"
             >
@@ -465,8 +479,6 @@
         </section>
     </main>
 </div>
-
-<ToolLauncher bind:open={launcherOpen} {theme} onToggleTheme={toggleTheme} />
 
 <style>
     /* Master Asymmetric Two-Column Layout */
