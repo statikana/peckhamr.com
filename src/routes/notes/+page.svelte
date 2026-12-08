@@ -7,6 +7,7 @@
 		classifyNote,
 		getCourseMeta,
 		getPrevNextNotes,
+		type NoteKindFilter,
 		type NoteSortMode,
 		type NoteSummaryItem
 	} from '../../lib/notes/organization';
@@ -81,7 +82,7 @@
 	let theme = $state<'light' | 'dark'>('light');
 
 	// Organization state
-	let kindFilter = $state<'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred'>('all');
+	let kindFilter = $state<NoteKindFilter>('all');
 	let tagFilter = $state('');
 	let quickFilter = $state('');
 	let sortMode = $state<NoteSortMode>('smart');
@@ -2175,7 +2176,13 @@
 								{currentCourseMeta.code}
 							</button>
 							<span class="sep">›</span>
-							<span class="meta-subfolder">{currentClassification.subfolderLabel}</span>
+							<span
+								class="meta-subfolder"
+								class:is-personal={currentClassification.kind === 'personal'}
+								class:is-recording={currentClassification.kind === 'recording'}
+							>
+								{currentClassification.subfolderLabel}
+							</span>
 							<span class="sep">·</span>
 							<code>{currentClassification.vaultDisplayPath}</code>
 						{:else}
@@ -2887,6 +2894,12 @@
 	.meta-subfolder {
 		color: var(--mp-text);
 		font-weight: 600;
+	}
+	.meta-subfolder.is-personal {
+		color: var(--mp-cyan);
+	}
+	.meta-subfolder.is-recording {
+		color: var(--mp-purple);
 	}
 
 	.meta-course {

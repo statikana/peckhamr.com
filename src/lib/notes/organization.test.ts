@@ -31,7 +31,16 @@ const SAMPLE_NOTES: NoteSummaryItem[] = [
 		tags: ['quantum', 'exam']
 	},
 	{
-		path: 'quantum/notes/Lecture 10 - Decoy-State.md',
+		path: 'quantum/notes/Final Review.md',
+		course: 'quantum',
+		title: 'Final Review',
+		sha256: 'c0',
+		size_bytes: 2500,
+		updated_at: 5500,
+		tags: ['quantum', 'review']
+	},
+	{
+		path: 'quantum/recordings/Lecture 10 - Decoy-State.md',
 		course: 'quantum',
 		title: 'Lecture 10: Decoy-State',
 		sha256: 'c',
@@ -40,7 +49,7 @@ const SAMPLE_NOTES: NoteSummaryItem[] = [
 		tags: ['quantum', 'qkd']
 	},
 	{
-		path: 'quantum/notes/Lecture 2 - EM Waves.md',
+		path: 'quantum/recordings/Lecture 2 - EM Waves.md',
 		course: 'quantum',
 		title: 'Lecture 2: EM Waves',
 		sha256: 'd',
@@ -134,36 +143,52 @@ Body text`;
 	assert.deepEqual(meta.tags, ['quantum', 'harmonic-oscillator']);
 });
 
-test('buildOrganizedTree strictly excludes career/backpack/Auto Suite and naturally sorts subfolders', () => {
+test('buildOrganizedTree strictly excludes career/backpack/Auto Suite and separates Personal Notes from Lecture Recordings', () => {
 	const tree = buildOrganizedTree(SAMPLE_NOTES, { sortMode: 'smart' });
-	assert.equal(tree.totalMatched, 5);
+	assert.equal(tree.totalMatched, 6);
 	assert.equal(tree.courses.length, 1);
 
 	const quantum = tree.courses[0];
 	assert.equal(quantum.meta.code, 'EECS 498');
 	assert.deepEqual(
-		quantum.subfolders.map((sf) => sf.key),
-		['overview', 'notes', 'homework']
+		quantum.subfolders.map((sf) => ({ key: sf.key, label: sf.label })),
+		[
+			{ key: 'overview', label: 'Overview & Crib Sheets' },
+			{ key: 'notes', label: 'Personal Notes' },
+			{ key: 'recordings', label: 'Lecture Recordings' },
+			{ key: 'homework', label: 'Homework & Exams' }
+		]
 	);
 
 	assert.equal(quantum.subfolders[0].items[0].note.path, 'quantum/Quantum.md');
 	assert.equal(quantum.subfolders[0].items[1].note.path, 'quantum/Crib Sheet.md');
-	assert.equal(quantum.subfolders[1].items[0].note.path, 'quantum/notes/Lecture 2 - EM Waves.md');
-	assert.equal(quantum.subfolders[1].items[1].note.path, 'quantum/notes/Lecture 10 - Decoy-State.md');
+	assert.equal(quantum.subfolders[1].items[0].note.path, 'quantum/notes/Final Review.md');
+	assert.equal(quantum.subfolders[1].items[0].kind, 'personal');
+	assert.equal(quantum.subfolders[2].items[0].note.path, 'quantum/recordings/Lecture 2 - EM Waves.md');
+	assert.equal(quantum.subfolders[2].items[1].note.path, 'quantum/recordings/Lecture 10 - Decoy-State.md');
+	assert.equal(quantum.subfolders[2].items[0].kind, 'recording');
 
-	const pn = getPrevNextNotes(tree.flatOrdered, 'quantum/notes/Lecture 2 - EM Waves.md');
-	assert.equal(pn.prev?.note.path, 'quantum/Crib Sheet.md');
-	assert.equal(pn.next?.note.path, 'quantum/notes/Lecture 10 - Decoy-State.md');
+	const pn = getPrevNextNotes(tree.flatOrdered, 'quantum/recordings/Lecture 2 - EM Waves.md');
+	assert.equal(pn.prev?.note.path, 'quantum/notes/Final Review.md');
+	assert.equal(pn.next?.note.path, 'quantum/recordings/Lecture 10 - Decoy-State.md');
 });
 
-test('buildOrganizedTree supports kind, tag, and starred filters', () => {
+test('buildOrganizedTree supports personal, recording, homework, tag, and starred filters', () => {
+	const onlyPersonal = buildOrganizedTree(SAMPLE_NOTES, { kindFilter: 'personal' });
+	assert.equal(onlyPersonal.totalMatched, 1);
+	assert.equal(onlyPersonal.flatOrdered[0].note.path, 'quantum/notes/Final Review.md');
+
+	const onlyRecordings = buildOrganizedTree(SAMPLE_NOTES, { kindFilter: 'recording' });
+	assert.equal(onlyRecordings.totalMatched, 2);
+	assert.equal(onlyRecordings.flatOrdered[0].note.path, 'quantum/recordings/Lecture 2 - EM Waves.md');
+
 	const onlyHw = buildOrganizedTree(SAMPLE_NOTES, { kindFilter: 'homework' });
 	assert.equal(onlyHw.totalMatched, 1);
 	assert.equal(onlyHw.flatOrdered[0].note.path, 'quantum/homework/Homework 1.md');
 
 	const onlyQkd = buildOrganizedTree(SAMPLE_NOTES, { tagFilter: 'qkd' });
 	assert.equal(onlyQkd.totalMatched, 1);
-	assert.equal(onlyQkd.flatOrdered[0].note.path, 'quantum/notes/Lecture 10 - Decoy-State.md');
+	assert.equal(onlyQkd.flatOrdered[0].note.path, 'quantum/recordings/Lecture 10 - Decoy-State.md');
 
 	const starred = buildOrganizedTree(SAMPLE_NOTES, {
 		kindFilter: 'starred',

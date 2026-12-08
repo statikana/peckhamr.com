@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type {
 		CourseSectionGroup,
+		NoteKindFilter,
 		NoteSortMode,
 		NoteSummaryItem
 	} from './organization';
@@ -23,7 +24,7 @@
 		allTags: Array<{ tag: string; count: number }>;
 		selectedPath: string;
 		starredPaths: ReadonlySet<string>;
-		kindFilter: 'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred';
+		kindFilter: NoteKindFilter;
 		tagFilter: string;
 		quickFilter: string;
 		sortMode: NoteSortMode;
@@ -34,7 +35,7 @@
 		onOpenLibrary: (courseKey?: string) => void;
 		onOpenNewNote: () => void;
 		onOpenSyncModal: () => void;
-		onKindChange: (k: 'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred') => void;
+		onKindChange: (k: NoteKindFilter) => void;
 		onTagChange: (t: string) => void;
 		onQuickFilterChange: (q: string) => void;
 		onSortChange: (s: NoteSortMode) => void;
@@ -207,7 +208,8 @@
 		<div class="kind-pills">
 			{#each [
 				{ id: 'all', label: 'All' },
-				{ id: 'lecture', label: 'Notes' },
+				{ id: 'personal', label: 'Personal' },
+				{ id: 'recording', label: 'Recordings' },
 				{ id: 'homework', label: 'HW' },
 				{ id: 'topic', label: 'Topics' },
 				{ id: 'crib', label: 'Crib' },
@@ -217,8 +219,7 @@
 					type="button"
 					class="kind-pill"
 					class:active={kindFilter === pill.id}
-					onclick={() =>
-						onKindChange(pill.id as 'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred')}
+					onclick={() => onKindChange(pill.id as NoteKindFilter)}
 				>
 					{pill.label}
 				</button>
@@ -352,9 +353,16 @@
 										<button
 											type="button"
 											class="subfolder-header"
+											class:sf-personal={sf.key === 'notes'}
+											class:sf-recordings={sf.key === 'recordings'}
 											onclick={() => toggleSubfolder(course.meta.key, sf.key)}
 										>
 											<span class="caret">{sfCollapsed ? '▸' : '▾'}</span>
+											{#if sf.key === 'notes'}
+												<span class="sf-dot personal" aria-hidden="true"></span>
+											{:else if sf.key === 'recordings'}
+												<span class="sf-dot recordings" aria-hidden="true"></span>
+											{/if}
 											<span class="subfolder-name">{sf.label}</span>
 											<span class="subfolder-count">{sf.items.length}</span>
 										</button>
@@ -855,6 +863,25 @@
 	.subfolder-header:hover {
 		color: var(--mp-text);
 		background: var(--mp-bg-subtle);
+	}
+	.subfolder-header.sf-personal {
+		color: var(--mp-cyan);
+	}
+	.subfolder-header.sf-recordings {
+		color: var(--mp-purple);
+	}
+
+	.sf-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		flex-shrink: 0;
+	}
+	.sf-dot.personal {
+		background: var(--mp-cyan);
+	}
+	.sf-dot.recordings {
+		background: var(--mp-purple);
 	}
 
 	.subfolder-name {

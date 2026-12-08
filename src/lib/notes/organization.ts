@@ -1,4 +1,6 @@
-export type NoteKind = 'overview' | 'lecture' | 'homework' | 'topic' | 'crib';
+export type NoteKind = 'overview' | 'personal' | 'recording' | 'homework' | 'topic' | 'crib';
+
+export type NoteKindFilter = 'all' | 'personal' | 'recording' | 'homework' | 'topic' | 'crib' | 'starred';
 
 export type NoteSortMode = 'smart' | 'recent' | 'alpha';
 
@@ -296,10 +298,25 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 			note,
 			courseKey: meta.key,
 			subfolderKey: 'notes',
-			subfolderLabel: 'Lecture Notes',
+			subfolderLabel: 'Personal Notes',
 			subfolderOrder: 1,
-			kind: 'lecture',
-			kindLabel: 'lecture',
+			kind: 'personal',
+			kindLabel: 'personal',
+			displayRel: parts.slice(2).join('/'),
+			vaultDisplayPath,
+			isIndex: false
+		};
+	}
+
+	if (subDir === 'recordings' || subDir === 'lectures') {
+		return {
+			note,
+			courseKey: meta.key,
+			subfolderKey: 'recordings',
+			subfolderLabel: 'Lecture Recordings',
+			subfolderOrder: 2,
+			kind: 'recording',
+			kindLabel: 'recording',
 			displayRel: parts.slice(2).join('/'),
 			vaultDisplayPath,
 			isIndex: false
@@ -312,7 +329,7 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 			courseKey: meta.key,
 			subfolderKey: 'homework',
 			subfolderLabel: 'Homework & Exams',
-			subfolderOrder: 2,
+			subfolderOrder: 3,
 			kind: 'homework',
 			kindLabel: 'hw / exam',
 			displayRel: parts.slice(2).join('/'),
@@ -327,7 +344,7 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 			courseKey: meta.key,
 			subfolderKey: 'topics',
 			subfolderLabel: 'Topic Hubs',
-			subfolderOrder: 3,
+			subfolderOrder: 4,
 			kind: 'topic',
 			kindLabel: 'topic',
 			displayRel: parts.slice(2).join('/'),
@@ -342,8 +359,8 @@ export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
 			courseKey: meta.key,
 			subfolderKey: subDir,
 			subfolderLabel: titleCaseSegment(parts[1]),
-			subfolderOrder: 4,
-			kind: 'lecture',
+			subfolderOrder: 5,
+			kind: 'personal',
 			kindLabel: subDir,
 			displayRel: parts.slice(2).join('/'),
 			vaultDisplayPath,
@@ -406,7 +423,7 @@ export function compareClassifiedNotes(
 }
 
 export interface BuildTreeOptions {
-	kindFilter?: 'all' | 'lecture' | 'homework' | 'topic' | 'crib' | 'starred';
+	kindFilter?: NoteKindFilter;
 	tagFilter?: string;
 	quickFilter?: string;
 	sortMode?: NoteSortMode;
@@ -534,16 +551,16 @@ export function getPrevNextNotes(
 }
 
 export const NEW_NOTE_FOLDER_PRESETS = [
-	{ label: 'EECS 498 — Lecture Notes', prefix: 'quantum/notes/' },
+	{ label: 'EECS 498 — Personal Notes', prefix: 'quantum/notes/' },
 	{ label: 'EECS 498 — Homework', prefix: 'quantum/homework/' },
 	{ label: 'EECS 498 — Topic Hubs', prefix: 'quantum/topics/' },
-	{ label: 'PHYSICS 240 — Lecture Notes', prefix: 'physics/notes/' },
+	{ label: 'PHYSICS 240 — Personal Notes', prefix: 'physics/notes/' },
 	{ label: 'PHYSICS 240 — Homework', prefix: 'physics/homework/' },
 	{ label: 'PHYSICS 240 — Topic Hubs', prefix: 'physics/topics/' },
-	{ label: 'STATS 412 — Lecture Notes', prefix: 'stats/notes/' },
+	{ label: 'STATS 412 — Personal Notes', prefix: 'stats/notes/' },
 	{ label: 'STATS 412 — Homework', prefix: 'stats/homework/' },
 	{ label: 'STATS 412 — Topic Hubs', prefix: 'stats/topics/' },
-	{ label: 'GERMAN 375 — Lecture Notes', prefix: 'german/notes/' },
+	{ label: 'GERMAN 375 — Personal Notes', prefix: 'german/notes/' },
 	{ label: 'GERMAN 375 — Homework', prefix: 'german/homework/' },
 	{ label: 'GERMAN 375 — Topic Hubs', prefix: 'german/topics/' },
 	{ label: 'EECS 280 — Course Folder', prefix: 'eecs280/' }

@@ -65,7 +65,11 @@
 
 		<div class="course-subfolders-grid">
 			{#each focusedCourse.subfolders as sf}
-				<section class="lib-section-card">
+				<section
+					class="lib-section-card"
+					class:sf-personal={sf.key === 'notes'}
+					class:sf-recordings={sf.key === 'recordings'}
+				>
 					<div class="lib-section-head">
 						<h2>{sf.label}</h2>
 						<span class="lib-badge">{sf.items.length}</span>
@@ -154,11 +158,17 @@
 						</div>
 						<div class="course-card-counts">
 							{#each course.subfolders as sf}
-								<span class="sf-pill">{sf.label}: {sf.items.length}</span>
+								<span
+									class="sf-pill"
+									class:sf-personal={sf.key === 'notes'}
+									class:sf-recordings={sf.key === 'recordings'}
+								>
+									{sf.label}: {sf.items.length}
+								</span>
 							{/each}
 						</div>
 						<div class="course-card-highlights">
-							{#each course.subfolders[0]?.items.slice(0, 3) || [] as item}
+							{#each (course.subfolders.find((s) => s.key === 'notes') || course.subfolders[0])?.items.slice(0, 3) || [] as item}
 								<button
 									type="button"
 									class="highlight-link"
@@ -369,6 +379,14 @@
 		font-size: 0.68rem;
 		color: var(--mp-text-muted);
 	}
+	.sf-pill.sf-personal {
+		border-color: var(--mp-cyan);
+		color: var(--mp-cyan);
+	}
+	.sf-pill.sf-recordings {
+		border-color: var(--mp-purple);
+		color: var(--mp-purple);
+	}
 
 	.course-card-highlights {
 		display: flex;
@@ -408,6 +426,12 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.55rem;
+	}
+	.lib-section-card.sf-personal {
+		border-top: 2px solid var(--mp-cyan);
+	}
+	.lib-section-card.sf-recordings {
+		border-top: 2px solid var(--mp-purple);
 	}
 
 	.lib-section-head {
