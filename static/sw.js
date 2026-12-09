@@ -40,7 +40,11 @@ self.addEventListener('fetch', (event) => {
 	if (url.origin !== self.location.origin) return;
 
 	// Never cache live Cosmo API or volatile auth/upload endpoints
-	if (url.pathname.startsWith('/cosmo/api') || url.pathname.startsWith('/api/')) {
+	if (
+		url.pathname.startsWith('/cosmo/api') ||
+		url.pathname.startsWith('/api/') ||
+		url.pathname.startsWith('/stats-') // private metrics dashboard: never cache
+	) {
 		return;
 	}
 

@@ -1,11 +1,47 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
 	import favicon from '/src/assets/favicon.ico';
 	import ToolLauncher from '../lib/ToolLauncher.svelte';
 
 	let { children } = $props();
 	let launcherOpen = $state(false);
 	let theme = $state<'light' | 'dark'>('light');
+
+	// Lightweight first-party page-view beacon (see src/lib/server/metrics.ts).
+	function storedId(storage: Storage, key: string): string {
+		try {
+			let v = storage.getItem(key);
+			if (!v) {
+				v = crypto.randomUUID();
+				storage.setItem(key, v);
+			}
+			return v;
+		} catch {
+			return '';
+		}
+	}
+	let lastTrackedPath = '';
+	afterNavigate(({ from, to }) => {
+		try {
+			if (!to?.url) return;
+			const path = to.url.pathname + to.url.search;
+			if (path === lastTrackedPath || to.url.pathname.startsWith('/stats-')) return;
+			lastTrackedPath = path;
+			const body = JSON.stringify({
+				path,
+				referrer: from?.url ? from.url.href : document.referrer,
+				visitorId: storedId(localStorage, 'peckhamr-vid'),
+				sessionId: storedId(sessionStorage, 'peckhamr-sid'),
+				screen: `${screen.width}x${screen.height}`,
+				language: navigator.language
+			});
+			const blob = new Blob([body], { type: 'application/json' });
+			if (!navigator.sendBeacon?.('/api/metrics/hit', blob)) {
+				fetch('/api/metrics/hit', { method: 'POST', body, keepalive: true }).catch(() => {});
+			}
+		} catch {}
+	});
 
 	function applyThemeColorMeta(next: 'light' | 'dark') {
 		try {
