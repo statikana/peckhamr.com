@@ -3,11 +3,30 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { clearCardImageMemory } from '../../src/lib/magic/cardImages.ts';
 import { chooseBotAnswer } from '../../src/lib/magic/runtime/choices.ts';
 import type { GameActionPayload, GameState, MagicLobby } from '../../src/lib/magic/types.ts';
+import { encodeProxyUser } from '../../src/lib/magic/proxyIdentity.ts';
 import { createSqliteD1 } from '../../src/lib/server/sqliteD1.ts';
 import { POST as lobbyPostHandler } from '../../src/routes/magic/api/lobby/+server.ts';
 import { KeyedMutex, startMagicBackendServer, type RunningMagicBackend } from './main.ts';
 
 const TEST_SECRET = 'test-proxy-secret-0123456789abcdef';
+
+/** Simulates the Worker resolving a session and forwarding it via X-Magic-User. */
+function asUser(username: string, opts: { guest?: boolean } = {}) {
+	const slug = username.replace(/[^a-zA-Z0-9_-]/g, '');
+	const user = {
+		id: opts.guest ? `usr_guest_${slug}` : `usr_dev_${slug}`,
+		provider: opts.guest ? ('guest' as const) : ('dev' as const),
+		providerId: slug,
+		email: '',
+		username,
+		avatarUrl: '',
+		isGuest: !!opts.guest,
+		stats: { gamesPlayed: 0, wins: 0 },
+		createdAt: 0,
+		lastLoginAt: 0
+	};
+	return { user, header: { 'X-Magic-User': encodeProxyUser(user) } };
+}
 const realFetch = globalThis.fetch;
 
 function installOfflineFetchMock(): void {
@@ -85,7 +104,7 @@ describe('magic-backend HTTP server (Part 2)', () => {
 		assert.deepEqual(Object.keys(healthBody).sort(), ['dbOk', 'mode', 'ok', 'uptimeSec', 'version']);
 
 		// Missing secret -> 401
-		const noSecretRes = await fetch(`${base}/magic/api/auth?action=me`);
+		const noSecretRes = await fetch(`${base}/magic/api/decks`);
 		assert.equal(noSecretRes.status, 401);
 		assert.equal(((await noSecretRes.json()) as { ok: boolean }).ok, false);
 
@@ -106,16 +125,12 @@ describe('magic-backend HTTP server (Part 2)', () => {
 		assert.equal(((await proxiedHealthOk.json()) as { mode: string }).mode, 'homelab');
 	});
 
-	it('rebuilds public URL from X-Forwarded-Host/Proto, returns 404 on unknown paths, 413 over 1 MB, and 503 on POST when MAGIC_READ_ONLY=1', async () => {
+	it('leaves /magic/api/auth to the Worker (404), returns 404 on unknown paths, 413 over 1 MB, and 503 on POST when MAGIC_READ_ONLY=1', async () => {
 		backend = await startMagicBackendServer({
 			port: 0,
 			sqlitePath: ':memory:',
 			proxySecret: TEST_SECRET,
 			readOnly: true,
-			env: {
-				GOOGLE_CLIENT_ID: 'google-client-test-id',
-				GOOGLE_CLIENT_SECRET: 'google-client-test-secret'
-			},
 			logger: (line) => requestLogs.push(line)
 		});
 		const base = `http://127.0.0.1:${backend.port}`;
@@ -125,19 +140,9 @@ describe('magic-backend HTTP server (Part 2)', () => {
 			'X-Forwarded-Proto': 'https'
 		};
 
-		// Public URL reconstruction verified via Google OAuth 302 redirect_uri + Set-Cookie state
-		const oauthStartRes = await fetch(`${base}/magic/api/auth?action=login&provider=google`, {
-			headers: authHeaders,
-			redirect: 'manual'
-		});
-		assert.equal(oauthStartRes.status, 302);
-		const location = oauthStartRes.headers.get('location') || '';
-		const redirectUri = new URL(location).searchParams.get('redirect_uri');
-		assert.equal(redirectUri, 'https://peckhamr.com/api/auth/callback/google');
-		assert.ok(
-			oauthStartRes.headers.getSetCookie().some((c) => c.startsWith('magic_oauth_state=')),
-			'Expected magic_oauth_state Set-Cookie'
-		);
+		// Login/OAuth stays on the Cloudflare Worker (AUTH_DB); the backend does not serve it.
+		const authRes = await fetch(`${base}/magic/api/auth?action=me`, { headers: authHeaders });
+		assert.equal(authRes.status, 404);
 
 		// Unknown path -> 404 JSON
 		const unknownRes = await fetch(`${base}/magic/api/unknown`, { headers: authHeaders });
@@ -148,10 +153,10 @@ describe('magic-backend HTTP server (Part 2)', () => {
 		const getDecks = await fetch(`${base}/magic/api/decks`, { headers: authHeaders });
 		assert.equal(getDecks.status, 200);
 
-		const blockedPost = await fetch(`${base}/magic/api/auth`, {
+		const blockedPost = await fetch(`${base}/magic/api/lobby`, {
 			method: 'POST',
-			headers: { ...authHeaders, 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'guest_login', username: 'Blocked' })
+			headers: { ...authHeaders, ...asUser('Blocked').header, 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'create', name: 'Blocked Pod' })
 		});
 		assert.equal(blockedPost.status, 503);
 
@@ -174,7 +179,7 @@ describe('magic-backend HTTP server (Part 2)', () => {
 		assert.equal(((await tooLargeRes.json()) as { ok: boolean }).ok, false);
 	});
 
-	it('supports guest join flow (POST lobby join with guestName -> Set-Cookie magic_session)', async () => {
+	it('seats a Worker-forwarded guest, rejects anonymous guest joins, and persists lobbies to SQLite', async () => {
 		backend = await startMagicBackendServer({
 			port: 0,
 			sqlitePath: ':memory:',
@@ -190,53 +195,55 @@ describe('magic-backend HTTP server (Part 2)', () => {
 		};
 
 		// Host logs in and creates lobby
-		const hostLogin = await fetch(`${base}/magic/api/auth`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({ action: 'dev_login', username: 'PodHost' })
-		});
-		const hostCookie = hostLogin.headers.getSetCookie()[0].split(';')[0];
+		const host = asUser('PodHost');
 
 		const createRes = await fetch(`${base}/magic/api/lobby`, {
 			method: 'POST',
-			headers: { ...headers, Cookie: hostCookie },
+			headers: { ...headers, ...host.header },
 			body: JSON.stringify({ action: 'create', name: 'Guest Join Pod' })
 		});
 		const createJson = (await createRes.json()) as { ok: boolean; lobby: MagicLobby };
 		assert.equal(createJson.ok, true);
 		const code = createJson.lobby.code;
 
-		// Unauthenticated guest joins via guestName and receives Set-Cookie: magic_session=...
-		const guestJoinRes = await fetch(`${base}/magic/api/lobby`, {
+		// Without a forwarded identity the backend must not mint sessions (AUTH_DB is on Cloudflare).
+		const anonJoinRes = await fetch(`${base}/magic/api/lobby`, {
 			method: 'POST',
 			headers,
+			body: JSON.stringify({ action: 'join', code, guestName: 'Sneaky' })
+		});
+		assert.equal(anonJoinRes.status, 401);
+		assert.equal(anonJoinRes.headers.getSetCookie().length, 0);
+
+		// The Worker created the guest session and forwards the guest identity.
+		const guest = asUser('GuestPlaneswalker', { guest: true });
+		const guestJoinRes = await fetch(`${base}/magic/api/lobby`, {
+			method: 'POST',
+			headers: { ...headers, ...guest.header },
 			body: JSON.stringify({ action: 'join', code, guestName: 'GuestPlaneswalker' })
 		});
 		assert.equal(guestJoinRes.status, 200);
-		const setCookies = guestJoinRes.headers.getSetCookie();
-		assert.equal(setCookies.length, 1);
-		assert.ok(
-			setCookies[0].startsWith('magic_session='),
-			`Expected magic_session cookie, got: ${setCookies[0]}`
-		);
-		const guestCookie = setCookies[0].split(';')[0];
 		const joinJson = (await guestJoinRes.json()) as {
 			ok: boolean;
 			user: { id: string; username: string; isGuest: boolean };
 			lobby: MagicLobby;
 		};
 		assert.equal(joinJson.ok, true);
-		assert.equal(joinJson.user.username, 'GuestPlaneswalker');
+		assert.equal(joinJson.user.id, guest.user.id);
 		assert.equal(joinJson.user.isGuest, true);
-		assert.ok(joinJson.lobby.seats.some((s) => s.userId === joinJson.user.id));
+		assert.ok(joinJson.lobby.seats.some((s) => s.userId === guest.user.id));
 
-		// Subsequent /magic/api/auth?action=me with guest session cookie authenticates guest
-		const meRes = await fetch(`${base}/magic/api/auth?action=me`, {
-			headers: { ...headers, Cookie: guestCookie }
-		});
-		const meJson = (await meRes.json()) as { ok: boolean; user: { id: string; username: string } };
-		assert.equal(meJson.user.id, joinJson.user.id);
-		assert.equal(meJson.user.username, 'GuestPlaneswalker');
+		// Lobby state lives in the backend's SQLite MAGIC_DB, not the in-memory fallback.
+		const row = await backend.db
+			.prepare('SELECT seats_json FROM magic_lobbies WHERE code = ?')
+			.bind(code)
+			.first<{ seats_json: string }>();
+		assert.ok(row, 'Expected lobby row in SQLite');
+		assert.ok(row.seats_json.includes(guest.user.id));
+		const authTables = await backend.db
+			.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('users', 'sessions')")
+			.all();
+		assert.equal(authTables.results.length, 0, 'Backend must not create auth tables');
 	});
 
 	it('plays a 4-player precon Commander game vs 3 bots: keep hand, play land, pass through 3 bot turns, persist state (2.6 + 2.7)', async () => {
@@ -254,14 +261,9 @@ describe('magic-backend HTTP server (Part 2)', () => {
 			'X-Forwarded-Proto': 'https'
 		};
 
-		const hostLogin = await fetch(`${base}/magic/api/auth`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({ action: 'dev_login', username: 'CommanderHost' })
-		});
-		const hostCookie = hostLogin.headers.getSetCookie()[0].split(';')[0];
-		const hostUser = ((await hostLogin.json()) as { user: { id: string } }).user;
-		const authedHeaders = { ...headers, Cookie: hostCookie };
+		const host = asUser('CommanderHost');
+		const hostUser = host.user;
+		const authedHeaders = { ...headers, ...host.header };
 
 		const postLobby = async (payload: Record<string, unknown>) => {
 			const t0 = performance.now();
@@ -492,7 +494,7 @@ describe('per-lobby async mutex (2.2)', () => {
 
 		rawDb.prepare = ((query: string) => {
 			const stmt = origPrepare(query);
-			if (delayLobbyReads && query.includes('FROM MagicLobbies WHERE code = ?')) {
+			if (delayLobbyReads && query.includes('FROM magic_lobbies WHERE code = ?')) {
 				const origBind = stmt.bind.bind(stmt);
 				stmt.bind = (...args: unknown[]) => {
 					const bound = origBind(...args);
@@ -521,16 +523,11 @@ describe('per-lobby async mutex (2.2)', () => {
 			'X-Forwarded-Proto': 'https'
 		};
 
-		const loginRes = await fetch(`${base}/magic/api/auth`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({ action: 'dev_login', username: 'HostPlayer' })
-		});
-		const hostCookie = loginRes.headers.getSetCookie()[0].split(';')[0];
+		const host = asUser('HostPlayer');
 
 		const createRes = await fetch(`${base}/magic/api/lobby`, {
 			method: 'POST',
-			headers: { ...headers, Cookie: hostCookie },
+			headers: { ...headers, ...host.header },
 			body: JSON.stringify({ action: 'create', name: 'Mutex Pod' })
 		});
 		const created = (await createRes.json()) as { ok: boolean; lobby: { code: string } };
@@ -541,12 +538,12 @@ describe('per-lobby async mutex (2.2)', () => {
 		const [joinA, joinB] = await Promise.all([
 			fetch(`${base}/magic/api/lobby`, {
 				method: 'POST',
-				headers,
+				headers: { ...headers, ...asUser('GuestAlpha', { guest: true }).header },
 				body: JSON.stringify({ action: 'join', code, guestName: 'GuestAlpha' })
 			}),
 			fetch(`${base}/magic/api/lobby`, {
 				method: 'POST',
-				headers,
+				headers: { ...headers, ...asUser('GuestBeta', { guest: true }).header },
 				body: JSON.stringify({ action: 'join', code, guestName: 'GuestBeta' })
 			})
 		]);
@@ -556,7 +553,7 @@ describe('per-lobby async mutex (2.2)', () => {
 		assert.equal(joinB.status, 200);
 
 		const pollRes = await fetch(`${base}/magic/api/lobby?code=${code}`, {
-			headers: { ...headers, Cookie: hostCookie }
+			headers: { ...headers, ...host.header }
 		});
 		const pollData = (await pollRes.json()) as {
 			ok: boolean;
@@ -600,7 +597,7 @@ describe('bot pacing on /magic/api/lobby (Step 4)', () => {
 
 		rawDb.prepare = ((query: string) => {
 			const stmt = origPrepare(query);
-			if (delayLobbySelectMs > 0 && query.includes('FROM MagicLobbies WHERE code = ?')) {
+			if (delayLobbySelectMs > 0 && query.includes('FROM magic_lobbies WHERE code = ?')) {
 				const origBind = stmt.bind.bind(stmt);
 				stmt.bind = (...args: unknown[]) => {
 					const bound = origBind(...args);
@@ -632,14 +629,9 @@ describe('bot pacing on /magic/api/lobby (Step 4)', () => {
 			'X-Forwarded-Proto': 'https'
 		};
 
-		const hostLogin = await fetch(`${base}/magic/api/auth`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({ action: 'dev_login', username: 'PacedHost' })
-		});
-		const hostCookie = hostLogin.headers.getSetCookie()[0].split(';')[0];
-		const hostUser = ((await hostLogin.json()) as { user: { id: string } }).user;
-		const authedHeaders = { ...headers, Cookie: hostCookie };
+		const host = asUser('PacedHost');
+		const hostUser = host.user;
+		const authedHeaders = { ...headers, ...host.header };
 
 		type LobbyApiResult = {
 			ok: boolean;
@@ -849,8 +841,7 @@ describe('bot pacing on /magic/api/lobby (Step 4)', () => {
 			const req = new Request('https://magic.peckhamr.com/magic/api/lobby', {
 				method: 'POST',
 				headers: {
-					'Content-Type': 'application/json',
-					Cookie: hostCookie
+					'Content-Type': 'application/json'
 				},
 				body: JSON.stringify({
 					action: 'advance_bots',
@@ -861,7 +852,7 @@ describe('bot pacing on /magic/api/lobby (Step 4)', () => {
 			return {
 				request: req,
 				url: new URL(req.url),
-				platform: { env: { cosmo_users: rawDb } }
+				platform: { env: { MAGIC_DB: rawDb }, magicProxyUser: host.user }
 			} as unknown as Parameters<typeof lobbyPostHandler>[0];
 		};
 
@@ -910,14 +901,9 @@ describe('bot pacing on /magic/api/lobby (Step 4)', () => {
 			'X-Forwarded-Proto': 'https'
 		};
 
-		const hostLogin = await fetch(`${base}/magic/api/auth`, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify({ action: 'dev_login', username: 'InstantHost' })
-		});
-		const hostCookie = hostLogin.headers.getSetCookie()[0].split(';')[0];
-		const hostUser = ((await hostLogin.json()) as { user: { id: string } }).user;
-		const authedHeaders = { ...headers, Cookie: hostCookie };
+		const host = asUser('InstantHost');
+		const hostUser = host.user;
+		const authedHeaders = { ...headers, ...host.header };
 
 		const postLobby = async (payload: Record<string, unknown>) => {
 			const res = await fetch(`${base}/magic/api/lobby`, {

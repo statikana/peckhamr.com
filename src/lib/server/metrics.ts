@@ -20,49 +20,7 @@ export function isMetricsEmailAllowed(email: string | null | undefined): boolean
 	return Boolean(e) && METRICS_ALLOWED_EMAILS.includes(e);
 }
 
-const initialized = new WeakSet<object>();
-
-export async function ensureMetricsSchema(db: D1Database): Promise<void> {
-	if (initialized.has(db)) return;
-	await db.batch([
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS page_views (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				ts INTEGER NOT NULL,
-				path TEXT NOT NULL,
-				referrer TEXT DEFAULT '',
-				visitor_id TEXT DEFAULT '',
-				session_id TEXT DEFAULT '',
-				ip TEXT DEFAULT '',
-				country TEXT DEFAULT '',
-				region TEXT DEFAULT '',
-				city TEXT DEFAULT '',
-				as_org TEXT DEFAULT '',
-				user_agent TEXT DEFAULT '',
-				browser TEXT DEFAULT '',
-				os TEXT DEFAULT '',
-				device TEXT DEFAULT '',
-				screen TEXT DEFAULT '',
-				language TEXT DEFAULT '',
-				is_bot INTEGER NOT NULL DEFAULT 0,
-				user_id TEXT DEFAULT '',
-				user_email TEXT DEFAULT '',
-				is_owner INTEGER NOT NULL DEFAULT 0
-			)
-		`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_page_views_ts ON page_views(ts)`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_page_views_visitor ON page_views(visitor_id)`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS metrics_grants (
-				token_hash TEXT PRIMARY KEY,
-				email TEXT NOT NULL,
-				created_at INTEGER NOT NULL,
-				expires_at INTEGER NOT NULL
-			)
-		`)
-	]);
-	initialized.add(db);
-}
+// Tables (page_views, metrics_grants) are defined in migrations/auth/.
 
 // ---------------------------------------------------------------------------
 // Access grants
@@ -77,7 +35,6 @@ export async function grantMetricsAccess(
 	if (!sessionToken || !isMetricsEmailAllowed(email)) return false;
 	const db = getAuthDb(platform);
 	if (!db) return false;
-	await ensureMetricsSchema(db);
 	const now = Date.now();
 	await db
 		.prepare(
@@ -104,7 +61,6 @@ export async function checkMetricsAccess(
 	if (!auth || auth.authMethod !== 'session' || !auth.sessionToken || !db) {
 		return { status: 'anonymous' };
 	}
-	await ensureMetricsSchema(db);
 	const row = await db
 		.prepare('SELECT email FROM metrics_grants WHERE token_hash = ? AND expires_at > ?')
 		.bind(await sha256Hex(auth.sessionToken), Date.now())
@@ -174,7 +130,6 @@ export async function recordHit(
 	const path = clip(payload.path, 512);
 	if (!path.startsWith('/') || path.startsWith(METRICS_PATH)) return false;
 
-	await ensureMetricsSchema(db);
 	const ua = clip(request.headers.get('user-agent'), 512);
 	const parsed = parseUserAgent(ua);
 	const cf = (platform?.cf ||
@@ -256,7 +211,6 @@ type Row = Record<string, unknown>;
 export async function getDashboard(platform: App.Platform | undefined, opts: DashboardOptions) {
 	const db = getAuthDb(platform);
 	if (!db) throw new Error('AUTH_DB binding missing');
-	await ensureMetricsSchema(db);
 
 	const days = RANGES[opts.range];
 	const since = days ? Date.now() - days * 86_400_000 : 0;

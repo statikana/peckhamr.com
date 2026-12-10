@@ -15,6 +15,7 @@ import {
 	CORS_HEADERS,
 	deleteLobby,
 	getAuthenticatedUser,
+	isProxyIdentityMode,
 	getDeckById,
 	getLobbyByCode,
 	getLobbyChatMessages,
@@ -235,7 +236,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	let user = await getAuthenticatedUser(request, platform);
 	let newSessionToken: string | undefined;
 
-	if (!user && action === 'join' && body.guestName) {
+	// On the homelab backend the Worker already created any guest session
+	// (AUTH_DB lives on Cloudflare), so an anonymous request stays anonymous.
+	if (!user && action === 'join' && body.guestName && !isProxyIdentityMode(platform)) {
 		const guestName = String(body.guestName || '').trim().slice(0, 32);
 		if (!guestName) {
 			return jsonResponse(

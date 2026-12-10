@@ -8,13 +8,17 @@
     "build": "wrangler types --check && vite build",
     "build:magic-backend": "node scripts/build-magic-backend.mjs",
     "preview": "wrangler dev .svelte-kit/cloudflare/_worker.js --port 4173",
+    "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
     "prepare": "svelte-kit sync || echo ''",
-    "check": "wrangler types --check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check": "node scripts/gen-migrations.mjs --check && wrangler types --check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
     "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
-    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/media/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts",
-    "gen": "wrangler types"
+    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/media/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts scripts/*.test.ts",
+    "gen": "wrangler types",
+    "db:gen": "node scripts/gen-migrations.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply peckhamr_auth --local && wrangler d1 migrations apply peckhamr_drive --local && wrangler d1 migrations apply peckhamr_notes --local && wrangler d1 migrations apply peckhamr_magic --local",
+    "db:migrate:remote": "wrangler d1 migrations apply peckhamr_auth --remote && wrangler d1 migrations apply peckhamr_drive --remote && wrangler d1 migrations apply peckhamr_notes --remote && wrangler d1 migrations apply peckhamr_magic --remote"
   },
   "devDependencies": {
     "@sveltejs/adapter-cloudflare": "^8.0.1",

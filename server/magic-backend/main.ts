@@ -3,12 +3,16 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RequestHandler } from '@sveltejs/kit';
-import * as authRoute from '../../src/routes/magic/api/auth/+server.ts';
 import * as decksRoute from '../../src/routes/magic/api/decks/+server.ts';
 import * as lobbyRoute from '../../src/routes/magic/api/lobby/+server.ts';
-import { CORS_HEADERS, ensureMagicSchema, jsonResponse } from '../../src/lib/magic/db.ts';
+import { CORS_HEADERS, jsonResponse } from '../../src/lib/magic/db.ts';
+import { decodeProxyUser, MAGIC_USER_HEADER } from '../../src/lib/magic/proxyIdentity.ts';
 import { ENGINE_VERSION } from '../../src/lib/magic/types.ts';
-import { createSqliteD1, type SqliteD1Database } from '../../src/lib/server/sqliteD1.ts';
+import {
+	applyMigrations,
+	createSqliteD1,
+	type SqliteD1Database
+} from '../../src/lib/server/sqliteD1.ts';
 
 export const MAX_BODY_BYTES = 1_048_576; // 1 MB
 
@@ -18,10 +22,11 @@ type RouteModule = {
 	OPTIONS?: RequestHandler;
 };
 
+// /magic/api/auth stays on the Cloudflare Worker (sessions live in AUTH_DB).
+// The Worker forwards the resolved user in X-Magic-User.
 const ROUTES: Record<string, RouteModule> = {
 	'/magic/api/lobby': lobbyRoute,
-	'/magic/api/decks': decksRoute,
-	'/magic/api/auth': authRoute
+	'/magic/api/decks': decksRoute
 };
 
 export interface MagicBackendOptions {
@@ -167,9 +172,8 @@ async function writeWebResponse(res: ServerResponse, webRes: Response): Promise<
 
 async function checkDbOk(db: SqliteD1Database): Promise<boolean> {
 	try {
-		await ensureMagicSchema(db);
-		const row = await db.prepare('SELECT 1 AS ok').first<{ ok: number }>();
-		return row?.ok === 1;
+		await db.prepare('SELECT code FROM magic_lobbies LIMIT 1').all();
+		return true;
 	} catch {
 		return false;
 	}
@@ -187,29 +191,29 @@ export async function startMagicBackendServer(
 
 	const ownsDb = !options.db;
 	const db = options.db ?? createSqliteD1(options.sqlitePath ?? ':memory:');
-	await ensureMagicSchema(db);
+	// Same migrations/magic/*.sql that wrangler applies to D1 in production.
+	const applied = applyMigrations(db, 'magic');
 
 	const envVars = options.env ?? process.env;
 	const readOnly =
 		options.readOnly ??
 		(envVars.MAGIC_READ_ONLY === '1' || envVars.MAGIC_READ_ONLY?.toLowerCase() === 'true');
 	const log = options.logger ?? ((line: string) => console.log(line));
+	if (applied.length > 0) {
+		log(`[magic-backend] Applied migrations: ${applied.join(', ')}`);
+	}
 	const logError =
 		options.errorLogger ?? ((msg: string, err: unknown) => console.error(msg, err));
 
-	const platformEnv: Record<string, unknown> = {
-		cosmo_users: db,
-		GOOGLE_CLIENT_ID: envVars.GOOGLE_CLIENT_ID ?? '',
-		GOOGLE_CLIENT_SECRET: envVars.GOOGLE_CLIENT_SECRET ?? '',
-		GITHUB_CLIENT_ID: envVars.GITHUB_CLIENT_ID ?? '',
-		GITHUB_CLIENT_SECRET: envVars.GITHUB_CLIENT_SECRET ?? ''
-	};
+	// Only MAGIC_DB is bound here. AUTH_DB is deliberately absent: identity
+	// comes from the Worker (platform.magicProxyUser), never from local sessions.
+	const platformEnv: Record<string, unknown> = { MAGIC_DB: db };
 	for (const [k, v] of Object.entries(envVars)) {
 		if (typeof v === 'string' && !(k in platformEnv)) {
 			platformEnv[k] = v;
 		}
 	}
-	const platform = { env: platformEnv as unknown as Env } as App.Platform;
+	const env = platformEnv as unknown as Env;
 	const lobbyMutex = new KeyedMutex();
 	const startedAt = Date.now();
 
@@ -258,6 +262,12 @@ export async function startMagicBackendServer(
 			const rawProto = firstHeaderValue(req.headers['x-forwarded-proto']).replace(/:$/, '');
 			const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
 			const publicUrl = new URL(rawUrl, `${proto}://${forwardedHost}`);
+			const platform = {
+				env,
+				magicProxyUser: decodeProxyUser(
+					firstHeaderValue(req.headers[MAGIC_USER_HEADER.toLowerCase()])
+				)
+			} as App.Platform;
 
 			// Mode-aware health endpoint when proxied from magic.peckhamr.com/api/healthz
 			if (method === 'GET' && normalizedPath === '/magic/api/healthz') {

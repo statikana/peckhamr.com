@@ -1,9 +1,6 @@
 import { sanitizeShareablePlan } from './planShare.ts';
 import type { ShareablePlanPayload, SharedPlanRecord } from './types.ts';
 
-const initializedDbs = new WeakSet<object>();
-const initPromises = new WeakMap<object, Promise<void>>();
-
 // In-memory fallback for local dev / tests when D1 is unbound
 const memorySnapshots = new Map<string, SharedPlanRecord>();
 const memoryUserPlans = new Map<string, SharedPlanRecord>();
@@ -26,45 +23,6 @@ function generateShortId(): string {
 		out += alphabet[bytes[i] % alphabet.length];
 	}
 	return out;
-}
-
-export async function ensureCoursesPlansSchema(db: D1Database | undefined): Promise<void> {
-	if (!db || initializedDbs.has(db)) return;
-	const existing = initPromises.get(db);
-	if (existing) {
-		await existing;
-		return;
-	}
-	const p = (async () => {
-		await db.batch([
-			db.prepare(`
-				CREATE TABLE IF NOT EXISTS course_plan_snapshots (
-					id TEXT PRIMARY KEY,
-					title TEXT NOT NULL DEFAULT 'Shared Course Plan',
-					plan_json TEXT NOT NULL,
-					owner_id TEXT DEFAULT NULL,
-					created_at INTEGER NOT NULL,
-					updated_at INTEGER NOT NULL
-				)
-			`),
-			db.prepare(`
-				CREATE TABLE IF NOT EXISTS course_user_plans (
-					user_id TEXT PRIMARY KEY,
-					title TEXT NOT NULL DEFAULT 'My Course Plan',
-					plan_json TEXT NOT NULL,
-					created_at INTEGER NOT NULL,
-					updated_at INTEGER NOT NULL
-				)
-			`)
-		]);
-		initializedDbs.add(db);
-	})();
-	initPromises.set(db, p);
-	try {
-		await p;
-	} finally {
-		initPromises.delete(db);
-	}
 }
 
 export async function createPlanSnapshot(
@@ -95,7 +53,6 @@ export async function createPlanSnapshot(
 		return record;
 	}
 
-	await ensureCoursesPlansSchema(db);
 	await db
 		.prepare(
 			`INSERT INTO course_plan_snapshots (id, title, plan_json, owner_id, created_at, updated_at)
@@ -117,7 +74,6 @@ export async function getPlanSnapshotById(
 		return memorySnapshots.get(cleanId) ?? null;
 	}
 
-	await ensureCoursesPlansSchema(db);
 	const row = await db
 		.prepare(
 			`SELECT id, title, plan_json, owner_id, created_at, updated_at
@@ -178,7 +134,6 @@ export async function saveUserCloudPlan(
 		return rec;
 	}
 
-	await ensureCoursesPlansSchema(db);
 	const existing = await db
 		.prepare('SELECT created_at FROM course_user_plans WHERE user_id = ?')
 		.bind(userId)
@@ -215,7 +170,6 @@ export async function getUserCloudPlan(
 	if (!db) {
 		return memoryUserPlans.get(userId) ?? null;
 	}
-	await ensureCoursesPlansSchema(db);
 	const row = await db
 		.prepare(
 			`SELECT user_id, title, plan_json, created_at, updated_at
@@ -255,7 +209,6 @@ export async function deleteUserCloudPlan(
 	if (!db) {
 		return memoryUserPlans.delete(userId);
 	}
-	await ensureCoursesPlansSchema(db);
 	const res = await db
 		.prepare('DELETE FROM course_user_plans WHERE user_id = ?')
 		.bind(userId)

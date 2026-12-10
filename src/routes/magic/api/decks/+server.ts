@@ -2,7 +2,6 @@ import type { RequestHandler } from '@sveltejs/kit';
 import {
 	CORS_HEADERS,
 	deleteUserDeck,
-	ensureMagicSchema,
 	getAuthenticatedUser,
 	getD1,
 	getDeckById,
@@ -63,7 +62,6 @@ export const GET: RequestHandler = async ({ request, platform }) => {
 	const userDecks = user ? await listUserDecks(platform, user.id) : [];
 	// Precons (and staple cards in imported decks) carry Scryfall API image links; serve CDN links.
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	await resolveScryfallImageLinks(db, { userDecks, PRECON_DECKS });
 
 	return jsonResponse({

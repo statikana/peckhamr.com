@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { createSession, ensureAuthSchema, OWNER_USER_ID } from './auth.ts';
+import { createSession, ensureOwnerSeed, OWNER_USER_ID } from './auth.ts';
 import {
 	checkMetricsAccess,
 	getDashboard,
@@ -27,12 +27,12 @@ describe('private metrics', () => {
 	let platform: App.Platform;
 
 	beforeEach(async () => {
-		db = createSqliteD1(':memory:');
+		db = createSqliteD1(':memory:', { migrate: ['auth'] });
 		platform = {
 			env: { AUTH_DB: db, NOTES_SYNC_KEY: 'master_key_abcdef' } as unknown as Env,
 			cf: { country: 'US', city: 'Ann Arbor', region: 'Michigan' }
 		} as unknown as App.Platform;
-		await ensureAuthSchema(db);
+		await ensureOwnerSeed(db);
 	});
 	afterEach(() => db.close());
 

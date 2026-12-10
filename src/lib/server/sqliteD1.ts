@@ -1,4 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { MIGRATIONS, type MigrationDomain } from './migrations.generated.ts';
 
 export type SqliteD1Database = D1Database & {
 	close(): void;
@@ -111,12 +112,62 @@ class SqliteD1PreparedStatement {
 	}
 }
 
+export interface CreateSqliteD1Options {
+	/** Apply these domains' migrations (migrations/<domain>/*.sql) after opening. */
+	migrate?: MigrationDomain[];
+}
+
+/**
+ * Node-side equivalent of `wrangler d1 migrations apply`: runs any pending
+ * migrations for `domain`, each in its own transaction. Applied migrations are
+ * tracked per domain in `_peckhamr_migrations`, so one SQLite file can host
+ * several domains (as tests do). Production D1 is migrated by wrangler instead.
+ * Returns the names applied.
+ */
+export function applyMigrations(db: SqliteD1Database, domain: MigrationDomain): string[] {
+	const sqlite = db.sqlite;
+	sqlite.exec(`CREATE TABLE IF NOT EXISTS _peckhamr_migrations (
+		domain TEXT NOT NULL,
+		name TEXT NOT NULL,
+		applied_at INTEGER NOT NULL,
+		PRIMARY KEY (domain, name)
+	)`);
+	const applied = new Set(
+		sqlite
+			.prepare('SELECT name FROM _peckhamr_migrations WHERE domain = ?')
+			.all(domain)
+			.map((r) => String(r.name))
+	);
+	const ran: string[] = [];
+	for (const migration of MIGRATIONS[domain]) {
+		if (applied.has(migration.name)) continue;
+		sqlite.exec('BEGIN;');
+		try {
+			sqlite.exec(migration.sql);
+			sqlite
+				.prepare('INSERT INTO _peckhamr_migrations (domain, name, applied_at) VALUES (?, ?, ?)')
+				.run(domain, migration.name, Date.now());
+			sqlite.exec('COMMIT;');
+		} catch (err) {
+			try {
+				sqlite.exec('ROLLBACK;');
+			} catch {
+				// already rolled back
+			}
+			throw new Error(
+				`Migration ${domain}/${migration.name} failed: ${err instanceof Error ? err.message : err}`
+			);
+		}
+		ran.push(migration.name);
+	}
+	return ran;
+}
+
 /**
  * Create a Cloudflare D1Database-compatible wrapper over Node 24's built-in `node:sqlite`
- * (`DatabaseSync`), implementing the exact surface used by `src/lib/magic/db.ts` and
- * `src/lib/magic/cardImages.ts`.
+ * (`DatabaseSync`), implementing the D1 surface the app uses.
  */
-export function createSqliteD1(path: string): SqliteD1Database {
+export function createSqliteD1(path: string, options: CreateSqliteD1Options = {}): SqliteD1Database {
 	const sqlite = new DatabaseSync(path, { timeout: 5000 });
 	sqlite.exec('PRAGMA journal_mode = WAL;');
 	sqlite.exec('PRAGMA busy_timeout = 5000;');
@@ -155,5 +206,9 @@ export function createSqliteD1(path: string): SqliteD1Database {
 		}
 	};
 
-	return wrapper as unknown as SqliteD1Database;
+	const db = wrapper as unknown as SqliteD1Database;
+	for (const domain of options.migrate ?? []) {
+		applyMigrations(db, domain);
+	}
+	return db;
 }

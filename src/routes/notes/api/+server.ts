@@ -54,83 +54,6 @@ function jsonResponse(data: unknown, status = 200, cacheControl = 'no-store'): R
 	});
 }
 
-const initializedNotesDbs = new WeakSet<object>();
-
-async function ensureNotesSchema(db: D1Database): Promise<void> {
-	if (initializedNotesDbs.has(db)) return;
-	await db.batch([
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS notes (
-				path TEXT PRIMARY KEY,
-				course TEXT NOT NULL,
-				title TEXT NOT NULL,
-				content TEXT NOT NULL,
-				sha256 TEXT NOT NULL,
-				size_bytes INTEGER DEFAULT 0,
-				updated_at INTEGER NOT NULL,
-				doc_date TEXT DEFAULT '',
-				tags_json TEXT DEFAULT '[]'
-			)
-		`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_notes_course ON notes(course, path)`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS note_assets (
-				path TEXT PRIMARY KEY,
-				mime_type TEXT NOT NULL,
-				sha256 TEXT NOT NULL,
-				size_bytes INTEGER DEFAULT 0,
-				r2_key TEXT NOT NULL,
-				updated_at INTEGER NOT NULL
-			)
-		`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS note_edits (
-				id TEXT PRIMARY KEY,
-				op TEXT NOT NULL,
-				path TEXT NOT NULL,
-				old_path TEXT DEFAULT '',
-				course TEXT NOT NULL,
-				title TEXT NOT NULL,
-				content TEXT NOT NULL,
-				base_sha256 TEXT DEFAULT '',
-				new_sha256 TEXT NOT NULL,
-				status TEXT NOT NULL DEFAULT 'pending',
-				detail TEXT DEFAULT '',
-				created_at INTEGER NOT NULL,
-				applied_at INTEGER DEFAULT 0
-			)
-		`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_note_edits_status ON note_edits(status, created_at)`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS note_uploads (
-				id TEXT PRIMARY KEY,
-				filename TEXT NOT NULL,
-				mime_type TEXT NOT NULL,
-				r2_key TEXT NOT NULL,
-				voice_r2_key TEXT DEFAULT '',
-				course_hint TEXT DEFAULT 'auto',
-				auto_route INTEGER DEFAULT 1,
-				note_text TEXT DEFAULT '',
-				size_bytes INTEGER DEFAULT 0,
-				status TEXT NOT NULL DEFAULT 'queued',
-				routed_to TEXT DEFAULT '',
-				badge TEXT DEFAULT '',
-				summary TEXT DEFAULT '',
-				created_at INTEGER NOT NULL,
-				synced_at INTEGER DEFAULT 0
-			)
-		`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_note_uploads_status ON note_uploads(status, created_at)`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS notes_meta (
-				key TEXT PRIMARY KEY,
-				value TEXT NOT NULL,
-				updated_at INTEGER NOT NULL
-			)
-		`)
-	]);
-	initializedNotesDbs.add(db);
-}
 
 async function getMetaMap(db: D1Database): Promise<Record<string, string>> {
 	const res = await db
@@ -195,7 +118,6 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return jsonResponse({ ok: false, error: 'NOTES_DB binding not available' }, 500);
 	}
 
-	await ensureNotesSchema(db);
 	const action = url.searchParams.get('action') || 'tree';
 
 	if (action === 'tree') {
@@ -825,7 +747,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const guard = await requireOwner(request, platform);
 	if (!guard.ok) return guard.response;
 
-	await ensureNotesSchema(db);
 	const now = Date.now();
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 

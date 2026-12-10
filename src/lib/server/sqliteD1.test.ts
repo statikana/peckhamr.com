@@ -6,7 +6,6 @@ import {
 	deleteLobby,
 	deleteSession,
 	deleteUserDeck,
-	ensureMagicSchema,
 	getAuthenticatedUser,
 	getDeckById,
 	getLobbyByCode,
@@ -18,8 +17,7 @@ import {
 	upsertUserAndCreateSession
 } from '../magic/db.ts';
 import { DEFAULT_LOBBY_RULES, type MagicDeck, type MagicLobby } from '../magic/types.ts';
-import { ensureAuthSchema } from './auth.ts';
-import { createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
+import { applyMigrations, createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
 
 function makePlatform(db: D1Database): App.Platform {
 	return {
@@ -33,7 +31,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 
 	beforeEach(() => {
 		clearCardImageMemory();
-		db = createSqliteD1(':memory:');
+		db = createSqliteD1(':memory:', { migrate: ['auth', 'magic'] });
 		platform = makePlatform(db);
 		mock.method(globalThis, 'fetch', async () => {
 			throw new Error('Unexpected network fetch in offline test');
@@ -45,21 +43,27 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 		db.close();
 	});
 
-	it('ensureMagicSchema creates all 4 domain Magic tables (snake_case) and is idempotent', async () => {
-		await ensureMagicSchema(db);
-		await ensureMagicSchema(db);
+	it('applyMigrations creates the 4 snake_case Magic tables once and is idempotent', async () => {
+		const fresh = createSqliteD1(':memory:');
+		try {
+			assert.deepEqual(applyMigrations(fresh, 'magic'), ['0001_initial.sql']);
+			assert.deepEqual(applyMigrations(fresh, 'magic'), []);
 
-		const rows = await db
-			.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name ASC")
-			.all<{ name: string }>();
-		assert.deepEqual(
-			rows.results.map((r) => r.name),
-			['magic_card_images', 'magic_chat_messages', 'magic_decks', 'magic_lobbies']
-		);
+			const rows = await fresh
+				.prepare(
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'magic_%' ORDER BY name ASC"
+				)
+				.all<{ name: string }>();
+			assert.deepEqual(
+				rows.results.map((r) => r.name),
+				['magic_card_images', 'magic_chat_messages', 'magic_decks', 'magic_lobbies']
+			);
+		} finally {
+			fresh.close();
+		}
 	});
 
 	it('first() returns null (not undefined) when no row matches', async () => {
-		await ensureAuthSchema(db);
 
 		const missingRow = await db
 			.prepare('SELECT * FROM users WHERE id = ?')
@@ -75,7 +79,6 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 	});
 
 	it('batch() rolls back all statements inside the transaction on failure', async () => {
-		await ensureAuthSchema(db);
 
 		await assert.rejects(async () => {
 			await db.batch([
@@ -303,8 +306,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 		assert.deepEqual(await getLobbyChatMessages(platform, 'AB12CD', 80), []);
 	});
 
-	it('cardImages.ts reads and writes MagicCardImages through sqliteD1 offline', async () => {
-		await ensureMagicSchema(db);
+	it('cardImages.ts reads and writes magic_card_images through sqliteD1 offline', async () => {
 
 		let scryfallCalls = 0;
 		mock.restoreAll();
@@ -349,25 +351,10 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 		assert.equal(payload2.imageUrl, 'https://cards.scryfall.io/normal/front/s/o/sol-ring.jpg');
 	});
 
-	it('migrates an old-shape magic_lobbies table (adds bot_resume_at, defaults botSpeed to normal) and supports CAS saveLobby({ expectedVersion })', async () => {
-		// Create a pre-pacing magic_lobbies table WITHOUT `bot_resume_at` and seed an old lobby lacking `botSpeed`
-		const legacyDb = createSqliteD1(':memory:');
+	it('loads a pre-pacing lobby row (null bot_resume_at, botSpeed defaults to normal) and supports CAS saveLobby({ expectedVersion })', async () => {
+		// Seed an old lobby row written before bot pacing: no bot_resume_at value, no botSpeed rule
+		const legacyDb = createSqliteD1(':memory:', { migrate: ['magic'] });
 		try {
-			legacyDb.sqlite.exec(`
-				CREATE TABLE magic_lobbies (
-					code TEXT PRIMARY KEY,
-					name TEXT NOT NULL,
-					host_user_id TEXT NOT NULL,
-					status TEXT NOT NULL DEFAULT 'waiting',
-					is_private INTEGER DEFAULT 1,
-					rules_json TEXT NOT NULL,
-					seats_json TEXT NOT NULL,
-					game_state_json TEXT DEFAULT '',
-					version INTEGER DEFAULT 1,
-					created_at INTEGER NOT NULL,
-					updated_at INTEGER NOT NULL
-				);
-			`);
 			legacyDb.sqlite
 				.prepare(
 					`INSERT INTO magic_lobbies (code, name, host_user_id, status, is_private, rules_json, seats_json, game_state_json, version, created_at, updated_at)

@@ -11,84 +11,6 @@ import {
 
 export const trailingSlash = 'ignore';
 
-const initializedDriveDbs = new WeakSet<object>();
-
-async function ensureDriveSchema(db: D1Database): Promise<void> {
-	if (initializedDriveDbs.has(db)) return;
-	await db.batch([
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS drive_folders (
-				id TEXT PRIMARY KEY,
-				parent_id TEXT NOT NULL DEFAULT '',
-				owner_id TEXT NOT NULL,
-				name TEXT NOT NULL,
-				color TEXT DEFAULT '',
-				starred INTEGER NOT NULL DEFAULT 0,
-				trashed_at INTEGER NOT NULL DEFAULT 0,
-				created_at INTEGER NOT NULL,
-				updated_at INTEGER NOT NULL
-			)
-		`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_folders_parent ON drive_folders(owner_id, parent_id, trashed_at)`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS drive_files (
-				id TEXT PRIMARY KEY,
-				folder_id TEXT NOT NULL DEFAULT '',
-				owner_id TEXT NOT NULL,
-				name TEXT NOT NULL,
-				mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
-				size_bytes INTEGER NOT NULL DEFAULT 0,
-				r2_key TEXT NOT NULL,
-				sha256 TEXT DEFAULT '',
-				starred INTEGER NOT NULL DEFAULT 0,
-				description TEXT DEFAULT '',
-				source_device TEXT DEFAULT 'web',
-				trashed_at INTEGER NOT NULL DEFAULT 0,
-				created_at INTEGER NOT NULL,
-				updated_at INTEGER NOT NULL
-			)
-		`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_files_folder ON drive_files(owner_id, folder_id, trashed_at)`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_files_updated ON drive_files(owner_id, trashed_at, updated_at)`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS drive_shares (
-				token TEXT PRIMARY KEY,
-				target_type TEXT NOT NULL,
-				target_id TEXT NOT NULL,
-				owner_id TEXT NOT NULL,
-				label TEXT DEFAULT '',
-				expires_at INTEGER NOT NULL DEFAULT 0,
-				download_count INTEGER NOT NULL DEFAULT 0,
-				created_at INTEGER NOT NULL
-			)
-		`),
-		db.prepare(`CREATE INDEX IF NOT EXISTS idx_drive_shares_target ON drive_shares(target_type, target_id)`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS device_state (
-				key TEXT PRIMARY KEY,
-				value TEXT NOT NULL DEFAULT '',
-				updated_at INTEGER NOT NULL
-			)
-		`),
-		db.prepare(`
-			CREATE TABLE IF NOT EXISTS media_jobs (
-				id TEXT PRIMARY KEY,
-				filename TEXT NOT NULL,
-				mime_type TEXT NOT NULL,
-				options_json TEXT DEFAULT '{}',
-				input_r2_key TEXT NOT NULL,
-				output_r2_key TEXT DEFAULT '',
-				output_filename TEXT DEFAULT '',
-				output_mime TEXT DEFAULT '',
-				status TEXT NOT NULL DEFAULT 'queued',
-				summary_json TEXT DEFAULT '{}',
-				created_at INTEGER NOT NULL,
-				updated_at INTEGER NOT NULL
-			)
-		`)
-	]);
-	initializedDriveDbs.add(db);
-}
 
 async function getDeviceState(db: D1Database): Promise<Record<string, string>> {
 	const { results } = await db
@@ -305,7 +227,6 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	if (!db) {
 		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
 	}
-	await ensureDriveSchema(db);
 
 	const action = url.searchParams.get('action') || 'list';
 	const now = Date.now();
@@ -663,7 +584,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (!db) {
 		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
 	}
-	await ensureDriveSchema(db);
 	const now = Date.now();
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 

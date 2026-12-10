@@ -1,8 +1,10 @@
 # Magic Backend (`homelab` mode) — Host Setup, Cutover & Operations Runbook
 
-This runbook covers setting up the home-server Node 24 service (`magic-backend`), exposing it privately behind Cloudflare Tunnel, migrating Magic data between Cloudflare D1 (`cosmo_users`) and SQLite, and switching `magic.peckhamr.com/api/*` between `cloudflare` and `homelab` modes.
+This runbook covers setting up the home-server Node 24 service (`magic-backend`) on the home desktop, exposing it privately behind Cloudflare Tunnel, migrating Magic data between Cloudflare D1 (`peckhamr_magic`) and SQLite, and switching the game routes (`peckhamr.com/magic/api/lobby`, `/decks`, `/healthz`) between `cloudflare` and `homelab` modes.
 
-> **Prerequisite (Part 0 — App Subdomains):** Complete `ops/app-subdomains/README.md` first (or alongside cutover) so `magic.peckhamr.com` Custom Domain routing and Google/GitHub OAuth callback URLs (`https://magic.peckhamr.com/api/auth?action=callback&provider=google|github`) are configured.
+> **Hybrid split:** Only the CPU-heavy game routes move. Sign-in, OAuth callbacks and sessions (`/magic/api/auth`, `/api/auth/*`) always stay on the Worker, because users and sessions live in Cloudflare `AUTH_DB`. For each proxied request the Worker resolves the caller's session and forwards the user in an `X-Magic-User` header (client-supplied copies are stripped); anonymous guest joins get their guest session created on the Worker before proxying. The backend only trusts that header after `X-Magic-Proxy-Secret` matches.
+
+> **Tailscale vs. Cloudflare Tunnel:** Tailscale is for *your* access to the desktop (SSH, admin). The Cloudflare Worker cannot reach Tailscale addresses, so the Worker → backend hop must go through the Cloudflare Tunnel in §6.
 
 ---
 
@@ -12,17 +14,18 @@ One codebase supports both deployment modes, controlled by `MAGIC_MODE` in `wran
 
 | Setting | `cloudflare` (default) | `homelab` |
 |---|---|---|
-| **Where `/magic/api/*` runs** | Inside the Cloudflare Worker | Node 24 service on home server (Worker streams via `fetch`) |
-| **Database** | Cloudflare D1 (`cosmo_users`, 6 Magic tables) | `/var/lib/magic-backend/magic.sqlite` (WAL mode) |
+| **Where `/magic/api/{lobby,decks,healthz}` run** | Inside the Cloudflare Worker | Node 24 service on the home desktop (Worker streams via `fetch`) |
+| **Where sign-in & sessions run** | Worker (`AUTH_DB`) | Worker (`AUTH_DB`), unchanged |
+| **Magic database** | Cloudflare D1 `peckhamr_magic` (4 `magic_*` tables) | `/var/lib/magic-backend/magic.sqlite` (WAL mode, same 4 tables) |
 | **CPU limit** | Workers plan limit (10 ms Free / 30 s Paid) | None |
 | **Required Worker config** | `MAGIC_MODE = "cloudflare"` (or unset) | `MAGIC_MODE = "homelab"`, `MAGIC_BACKEND_URL`, secret `MAGIC_PROXY_SECRET` |
 
 Key invariants:
 - Unset or unknown `MAGIC_MODE` defaults to `cloudflare`.
-- `MAGIC_MODE = "homelab"` **never silently falls back** to D1: if `MAGIC_BACKEND_URL` or `MAGIC_PROXY_SECRET` is missing, `/api/*` returns `503` JSON naming the missing setting; if the tunnel/home server is unreachable or times out (>10 s), `/api/*` returns `503` JSON (`"The game server is offline. Try again in a minute."`).
+- `MAGIC_MODE = "homelab"` **never silently falls back** to D1: if `MAGIC_BACKEND_URL` or `MAGIC_PROXY_SECRET` is missing, `/api/*` returns `503` JSON naming the missing setting; if the tunnel/home server is unreachable or times out (>10 s), the game routes return `503` JSON (`"The game server is offline. Try again in a minute."`).
 - Check which mode is live at any time:
   ```bash
-  curl -sS https://magic.peckhamr.com/api/healthz | jq .
+  curl -sS https://peckhamr.com/magic/api/healthz | jq .
   # cloudflare mode -> { "ok": true, "mode": "cloudflare", "version": 2, "dbOk": true }
   # homelab mode    -> { "ok": true, "mode": "homelab", "version": 2, "uptimeSec": ..., "dbOk": true }
   ```
@@ -31,10 +34,10 @@ Key invariants:
 
 ## 2. Host Hardware & OS Setup (4.1)
 
-1. **Hardware:** Any x86_64 or ARM64 mini PC (4+ cores, 8 GB RAM, SSD) on **wired Ethernet**.
+1. **Hardware:** The home desktop (RTX 4090 box), on **wired Ethernet** if possible. Magic is CPU-bound, not GPU-bound, so it shares the machine fine with GPU work.
 2. **BIOS:** Enable **"Restore on AC/Power Loss" (Power On)** so the machine boots automatically after power outages (4.9).
 3. **OS:** Install **Ubuntu Server 24.04 LTS** or **Debian 12**.
-4. **Network:** Assign a static DHCP reservation on your router for the host's Ethernet MAC address.
+4. **Network:** Assign a static DHCP reservation on your router for the host's Ethernet MAC address. Join the desktop to your Tailscale network (`tailscale up --ssh`) for remote SSH/admin; this is separate from the public path in §6.
 5. **SSH & Automatic Security Updates:**
    ```bash
    sudo apt-get update && sudo apt-get install -y curl git ca-certificates gnupg unattended-upgrades
@@ -89,13 +92,9 @@ Edit `sudo nano /etc/magic-backend.env` and populate:
 | `PORT` | `8787` |
 | `MAGIC_SQLITE_PATH` | `/var/lib/magic-backend/magic.sqlite` |
 | `MAGIC_PROXY_SECRET` | 64-char hex secret matching Workers `MAGIC_PROXY_SECRET` |
-| `GOOGLE_CLIENT_ID` | Google OAuth Client ID (`getEnvVar` in `auth/+server.ts`) |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret (`getEnvVar` in `auth/+server.ts`) |
-| `GITHUB_CLIENT_ID` | GitHub OAuth App Client ID (`getEnvVar` in `auth/+server.ts`) |
-| `GITHUB_CLIENT_SECRET` | GitHub OAuth App Client Secret (`getEnvVar` in `auth/+server.ts`) |
 | `MAGIC_READ_ONLY` | `0` during normal operation; set `1` to reject `POST`s (`503`) during reverse migration |
 
-*(Grepped across `src/routes/magic/**` and `src/lib/magic/**`: the four `GOOGLE_*` / `GITHUB_*` keys above are the only runtime variables read via `getEnvVar` by the Magic route handlers.)*
+*(No OAuth credentials are needed on the desktop: `/magic/api/auth` is not served by the backend.)*
 
 ---
 
@@ -213,7 +212,7 @@ curl -fsS http://127.0.0.1:8787/healthz
   ```bash
   sudo journalctl -u magic-backend.service -f
   curl -fsS https://magic-backend.peckhamr.com/healthz
-  curl -fsS https://magic.peckhamr.com/api/healthz
+  curl -fsS https://peckhamr.com/magic/api/healthz
   ```
   *(Optional: point UptimeRobot / BetterStack / Healthchecks at `https://magic-backend.peckhamr.com/healthz` — it exposes zero user or game data.)*
 - **Reboots & updates (4.9):** `unattended-upgrades` applies security patches automatically. A monthly `sudo reboot` is safe — both `magic-backend.service` and `cloudflared.service` start automatically on boot.
@@ -222,19 +221,19 @@ curl -fsS http://127.0.0.1:8787/healthz
 
 ## 9. Cutover Runbook: `cloudflare` → `homelab` (5.2 & 5.3)
 
-Expected transition window: ~2–3 minutes. Active games, decks, sessions, and users carry over intact.
+Expected transition window: ~2–3 minutes. Active games, decks and chat carry over intact; users and sessions never move (they stay in `AUTH_DB`), so nobody is signed out.
 
 1. **Confirm home server + tunnel are healthy:**
    ```bash
    curl -fsS https://magic-backend.peckhamr.com/healthz
    # Must return {"ok":true,"mode":"homelab",...,"dbOk":true}
    ```
-2. **Export Cloudflare D1 (`cosmo_users`) and extract Magic tables into SQLite (on your workstation):**
+2. **Export Cloudflare D1 (`peckhamr_magic`) and load the Magic tables into SQLite (on your workstation):**
    ```bash
-   npx wrangler d1 export cosmo_users --remote --output=/tmp/cosmo-d1-dump.sql
-   node scripts/migrate-magic-d1-to-sqlite.mjs /tmp/cosmo-d1-dump.sql /tmp/magic.sqlite --force
+   npx wrangler d1 export peckhamr_magic --remote --output=/tmp/magic-d1-dump.sql
+   node scripts/migrate-magic-d1-to-sqlite.mjs /tmp/magic-d1-dump.sql /tmp/magic.sqlite --force
    ```
-   Verify the printed row counts for `MagicUsers`, `MagicSessions`, `MagicDecks`, `MagicLobbies`, `MagicChatMessages`, and `MagicCardImages`.
+   Verify the printed row counts for `magic_decks`, `magic_lobbies`, `magic_chat_messages`, and `magic_card_images`.
 3. **Copy `magic.sqlite` to the home server and restart `magic-backend`:**
    ```bash
    scp /tmp/magic.sqlite <home-server>:/tmp/magic.sqlite
@@ -247,7 +246,7 @@ Expected transition window: ~2–3 minutes. Active games, decks, sessions, and u
      sudo systemctl start magic-backend.service &&
      curl -fsS http://127.0.0.1:8787/healthz
    '
-   rm -f /tmp/cosmo-d1-dump.sql /tmp/magic.sqlite
+   rm -f /tmp/magic-d1-dump.sql /tmp/magic.sqlite
    ```
 4. **Configure Worker secret + `[vars]` and deploy:**
    ```bash
@@ -266,8 +265,8 @@ Expected transition window: ~2–3 minutes. Active games, decks, sessions, and u
    npx wrangler deploy
    ```
 5. **Post-cutover smoke test (6.2):**
-   - `curl -fsS https://magic.peckhamr.com/api/healthz` → confirm `"mode": "homelab"`, `"ok": true`, `"dbOk": true`.
-   - Open `https://magic.peckhamr.com`, sign in with Google/GitHub, open an existing deck, start a 4-player Commander game vs 3 bots, play through several turns (including combat and an activated ability menu such as Mind Stone).
+   - `curl -fsS https://peckhamr.com/magic/api/healthz` → confirm `"mode": "homelab"`, `"ok": true`, `"dbOk": true`.
+   - Open `https://peckhamr.com/magic`, sign in with Google/GitHub, open an existing deck, start a 4-player Commander game vs 3 bots, play through several turns (including combat and an activated ability menu such as Mind Stone).
    - Confirm `sudo journalctl -u magic-backend -n 50` shows fast `200` responses and `npx wrangler tail` shows zero `"Worker exceeded CPU time limit"` errors.
 6. **D1 retention (5.3):** The Magic tables in D1 are intentionally left in place (not dropped) as your immediate point-in-time rollback copy.
 
@@ -286,12 +285,12 @@ Expected transition window: ~2–3 minutes. Active games, decks, sessions, and u
    scp <home-server>:/var/lib/magic-backend/backups/magic-$(date -u +%Y%m%d).sqlite /tmp/magic-from-homelab.sqlite
    node scripts/migrate-magic-sqlite-to-d1.mjs /tmp/magic-from-homelab.sqlite /tmp/magic-to-d1.sql
    ```
-3. **Import into Cloudflare D1 (`cosmo_users`):**
+3. **Import into Cloudflare D1 (`peckhamr_magic`):**
    ```bash
-   npx wrangler d1 execute cosmo_users --remote --file=/tmp/magic-to-d1.sql
+   npx wrangler d1 execute peckhamr_magic --remote --file=/tmp/magic-to-d1.sql
    rm -f /tmp/magic-from-homelab.sqlite /tmp/magic-to-d1.sql
    ```
-   *(Only the 6 Magic tables are `DELETE`d and `INSERT`ed; Cosmo, Notes, and other tables in `cosmo_users` are untouched.)*
+   *(Only the 4 `magic_*` tables are `DELETE`d and `INSERT`ed.)*
 4. **Flip `MAGIC_MODE` back to `cloudflare` and deploy:**
    In `wrangler.toml`:
    ```toml
@@ -302,11 +301,11 @@ Expected transition window: ~2–3 minutes. Active games, decks, sessions, and u
    ```bash
    npm run build
    npx wrangler deploy
-   curl -fsS https://magic.peckhamr.com/api/healthz
+   curl -fsS https://peckhamr.com/magic/api/healthz
    # Verify: {"ok":true,"mode":"cloudflare","version":2,"dbOk":true}
    ```
 
 ### Emergency Instant Rollback (Home Server Unreachable)
 If the home server or ISP goes down and you want immediate read/lobby access without waiting to copy SQLite data:
 1. Set `MAGIC_MODE = "cloudflare"` in `wrangler.toml`, run `npm run build && npx wrangler deploy`.
-2. `magic.peckhamr.com` immediately serves the D1 snapshot from the last migration. When the home server returns, re-sync data if needed before switching back to `homelab`.
+2. `peckhamr.com/magic` immediately serves the D1 snapshot from the last migration. When the home server returns, re-sync data if needed before switching back to `homelab`.

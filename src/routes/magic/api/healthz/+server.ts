@@ -1,5 +1,5 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { CORS_HEADERS, ensureMagicSchema, getD1, jsonResponse } from '../../../../lib/magic/db.ts';
+import { CORS_HEADERS, getD1, jsonResponse } from '../../../../lib/magic/db.ts';
 import { ENGINE_VERSION } from '../../../../lib/magic/types.ts';
 
 export const trailingSlash = 'ignore';
@@ -13,9 +13,9 @@ export const GET: RequestHandler = async ({ platform }) => {
 	let dbOk = false;
 	if (db) {
 		try {
-			await ensureMagicSchema(db);
-			const row = await db.prepare('SELECT 1 AS ok').first<{ ok: number }>();
-			dbOk = row?.ok === 1;
+			// Fails if migrations/magic has not been applied to MAGIC_DB.
+			await db.prepare('SELECT code FROM magic_lobbies LIMIT 1').all();
+			dbOk = true;
 		} catch {
 			dbOk = false;
 		}

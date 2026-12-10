@@ -21,26 +21,32 @@ main = ".svelte-kit/cloudflare/_worker.js"
 binding = "ASSETS"
 directory = ".svelte-kit/cloudflare"
 
-# Domain-separated Cloudflare D1 databases
+# Domain-separated Cloudflare D1 databases.
+# Schema lives in migrations/<domain>/*.sql; apply with `npm run db:migrate:remote`
+# (the Worker no longer creates tables at runtime).
 [[d1_databases]]
 binding = "AUTH_DB"
 database_name = "peckhamr_auth"
 database_id = "49ee71ad-f21a-43c4-ac63-93251f7bb3a3"
+migrations_dir = "migrations/auth"
 
 [[d1_databases]]
 binding = "DRIVE_DB"
 database_name = "peckhamr_drive"
 database_id = "8c282eb2-5b20-4abd-9c8d-6e3494ab673b"
+migrations_dir = "migrations/drive"
 
 [[d1_databases]]
 binding = "NOTES_DB"
 database_name = "peckhamr_notes"
 database_id = "d29712c7-7178-45ed-9b95-47f67b96d8fb"
+migrations_dir = "migrations/notes"
 
 [[d1_databases]]
 binding = "MAGIC_DB"
 database_name = "peckhamr_magic"
 database_id = "7ed27e50-58b1-4059-b266-90079d95853f"
+migrations_dir = "migrations/magic"
 
 # Cloudflare R2 object storage for Cosmo Drive, Note Uploads, Note Assets & Media Jobs
 [[r2_buckets]]

@@ -4,7 +4,7 @@ import {
 	addEmailAlias,
 	approveDevicePair,
 	createApiToken,
-	ensureAuthSchema,
+	ensureOwnerSeed,
 	OWNER_USER_ID,
 	pollDevicePair,
 	requireOwner,
@@ -21,14 +21,14 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 	let platform: App.Platform;
 
 	beforeEach(async () => {
-		db = createSqliteD1(':memory:');
+		db = createSqliteD1(':memory:', { migrate: ['auth'] });
 		platform = {
 			env: {
 				AUTH_DB: db,
 				NOTES_SYNC_KEY: 'test_master_sync_key_123456'
 			} as unknown as Env
 		} as App.Platform;
-		await ensureAuthSchema(db);
+		await ensureOwnerSeed(db);
 	});
 
 	afterEach(() => {

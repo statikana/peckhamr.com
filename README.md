@@ -33,7 +33,20 @@ npm run check               # wrangler types --check + svelte-kit sync + svelte-
 npm run build               # production Cloudflare Worker + assets build
 npm run preview             # local wrangler dev preview on :4173
 npm run build:magic-backend # bundle Node 24 homelab backend to dist/magic-backend/main.mjs
+npm run deploy              # build, apply D1 migrations (remote), then wrangler deploy
 ```
+
+### Database Migrations
+
+Each D1 database has its schema in `migrations/<domain>/NNNN_name.sql` (`auth`, `drive`, `notes`, `magic`), wired up via `migrations_dir` in `wrangler.toml`. The Worker does **not** create tables at runtime.
+
+```bash
+npm run db:migrate:local    # apply to local dev D1 (run after cloning or pulling new migrations)
+npm run db:migrate:remote   # apply to production D1 (also run by `npm run deploy`)
+npm run db:gen              # after adding/editing a migration: re-embed into src/lib/server/migrations.generated.ts
+```
+
+To change a schema, add a new numbered file (never edit an applied one), then run `npm run db:gen`. Tests and the homelab Magic backend apply the same files through `createSqliteD1(path, { migrate: [...] })` / `applyMigrations()`; `npm run check` fails if the generated module is stale.
 
 ### Magic Engine Tests
 

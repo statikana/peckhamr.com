@@ -4,6 +4,8 @@ import { createHandle, handle, OFFLINE_ERROR_MESSAGE } from './hooks.server.ts';
 import { APPS } from './lib/apps.ts';
 import { GET as cloudflareHealthzGet } from './routes/magic/api/healthz/+server.ts';
 import { createSqliteD1 } from './lib/server/sqliteD1.ts';
+import { createGuestUserAndSession } from './lib/server/auth.ts';
+import { decodeProxyUser, encodeProxyUser } from './lib/magic/proxyIdentity.ts';
 
 interface MakeEventOpts {
 	method?: string;
@@ -277,21 +279,17 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		assert.deepEqual(await res.json(), { ok: true, proxied: true });
 	});
 
-	it('passes 302 OAuth redirects straight through without following them', async () => {
+	it('keeps /magic/api/auth on the Worker in homelab mode', async () => {
+		let fetchCalled = false;
+		let resolved = false;
 		const customHandle = createHandle({
-			fetchImpl: async (_input, init) => {
-				assert.equal(init?.redirect, 'manual');
-				return new Response(null, {
-					status: 302,
-					headers: {
-						Location: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=123',
-						'Set-Cookie': 'magic_oauth_state=st_1; Path=/; HttpOnly; SameSite=Lax; Max-Age=600'
-					}
-				});
+			fetchImpl: async () => {
+				fetchCalled = true;
+				return new Response('unexpected');
 			}
 		});
 
-		const res = await customHandle({
+		await customHandle({
 			event: makeEvent('https://peckhamr.com/magic/api/auth?action=login&provider=google', {
 				method: 'GET',
 				routeId: '/magic/api/auth',
@@ -301,15 +299,124 @@ describe('Worker Magic API proxy (Part 3)', () => {
 					MAGIC_PROXY_SECRET: 'sec'
 				}
 			}),
-			resolve: async () => new Response('should not resolve')
+			resolve: async () => {
+				resolved = true;
+				return new Response(null, { status: 302 });
+			}
 		});
 
-		assert.equal(res.status, 302);
-		assert.equal(
-			res.headers.get('location'),
-			'https://accounts.google.com/o/oauth2/v2/auth?client_id=123'
-		);
-		assert.equal(res.headers.getSetCookie().length, 1);
+		assert.equal(resolved, true);
+		assert.equal(fetchCalled, false);
+	});
+
+	it('forwards the AUTH_DB-resolved user as X-Magic-User and strips client-forged identity', async () => {
+		const db = createSqliteD1(':memory:', { migrate: ['auth'] });
+		try {
+			const { user, token } = await createGuestUserAndSession(db, 'RealPlayer');
+			const forged = encodeProxyUser({
+				id: 'usr_admin',
+				provider: 'google',
+				providerId: 'x',
+				email: '',
+				username: 'Forged',
+				avatarUrl: '',
+				stats: { gamesPlayed: 0, wins: 0 },
+				createdAt: 0,
+				lastLoginAt: 0
+			});
+			const seen: Array<string | null> = [];
+			const customHandle = createHandle({
+				fetchImpl: async (_input, init) => {
+					seen.push(new Headers(init?.headers).get('x-magic-user'));
+					return new Response('{"ok":true}', { status: 200 });
+				}
+			});
+			const env = {
+				MAGIC_MODE: 'homelab',
+				MAGIC_BACKEND_URL: 'https://magic-backend.peckhamr.com',
+				MAGIC_PROXY_SECRET: 'sec',
+				AUTH_DB: db
+			};
+
+			// Signed-in caller who also tries to forge an identity -> real user forwarded
+			await customHandle({
+				event: makeEvent('https://peckhamr.com/magic/api/decks', {
+					method: 'GET',
+					routeId: '/magic/api/decks',
+					headers: { Cookie: `peckhamr_session=${token}`, 'X-Magic-User': forged },
+					env
+				}),
+				resolve: async () => new Response('should not resolve')
+			});
+			// Anonymous caller forging an identity -> header removed entirely
+			await customHandle({
+				event: makeEvent('https://peckhamr.com/magic/api/decks', {
+					method: 'GET',
+					routeId: '/magic/api/decks',
+					headers: { 'X-Magic-User': forged },
+					env
+				}),
+				resolve: async () => new Response('should not resolve')
+			});
+
+			assert.equal(decodeProxyUser(seen[0])?.id, user.id);
+			assert.equal(seen[1], null);
+		} finally {
+			db.close();
+		}
+	});
+
+	it('creates guest sessions on the Worker for anonymous lobby joins and returns token + cookies', async () => {
+		const db = createSqliteD1(':memory:', { migrate: ['auth'] });
+		try {
+			let forwardedBody = '';
+			let forwardedUser: string | null = null;
+			const customHandle = createHandle({
+				fetchImpl: async (_input, init) => {
+					forwardedBody = String(init?.body);
+					forwardedUser = new Headers(init?.headers).get('x-magic-user');
+					return new Response(JSON.stringify({ ok: true, lobby: { code: 'POD123' } }), {
+						status: 200,
+						headers: { 'Content-Type': 'application/json' }
+					});
+				}
+			});
+			const body = JSON.stringify({ action: 'join', code: 'POD123', guestName: '  Wanderer  ' });
+			const res = await customHandle({
+				event: makeEvent('https://peckhamr.com/magic/api/lobby', {
+					method: 'POST',
+					routeId: '/magic/api/lobby',
+					body,
+					env: {
+						MAGIC_MODE: 'homelab',
+						MAGIC_BACKEND_URL: 'https://magic-backend.peckhamr.com',
+						MAGIC_PROXY_SECRET: 'sec',
+						AUTH_DB: db
+					}
+				}),
+				resolve: async () => new Response('should not resolve')
+			});
+
+			assert.equal(forwardedBody, body, 'buffered body must be forwarded unchanged');
+			const guest = decodeProxyUser(forwardedUser);
+			assert.equal(guest?.username, 'Wanderer');
+			assert.equal(guest?.isGuest, true);
+
+			const json = (await res.json()) as { ok: boolean; token?: string };
+			assert.equal(json.ok, true);
+			assert.ok(json.token, 'token must be added for X-Magic-Session clients');
+			const cookies = res.headers.getSetCookie();
+			assert.ok(cookies.some((c) => c.startsWith(`magic_session=${encodeURIComponent(json.token!)}`)));
+			assert.ok(cookies.some((c) => c.startsWith('peckhamr_session=')));
+
+			const session = await db
+				.prepare('SELECT user_id FROM sessions WHERE token = ?')
+				.bind(json.token!)
+				.first<{ user_id: string }>();
+			assert.equal(session?.user_id, guest?.id, 'guest session must live in Worker AUTH_DB');
+		} finally {
+			db.close();
+		}
 	});
 
 	it('returns 503 offline JSON when backend times out or fails without falling back to Worker', async () => {
@@ -351,7 +458,7 @@ describe('Worker Magic API proxy (Part 3)', () => {
 
 	it('/magic/api/healthz reports cloudflare mode in Worker and homelab mode via proxy', async () => {
 		// 1. cloudflare mode -> Worker route answers with mode: 'cloudflare'
-		const db = createSqliteD1(':memory:');
+		const db = createSqliteD1(':memory:', { migrate: ['magic', 'auth'] });
 		try {
 			const cfRes = await cloudflareHealthzGet({
 				platform: { env: { MAGIC_DB: db, AUTH_DB: db } }

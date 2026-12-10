@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * Step 5.1: Migrate Magic tables from a `wrangler d1 export cosmo_users --remote --output=dump.sql`
+ * Migrate Magic tables from a `wrangler d1 export peckhamr_magic --remote --output=dump.sql`
  * SQL dump into a fresh SQLite database file for magic-backend.
  *
- * Only extracts the 6 Magic tables (leaving Cosmo/Notes/other tables untouched):
- *   MagicUsers, MagicSessions, MagicDecks, MagicLobbies, MagicChatMessages, MagicCardImages
+ * Only extracts the 4 Magic tables (ignoring D1 internals and anything else in the dump):
+ *   magic_decks, magic_lobbies, magic_chat_messages, magic_card_images
+ *
+ * Users and sessions are NOT migrated: they live in AUTH_DB on Cloudflare and stay there.
  *
  * Usage:
  *   node scripts/migrate-magic-d1-to-sqlite.mjs <dump.sql> <output.sqlite> [--force]
@@ -14,84 +16,15 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { MIGRATIONS } from '../src/lib/server/migrations.generated.ts';
 
-export const MAGIC_TABLES = [
-	'MagicUsers',
-	'MagicSessions',
-	'MagicDecks',
-	'MagicLobbies',
-	'MagicChatMessages',
-	'MagicCardImages'
-];
+// Must match migrations/magic/*.sql (Cloudflare D1 `peckhamr_magic`).
+export const MAGIC_TABLES = ['magic_decks', 'magic_lobbies', 'magic_chat_messages', 'magic_card_images'];
 
 const MAGIC_TABLE_MAP = new Map(MAGIC_TABLES.map((name) => [name.toLowerCase(), name]));
 
-const FALLBACK_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS MagicUsers (
-	id TEXT PRIMARY KEY,
-	provider TEXT NOT NULL,
-	provider_id TEXT NOT NULL,
-	email TEXT DEFAULT '',
-	username TEXT NOT NULL,
-	avatar_url TEXT DEFAULT '',
-	stats_json TEXT DEFAULT '{}',
-	created_at INTEGER NOT NULL,
-	last_login_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS MagicSessions (
-	token TEXT PRIMARY KEY,
-	user_id TEXT NOT NULL,
-	expires_at INTEGER NOT NULL,
-	created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS MagicDecks (
-	id TEXT PRIMARY KEY,
-	user_id TEXT NOT NULL,
-	name TEXT NOT NULL,
-	description TEXT DEFAULT '',
-	commanders_json TEXT NOT NULL,
-	cards_json TEXT NOT NULL,
-	color_identity TEXT NOT NULL,
-	card_count INTEGER DEFAULT 100,
-	is_legal INTEGER DEFAULT 1,
-	validation_errors_json TEXT DEFAULT '[]',
-	win_count INTEGER DEFAULT 0,
-	play_count INTEGER DEFAULT 0,
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS MagicLobbies (
-	code TEXT PRIMARY KEY,
-	name TEXT NOT NULL,
-	host_user_id TEXT NOT NULL,
-	status TEXT NOT NULL DEFAULT 'waiting',
-	is_private INTEGER DEFAULT 1,
-	rules_json TEXT NOT NULL,
-	seats_json TEXT NOT NULL,
-	game_state_json TEXT DEFAULT '',
-	version INTEGER DEFAULT 1,
-	bot_resume_at INTEGER DEFAULT NULL,
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS MagicChatMessages (
-	id TEXT PRIMARY KEY,
-	lobby_code TEXT NOT NULL,
-	user_id TEXT NOT NULL,
-	username TEXT NOT NULL,
-	avatar_url TEXT DEFAULT '',
-	seat_idx INTEGER DEFAULT -1,
-	kind TEXT DEFAULT 'chat',
-	message TEXT NOT NULL,
-	created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS MagicCardImages (
-	key TEXT PRIMARY KEY,
-	image_url TEXT NOT NULL,
-	art_crop_url TEXT NOT NULL,
-	updated_at INTEGER NOT NULL
-);
-`;
+// Ensure every Magic table exists even when absent from the dump: same SQL wrangler applies to D1.
+const FALLBACK_SCHEMA_SQL = MIGRATIONS.magic.map((m) => m.sql).join('\n');
 
 /**
  * Lexically split a SQL script into individual statements, respecting single-quoted string literals,
@@ -290,13 +223,13 @@ export function migrateD1DumpToSqlite({ dumpSql, sqliteOutputPath, force = false
 			for (const stmt of insertStatements) {
 				db.exec(stmt);
 			}
-			// Upgrade pre-pacing D1 dumps whose MagicLobbies lacked `bot_resume_at` after positional INSERTs run
+			// Upgrade pre-pacing D1 dumps whose magic_lobbies lacked `bot_resume_at` after positional INSERTs run
 			const lobbyCols = db
-				.prepare('PRAGMA table_info("MagicLobbies")')
+				.prepare('PRAGMA table_info("magic_lobbies")')
 				.all()
 				.map((c) => String(c.name));
 			if (!lobbyCols.includes('bot_resume_at')) {
-				db.exec('ALTER TABLE "MagicLobbies" ADD COLUMN bot_resume_at INTEGER DEFAULT NULL;');
+				db.exec('ALTER TABLE "magic_lobbies" ADD COLUMN bot_resume_at INTEGER DEFAULT NULL;');
 			}
 			for (const stmt of indexStatements) {
 				db.exec(stmt);

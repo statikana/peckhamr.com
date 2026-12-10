@@ -3,7 +3,7 @@ import {
 	createGuestUserAndSession,
 	createSession,
 	deleteSession as deleteAuthSession,
-	ensureAuthSchema,
+	ensureOwnerSeed,
 	extractSessionToken as extractUnifiedSessionToken,
 	resolveAuth,
 	upsertOAuthIdentity,
@@ -51,6 +51,12 @@ export function getMagicAuthDb(platform: App.Platform | undefined): D1Database |
 	return getAuthDb(platform) || getMagicDb(platform);
 }
 
+export function isProxyIdentityMode(
+	platform: App.Platform | undefined
+): platform is App.Platform & { magicProxyUser: MagicUser | null } {
+	return !!platform && 'magicProxyUser' in platform;
+}
+
 export function getEnvVar(platform: App.Platform | undefined, key: string): string {
 	return getServerEnvVar(platform, key);
 }
@@ -63,96 +69,6 @@ const memoryStore = {
 	lobbies: new Map<string, MagicLobby>(),
 	chats: new Map<string, MagicChatMessage[]>()
 };
-
-const initializedDbs = new WeakSet<object>();
-const schemaInitPromises = new WeakMap<object, Promise<void>>();
-
-export async function ensureMagicSchema(db: D1Database | undefined): Promise<void> {
-	if (!db || initializedDbs.has(db)) return;
-	const existingPromise = schemaInitPromises.get(db);
-	if (existingPromise) {
-		await existingPromise;
-		return;
-	}
-	const initPromise = (async () => {
-		try {
-			await db.batch([
-				db.prepare(`
-					CREATE TABLE IF NOT EXISTS magic_decks (
-						id TEXT PRIMARY KEY,
-						user_id TEXT NOT NULL,
-						name TEXT NOT NULL,
-						description TEXT DEFAULT '',
-						commanders_json TEXT NOT NULL,
-						cards_json TEXT NOT NULL,
-						color_identity TEXT NOT NULL,
-						card_count INTEGER DEFAULT 100,
-						is_legal INTEGER DEFAULT 1,
-						validation_errors_json TEXT DEFAULT '[]',
-						win_count INTEGER DEFAULT 0,
-						play_count INTEGER DEFAULT 0,
-						created_at INTEGER NOT NULL,
-						updated_at INTEGER NOT NULL
-					)
-				`),
-				db.prepare(`CREATE INDEX IF NOT EXISTS idx_magic_decks_user ON magic_decks(user_id)`),
-				db.prepare(`
-					CREATE TABLE IF NOT EXISTS magic_lobbies (
-						code TEXT PRIMARY KEY,
-						name TEXT NOT NULL,
-						host_user_id TEXT NOT NULL,
-						status TEXT NOT NULL DEFAULT 'waiting',
-						is_private INTEGER DEFAULT 1,
-						rules_json TEXT NOT NULL,
-						seats_json TEXT NOT NULL,
-						game_state_json TEXT DEFAULT '',
-						version INTEGER DEFAULT 1,
-						bot_resume_at INTEGER DEFAULT NULL,
-						created_at INTEGER NOT NULL,
-						updated_at INTEGER NOT NULL
-					)
-				`),
-				db.prepare(`
-					CREATE TABLE IF NOT EXISTS magic_chat_messages (
-						id TEXT PRIMARY KEY,
-						lobby_code TEXT NOT NULL,
-						user_id TEXT NOT NULL,
-						username TEXT NOT NULL,
-						avatar_url TEXT DEFAULT '',
-						seat_idx INTEGER DEFAULT -1,
-						kind TEXT DEFAULT 'chat',
-						message TEXT NOT NULL,
-						created_at INTEGER NOT NULL
-					)
-				`),
-				db.prepare(`CREATE INDEX IF NOT EXISTS idx_magic_chat_lobby ON magic_chat_messages(lobby_code, created_at)`),
-				db.prepare(`
-					CREATE TABLE IF NOT EXISTS magic_card_images (
-						key TEXT PRIMARY KEY,
-						image_url TEXT NOT NULL,
-						art_crop_url TEXT NOT NULL,
-						updated_at INTEGER NOT NULL
-					)
-				`)
-			]);
-			try {
-				await db
-					.prepare('ALTER TABLE magic_lobbies ADD COLUMN bot_resume_at INTEGER DEFAULT NULL')
-					.run();
-			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
-				if (!/duplicate column/i.test(msg)) {
-					throw err;
-				}
-			}
-			initializedDbs.add(db);
-		} finally {
-			schemaInitPromises.delete(db);
-		}
-	})();
-	schemaInitPromises.set(db, initPromise);
-	await initPromise;
-}
 
 export function extractSessionToken(request: Request): string | null {
 	const tok = extractUnifiedSessionToken(request);
@@ -182,6 +98,11 @@ export async function getAuthenticatedUser(
 	request: Request,
 	platform: App.Platform | undefined
 ): Promise<MagicUser | null> {
+	// Homelab backend: identity was already resolved by the Cloudflare Worker.
+	if (isProxyIdentityMode(platform)) {
+		return platform.magicProxyUser ?? null;
+	}
+
 	const authDb = getMagicAuthDb(platform);
 	if (authDb) {
 		const effectivePlatform = getAuthDb(platform)
@@ -210,11 +131,16 @@ export async function upsertUserAndCreateSession(
 	},
 	userAgent = ''
 ): Promise<{ user: MagicUser; token: string }> {
+	if (isProxyIdentityMode(platform)) {
+		// Sessions live in Cloudflare AUTH_DB; the Worker creates them before proxying.
+		throw new Error('Sessions cannot be created on the homelab backend.');
+	}
+
 	const authDb = getMagicAuthDb(platform);
 	const now = Date.now();
 
 	if (authDb) {
-		await ensureAuthSchema(authDb);
+		await ensureOwnerSeed(authDb);
 		if (params.provider === 'google' || params.provider === 'github') {
 			const res = await upsertOAuthIdentity(authDb, {
 				provider: params.provider,
@@ -347,7 +273,6 @@ export async function listUserDecks(
 	userId: string
 ): Promise<MagicDeck[]> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		const res = await db
 			.prepare('SELECT * FROM magic_decks WHERE user_id = ? ORDER BY updated_at DESC')
@@ -365,7 +290,6 @@ export async function getDeckById(
 	deckId: string
 ): Promise<MagicDeck | null> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		const row = await db
 			.prepare('SELECT * FROM magic_decks WHERE id = ?')
@@ -381,7 +305,6 @@ export async function saveUserDeck(
 	deck: MagicDeck
 ): Promise<MagicDeck> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		await db
 			.prepare(
@@ -428,7 +351,6 @@ export async function deleteUserDeck(
 	userId: string
 ): Promise<boolean> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		await db
 			.prepare('DELETE FROM magic_decks WHERE id = ? AND user_id = ?')
@@ -492,7 +414,6 @@ export async function getLobbyByCode(
 ): Promise<MagicLobby | null> {
 	const cleanCode = code.trim().toUpperCase();
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		const row = await db
 			.prepare('SELECT * FROM magic_lobbies WHERE code = ?')
@@ -509,7 +430,6 @@ export async function deleteLobby(
 ): Promise<void> {
 	const cleanCode = code.trim().toUpperCase();
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		await db.prepare('DELETE FROM magic_lobbies WHERE code = ?').bind(cleanCode).run();
 		await db.prepare('DELETE FROM magic_chat_messages WHERE lobby_code = ?').bind(cleanCode).run();
@@ -524,7 +444,6 @@ export async function listUserActiveLobbies(
 	userId: string
 ): Promise<MagicLobby[]> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	const staleThreshold = Date.now() - 60 * 60 * 1000;
 
 	const isLobbyAbandoned = (l: MagicLobby): boolean => {
@@ -581,7 +500,6 @@ export async function saveLobby(
 	opts: SaveLobbyOptions = {}
 ): Promise<SaveLobbyResult> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	await resolveScryfallImageLinks(db, lobby);
 	const resumeAt = lobby.botResumeAt ?? null;
 	if (db) {
@@ -640,7 +558,6 @@ export async function addChatMessage(
 	msg: MagicChatMessage
 ): Promise<MagicChatMessage> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		await db
 			.prepare(
@@ -674,7 +591,6 @@ export async function getLobbyChatMessages(
 	limit = 80
 ): Promise<MagicChatMessage[]> {
 	const db = getD1(platform);
-	await ensureMagicSchema(db);
 	if (db) {
 		const res = await db
 			.prepare(

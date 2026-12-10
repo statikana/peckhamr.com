@@ -209,7 +209,7 @@ function usable(img: CardImages | undefined, now: number): img is CardImages {
 
 /**
  * Rewrites every Scryfall API image link inside `root` to its CDN link, in place. Never throws: on
- * any failure the original links stay. Pass the D1 database (after ensureMagicSchema) to share
+ * any failure the original links stay. Pass the D1 database (migrated MAGIC_DB) to share
  * results across isolates; without it only the in-memory cache is used.
  */
 export async function resolveScryfallImageLinks(

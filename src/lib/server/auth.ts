@@ -103,7 +103,12 @@ const DEFAULT_OWNER_IDENTITIES: Array<{
 const initializedAuthDbs = new WeakSet<object>();
 const authInitPromises = new WeakMap<object, Promise<void>>();
 
-export async function ensureAuthSchema(db: D1Database | undefined): Promise<void> {
+/**
+ * Idempotently seeds the canonical owner account and its linked identities
+ * (INSERT OR IGNORE), once per isolate per database. Tables themselves are
+ * defined in migrations/auth/ and applied by `wrangler d1 migrations apply`.
+ */
+export async function ensureOwnerSeed(db: D1Database | undefined): Promise<void> {
 	if (!db || initializedAuthDbs.has(db)) return;
 	const existing = authInitPromises.get(db);
 	if (existing) {
@@ -113,70 +118,6 @@ export async function ensureAuthSchema(db: D1Database | undefined): Promise<void
 
 	const p = (async () => {
 		const now = Date.now();
-		await db.batch([
-			db.prepare(`
-				CREATE TABLE IF NOT EXISTS users (
-					id TEXT PRIMARY KEY,
-					role TEXT NOT NULL DEFAULT 'user',
-					username TEXT NOT NULL,
-					primary_email TEXT DEFAULT '',
-					avatar_url TEXT DEFAULT '',
-					stats_json TEXT DEFAULT '{}',
-					created_at INTEGER NOT NULL,
-					last_login_at INTEGER NOT NULL
-				)
-			`),
-			db.prepare(`
-				CREATE TABLE IF NOT EXISTS user_identities (
-					provider TEXT NOT NULL,
-					provider_id TEXT NOT NULL,
-					email TEXT DEFAULT '',
-					user_id TEXT NOT NULL,
-					display_name TEXT DEFAULT '',
-					avatar_url TEXT DEFAULT '',
-					linked_at INTEGER NOT NULL,
-					PRIMARY KEY (provider, provider_id)
-				)
-			`),
-			db.prepare(`CREATE INDEX IF NOT EXISTS idx_identities_email ON user_identities(email)`),
-			db.prepare(`CREATE INDEX IF NOT EXISTS idx_identities_user ON user_identities(user_id)`),
-			db.prepare(`
-				CREATE TABLE IF NOT EXISTS sessions (
-					token TEXT PRIMARY KEY,
-					user_id TEXT NOT NULL,
-					device_label TEXT DEFAULT '',
-					user_agent TEXT DEFAULT '',
-					created_at INTEGER NOT NULL,
-					last_seen_at INTEGER NOT NULL,
-					expires_at INTEGER NOT NULL
-				)
-			`),
-			db.prepare(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`),
-			db.prepare(`
-				CREATE TABLE IF NOT EXISTS device_pair_codes (
-					code TEXT PRIMARY KEY,
-					poll_secret TEXT NOT NULL,
-					device_label TEXT DEFAULT '',
-					status TEXT NOT NULL DEFAULT 'pending',
-					approved_user_id TEXT DEFAULT '',
-					issued_session_token TEXT DEFAULT '',
-					created_at INTEGER NOT NULL,
-					expires_at INTEGER NOT NULL
-				)
-			`),
-			db.prepare(`
-				CREATE TABLE IF NOT EXISTS api_tokens (
-					id TEXT PRIMARY KEY,
-					user_id TEXT NOT NULL,
-					name TEXT NOT NULL,
-					token_hash TEXT NOT NULL UNIQUE,
-					prefix TEXT NOT NULL,
-					scopes TEXT NOT NULL DEFAULT 'drive,notes,device',
-					created_at INTEGER NOT NULL,
-					last_used_at INTEGER DEFAULT 0
-				)
-			`)
-		]);
 
 		// Seed canonical owner account and initial linked Google/GitHub identities (idempotent)
 		const seedStmts: D1PreparedStatement[] = [
@@ -262,7 +203,7 @@ export function extractSessionToken(request: Request): string {
 export async function getOwnerUser(db: D1Database | undefined): Promise<AuthUser> {
 	const now = Date.now();
 	if (db) {
-		await ensureAuthSchema(db);
+		await ensureOwnerSeed(db);
 		const row = await db
 			.prepare('SELECT * FROM users WHERE id = ?')
 			.bind(OWNER_USER_ID)
@@ -301,7 +242,7 @@ export async function resolveAuth(
 	}
 
 	if (!db) return null;
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const now = Date.now();
 
 	// 2. Personal API token (pk_...)
@@ -396,7 +337,7 @@ export async function createSession(
 	deviceLabel = '',
 	userAgent = ''
 ): Promise<{ token: string; expiresAt: number }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const token = `pks_${randomHex(24)}`;
 	const expiresAt = now + SESSION_TTL_MS;
@@ -415,7 +356,7 @@ export async function createSession(
 
 export async function deleteSession(db: D1Database | undefined, token: string): Promise<void> {
 	if (!db || !token) return;
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	await db.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
 }
 
@@ -431,7 +372,7 @@ export async function upsertOAuthIdentity(
 		userAgent?: string;
 	}
 ): Promise<{ user: AuthUser; token: string; expiresAt: number }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const normEmail = (params.email || '').trim().toLowerCase();
 	const cleanProviderId = String(params.providerId || '').trim();
@@ -527,7 +468,7 @@ export async function createGuestUserAndSession(
 	username: string,
 	userAgent = ''
 ): Promise<{ user: AuthUser; token: string; expiresAt: number }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const cleanName = username.trim().slice(0, 32) || 'Guest';
 	const id = `usr_guest_${now.toString(36)}_${randomHex(4)}`;
@@ -563,7 +504,7 @@ export async function startDevicePair(
 	db: D1Database,
 	deviceLabel: string
 ): Promise<{ code: string; pollSecret: string; expiresAt: number }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const now = Date.now();
 	// Prune stale codes opportunistically
 	await db.prepare('DELETE FROM device_pair_codes WHERE expires_at < ?').bind(now).run().catch(() => {});
@@ -589,7 +530,7 @@ export async function approveDevicePair(
 	rawCode: string,
 	userId: string
 ): Promise<{ ok: true; deviceLabel: string } | { ok: false; error: string }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const code = rawCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 	const now = Date.now();
 	const row = await db
@@ -626,7 +567,7 @@ export async function pollDevicePair(
 	| { status: 'expired' }
 	| { status: 'approved'; token: string; user: AuthUser }
 > {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const code = rawCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 	const now = Date.now();
 	const row = await db
@@ -664,7 +605,7 @@ export async function pollDevicePair(
 // ---- Linked Accounts, Sessions & Device API Tokens Management ----
 
 export async function listUserIdentities(db: D1Database, userId: string): Promise<LinkedIdentityRow[]> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const { results } = await db
 		.prepare(
 			`SELECT provider, provider_id, email, display_name, avatar_url, linked_at
@@ -681,7 +622,7 @@ export async function addEmailAlias(
 	rawEmail: string,
 	label = ''
 ): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const email = rawEmail.trim().toLowerCase();
 	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
 		return { ok: false, error: 'Please enter a valid email address.' };
@@ -709,7 +650,7 @@ export async function removeUserIdentity(
 	provider: string,
 	providerId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const all = await listUserIdentities(db, userId);
 	if (all.length <= 1) {
 		return { ok: false, error: 'Cannot remove your last remaining login identity.' };
@@ -726,7 +667,7 @@ export async function listUserSessions(
 	userId: string,
 	currentToken?: string
 ): Promise<ActiveSessionRow[]> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const { results } = await db
 		.prepare(
@@ -763,7 +704,7 @@ export async function revokeSessionByHash(
 	userId: string,
 	idHash: string
 ): Promise<boolean> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const { results } = await db
 		.prepare('SELECT token FROM sessions WHERE user_id = ?')
 		.bind(userId)
@@ -779,7 +720,7 @@ export async function revokeSessionByHash(
 }
 
 export async function listApiTokens(db: D1Database, userId: string): Promise<ApiTokenRow[]> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const { results } = await db
 		.prepare(
 			`SELECT id, name, prefix, scopes, created_at, last_used_at
@@ -796,7 +737,7 @@ export async function createApiToken(
 	name: string,
 	scopes = 'drive,notes,device'
 ): Promise<{ id: string; token: string; prefix: string; name: string }> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const id = `tok_${now.toString(36)}_${randomHex(4)}`;
 	const token = `pk_${randomHex(24)}`;
@@ -816,6 +757,6 @@ export async function createApiToken(
 }
 
 export async function revokeApiToken(db: D1Database, userId: string, id: string): Promise<void> {
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 	await db.prepare('DELETE FROM api_tokens WHERE id = ? AND user_id = ?').bind(id, userId).run();
 }

@@ -5,7 +5,7 @@ import {
 	createApiToken,
 	createSession,
 	deleteSession,
-	ensureAuthSchema,
+	ensureOwnerSeed,
 	extractSessionToken,
 	listApiTokens,
 	listUserIdentities,
@@ -94,7 +94,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 	if (!db) {
 		return jsonResponse({ ok: false, error: 'AUTH_DB binding not available' }, 500);
 	}
-	await ensureAuthSchema(db);
+	await ensureOwnerSeed(db);
 
 	let body: Record<string, unknown> = {};
 	try {
