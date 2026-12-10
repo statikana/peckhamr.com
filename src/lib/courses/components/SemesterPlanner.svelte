@@ -850,7 +850,7 @@
 		color: var(--mp-text-muted);
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		padding: 0.26rem 0.45rem;
 	}
 
@@ -860,7 +860,7 @@
 		background: transparent;
 		color: var(--mp-text);
 		font-size: 0.78rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		outline: none;
 	}
 
@@ -874,7 +874,7 @@
 
 	.planner-btn {
 		padding: 0.38rem 0.7rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
@@ -913,7 +913,7 @@
 	.kpi-card {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 0.7rem 0.85rem;
 		display: flex;
 		flex-direction: column;
@@ -974,7 +974,7 @@
 
 	.planner-alert {
 		padding: 0.55rem 0.8rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		font-size: 0.82rem;
 		display: flex;
 		justify-content: space-between;
@@ -1003,7 +1003,7 @@
 	.unplanned-bar {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 0.6rem 0.8rem;
 		display: flex;
 		flex-direction: column;
@@ -1026,7 +1026,7 @@
 	.unplanned-chip {
 		padding: 0.2rem 0.5rem;
 		font-size: 0.72rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		border: 1px dashed var(--mp-border-strong);
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text);
@@ -1048,7 +1048,7 @@
 	.sem-col {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.7rem;
 		display: flex;
 		flex-direction: column;
@@ -1099,7 +1099,7 @@
 	.status-pill {
 		font-size: 0.68rem;
 		padding: 0.1rem 0.4rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text-muted);
 		border: 1px solid var(--mp-border);
@@ -1148,7 +1148,7 @@
 
 	.sem-empty {
 		border: 1px dashed var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 1.1rem 0.6rem;
 		text-align: center;
 		font-size: 0.76rem;
@@ -1158,7 +1158,7 @@
 	.sem-course-card {
 		background: var(--mp-bg-subtle);
 		border: 1px solid var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.55rem;
 		display: flex;
 		flex-direction: column;
@@ -1220,7 +1220,7 @@
 		border: 1px solid var(--mp-border);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text-muted);
-		border-radius: 3px;
+		border-radius: 6px;
 		font-size: 0.68rem;
 		padding: 0.05rem 0.28rem;
 		cursor: pointer;
@@ -1253,7 +1253,7 @@
 		font-size: 0.7rem;
 		line-height: 1.3;
 		padding: 0.18rem 0.35rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 	}
 
 	.card-issue-line.error {
@@ -1274,7 +1274,7 @@
 		width: 100%;
 		box-sizing: border-box;
 		padding: 0.36rem 0.5rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border);
 		background: var(--mp-bg);
 		color: var(--mp-text);
@@ -1289,7 +1289,7 @@
 		z-index: 30;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
 		max-height: 200px;
 		overflow-y: auto;
@@ -1322,7 +1322,7 @@
 	.diagnostics-box {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.85rem 1rem;
 	}
 
@@ -1344,7 +1344,7 @@
 		gap: 0.45rem;
 		font-size: 0.78rem;
 		padding: 0.35rem 0.5rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg-subtle);
 	}
 
@@ -1352,7 +1352,7 @@
 		font-size: 0.66rem;
 		font-weight: 700;
 		padding: 0.08rem 0.34rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		flex-shrink: 0;
 	}
 
@@ -1397,7 +1397,7 @@
 	.critpath-card {
 		background: color-mix(in srgb, var(--mp-purple) 8%, var(--mp-bg-elevated));
 		border: 1px solid color-mix(in srgb, var(--mp-purple) 36%, var(--mp-border));
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.65rem 0.85rem;
 		display: flex;
 		flex-direction: column;
@@ -1444,7 +1444,7 @@
 
 	.critpath-node {
 		padding: 0.22rem 0.52rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
@@ -1474,7 +1474,7 @@
 	.gpa-calc-card {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 0.7rem 0.85rem;
 		display: flex;
 		flex-wrap: wrap;

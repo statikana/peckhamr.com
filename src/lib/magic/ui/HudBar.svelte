@@ -251,7 +251,7 @@
 			class="theme-btn"
 			onclick={onToggleTheme}
 			aria-label="Toggle color theme"
-			title={theme === 'light' ? 'Switch to Monokai Pro Dark' : 'Switch to Monokai Pro Light'}
+			title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
 		>
 			<svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
 				{#if theme === 'light'}

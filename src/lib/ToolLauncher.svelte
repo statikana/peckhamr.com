@@ -104,7 +104,7 @@
 			id: 'theme',
 			label: theme === 'light' ? 'Switch to Dark Theme' : 'Switch to Light Theme',
 			path: 'theme',
-			hint: 'Monokai Pro Light / Dark',
+			hint: 'Light / dark mode',
 			category: 'Site',
 			keywords: 'theme dark light monokai mode color',
 			action: () => {
@@ -191,7 +191,7 @@
 			onclick={(e) => e.stopPropagation()}
 		>
 			<div class="launcher-head">
-				<span class="launcher-prompt" aria-hidden="true">/</span>
+				<span class="launcher-prompt b-serif" aria-hidden="true">RP<span>.</span></span>
 				<input
 					bind:this={inputEl}
 					type="search"
@@ -271,7 +271,7 @@
 		width: min(500px, 100%);
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		box-shadow: 0 20px 52px rgba(0, 0, 0, 0.28);
 		overflow: hidden;
 		font-family: var(--body-font, system-ui, sans-serif);
@@ -286,7 +286,7 @@
 	}
 
 	.launcher-prompt {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.95rem;
 		font-weight: 700;
 		color: var(--mp-red);
@@ -307,11 +307,11 @@
 	}
 
 	.launcher-esc {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.66rem;
 		padding: 0.18rem 0.42rem;
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 3px;
+		border-radius: 6px;
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text-muted);
 		cursor: pointer;
@@ -340,7 +340,7 @@
 		justify-content: space-between;
 		gap: 0.75rem;
 		padding: 0.55rem 0.65rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid transparent;
 		background: transparent;
 		color: var(--mp-text);
@@ -377,7 +377,7 @@
 	}
 
 	.row-path {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		color: var(--mp-cyan);
 		flex-shrink: 0;
@@ -390,7 +390,7 @@
 		padding: 0.5rem 0.85rem;
 		border-top: 1px solid var(--mp-border);
 		background: var(--mp-bg-subtle);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.68rem;
 		color: var(--mp-text-faint);
 	}
@@ -399,9 +399,57 @@
 		font-family: inherit;
 		padding: 0.08rem 0.28rem;
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 3px;
+		border-radius: 6px;
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text-muted);
 		margin-right: 0.2rem;
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.launcher-backdrop {
+		background: color-mix(in srgb, var(--b-bg) 55%, transparent);
+		backdrop-filter: blur(6px);
+		-webkit-backdrop-filter: blur(6px);
+	}
+	.launcher-dialog {
+		border: none;
+		border-radius: 28px;
+		background: var(--card-solid);
+		box-shadow: 0 40px 90px -40px rgba(42, 34, 51, 0.6);
+		overflow: hidden;
+	}
+	.launcher-head {
+		border-bottom-color: var(--line);
+		padding-block: 0.9rem;
+	}
+	.launcher-prompt {
+		font-family: var(--serif);
+		font-size: 1.5rem;
+		line-height: 1;
+		color: var(--ink);
+	}
+	.launcher-prompt span {
+		color: var(--hot);
+	}
+	.launcher-input {
+		font-family: var(--sans);
+		font-size: 1.05rem;
+	}
+	.launcher-esc {
+		border: none;
+		border-radius: 999px;
+		background: var(--t2);
+	}
+	.launcher-row {
+		border-radius: 16px;
+	}
+	.launcher-row.selected {
+		background: var(--t2);
+	}
+	.row-label {
+		font-weight: 600;
+	}
+	.launcher-foot kbd {
+		border-radius: 6px;
 	}
 </style>

@@ -517,7 +517,7 @@
 	.dual-picker-card {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.8rem;
 		display: flex;
 		flex-direction: column;
@@ -559,7 +559,7 @@
 	.cred-chip {
 		text-align: left;
 		padding: 0.5rem 0.65rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border);
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text);
@@ -600,7 +600,7 @@
 	}
 
 	.policy-card {
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 0.65rem 0.85rem;
 		border: 1px solid var(--mp-border);
 		background: var(--mp-bg-elevated);
@@ -632,7 +632,7 @@
 		font-size: 0.65rem;
 		font-weight: 700;
 		padding: 0.08rem 0.36rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: var(--mp-bg-subtle);
 	}
 
@@ -664,7 +664,7 @@
 	.kpi-box {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 0.7rem 0.85rem;
 		display: flex;
 		flex-direction: column;
@@ -692,7 +692,7 @@
 
 	.dual-btn {
 		padding: 0.4rem 0.72rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
@@ -715,7 +715,7 @@
 	.overlap-panel {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.85rem 1rem;
 		display: flex;
 		flex-direction: column;
@@ -747,7 +747,7 @@
 
 	.course-pill {
 		padding: 0.22rem 0.5rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text);
@@ -785,7 +785,7 @@
 	.rule-card {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.8rem 0.9rem;
 		display: flex;
 		flex-direction: column;
@@ -829,7 +829,7 @@
 	.source-footer {
 		background: var(--mp-bg-subtle);
 		border: 1px solid var(--mp-border);
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 0.7rem 0.9rem;
 		font-size: 0.75rem;
 		color: var(--mp-text-muted);
@@ -845,7 +845,7 @@
 
 	.dual-alert.error {
 		padding: 0.6rem 0.8rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-red);
 		color: var(--mp-red);
 		font-size: 0.82rem;
@@ -877,7 +877,7 @@
 	.whatif-card {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.8rem 0.9rem;
 		display: flex;
 		flex-direction: column;

@@ -33,6 +33,8 @@
     "wrangler": "^4.151.1"
   },
   "dependencies": {
+    "@fontsource-variable/inter-tight": "^5.3.1",
+    "@fontsource/instrument-serif": "^5.3.1",
     "@types/node": "^26.6.5",
     "better-auth": "^1.7.10",
     "dompurify": "^3.4.17",

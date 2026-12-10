@@ -1613,7 +1613,36 @@
 				startOnLoad: false,
 				securityLevel: 'strict',
 				htmlLabels: true,
-				theme: activeTheme === 'dark' ? 'dark' : 'default',
+				// 'base' + Bloom palette (category node colors come from engine classDefs).
+				theme: 'base',
+				themeVariables:
+					activeTheme === 'dark'
+						? {
+								fontFamily: "'Inter Tight', -apple-system, sans-serif",
+								background: '#15111a',
+								primaryColor: '#2a2232',
+								primaryTextColor: '#f7eefc',
+								primaryBorderColor: '#4d4157',
+								lineColor: '#a497ad',
+								textColor: '#dcd2e4',
+								clusterBkg: 'rgba(180, 156, 255, 0.08)',
+								clusterBorder: '#392f42',
+								edgeLabelBackground: '#15111a',
+								titleColor: '#f7eefc'
+							}
+						: {
+								fontFamily: "'Inter Tight', -apple-system, sans-serif",
+								background: '#fff8f3',
+								primaryColor: '#ffffff',
+								primaryTextColor: '#2a2233',
+								primaryBorderColor: '#dccbd4',
+								lineColor: '#8a7f91',
+								textColor: '#4a4052',
+								clusterBkg: 'rgba(236, 228, 255, 0.45)',
+								clusterBorder: '#e3d7f5',
+								edgeLabelBackground: '#fff8f3',
+								titleColor: '#2a2233'
+							},
 				flowchart: {
 					useMaxWidth: false,
 					curve: 'basis',

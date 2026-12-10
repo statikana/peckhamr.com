@@ -83,9 +83,9 @@
 		>
 			☰
 		</button>
-		<a class="home-link" href={appUrl('home', '/')}>peckhamr.com</a>
-		<span class="sep">/</span>
-		<span class="app-title">courses</span>
+		<a class="b-mark" href={appUrl('home', '/')} aria-label="Back to peckhamr.com">RP<span>.</span></a>
+		<span class="title-sep" aria-hidden="true"></span>
+		<h1 class="app-title">Courses <em class="b-grad">planner</em></h1>
 		{#if bootstrap}
 			<select
 				class="program-select"

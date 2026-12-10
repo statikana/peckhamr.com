@@ -336,7 +336,7 @@
 		overflow-y: auto;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 1rem 1.15rem;
 		display: flex;
 		flex-direction: column;
@@ -377,7 +377,7 @@
 	.sync-summary-box {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		padding: 0.6rem 0.75rem;
 		display: flex;
 		flex-direction: column;
@@ -389,7 +389,7 @@
 		align-items: baseline;
 		justify-content: space-between;
 		gap: 0.5rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.73rem;
 	}
 	.sync-kv span {
@@ -409,7 +409,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.25rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		color: var(--mp-text-muted);
 	}
@@ -418,10 +418,10 @@
 		width: 100%;
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.42rem 0.6rem;
 		color: var(--mp-text);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.8rem;
 		outline: none;
 	}
@@ -434,8 +434,8 @@
 		border: 1px solid var(--mp-border-strong);
 		color: var(--mp-text-body);
 		padding: 0.35rem 0.7rem;
-		border-radius: 4px;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		border-radius: var(--r-sm);
+		font-family: var(--ui-font);
 		font-size: 0.75rem;
 		cursor: pointer;
 	}
@@ -452,8 +452,8 @@
 		border: 1px solid transparent;
 		color: var(--mp-btn-fg);
 		padding: 0.38rem 0.8rem;
-		border-radius: 4px;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		border-radius: var(--r-sm);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		font-weight: 600;
 		cursor: pointer;
@@ -473,7 +473,7 @@
 		padding: 0.5rem 0.65rem;
 		background: var(--mp-bg-subtle);
 		border: 1px solid var(--mp-green);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		font-size: 0.78rem;
 		color: var(--mp-text);
 	}
@@ -485,7 +485,7 @@
 
 	.edits-history h3 {
 		margin: 0 0 0.4rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.74rem;
 		color: var(--mp-text-muted);
 		text-transform: uppercase;
@@ -508,7 +508,7 @@
 	.edit-row {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.4rem 0.55rem;
 		display: flex;
 		flex-direction: column;
@@ -519,7 +519,7 @@
 		display: flex;
 		align-items: center;
 		gap: 0.4rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.71rem;
 	}
 
@@ -527,7 +527,7 @@
 		background: var(--mp-bg-subtle);
 		color: var(--mp-cyan);
 		padding: 0.05rem 0.3rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		text-transform: uppercase;
 		font-size: 0.64rem;
 	}
@@ -543,7 +543,7 @@
 	.status-pill {
 		font-size: 0.65rem;
 		padding: 0.05rem 0.32rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		font-weight: 600;
 	}
 	.status-pill.status-applied {
@@ -574,9 +574,9 @@
 	.preset-chip {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.14rem 0.4rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.68rem;
 		color: var(--mp-text-muted);
 		cursor: pointer;
@@ -590,7 +590,7 @@
 		padding: 0.45rem 0.6rem;
 		background: rgba(255, 97, 136, 0.12);
 		border: 1px solid var(--mp-red);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		color: var(--mp-red);
 		font-size: 0.78rem;
 	}

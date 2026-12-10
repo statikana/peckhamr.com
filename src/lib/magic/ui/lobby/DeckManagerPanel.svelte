@@ -195,7 +195,7 @@
 	.card-panel {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 1.1rem;
 		display: flex;
 		flex-direction: column;
@@ -219,7 +219,7 @@
 	}
 	.empty-decks {
 		padding: 0.85rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg);
 		border: 1px dashed var(--mp-border-strong);
 		font-size: 0.8rem;
@@ -229,7 +229,7 @@
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		border: 1px solid var(--mp-btn-bg);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.9rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -240,7 +240,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.42rem 0.75rem;
 		font-family: inherit;
 		font-size: 0.78rem;
@@ -270,7 +270,7 @@
 		font-size: 0.64rem;
 		font-weight: 700;
 		padding: 0.14rem 0.44rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		letter-spacing: 0.02em;
 	}
 	.deck-mode-tag.editable,
@@ -293,7 +293,7 @@
 	.deck-card {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		overflow: hidden;
 		display: flex;
 		flex-direction: column;
@@ -318,7 +318,7 @@
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
 		border-left: 3px solid var(--mp-cyan);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.55rem 0.75rem 0.55rem 0.55rem;
 		transition:
 			border-color 0.14s ease,
@@ -336,7 +336,7 @@
 	}
 	.precon-ref-art {
 		height: 82px;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background-size: cover;
 		background-position: center;
 		border: 1px solid var(--mp-border-strong);
@@ -351,7 +351,7 @@
 		background: rgba(25, 24, 26, 0.88);
 		color: #fcfcfa;
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.08rem 0.35rem;
 	}
 	.precon-ref-main {
@@ -424,7 +424,7 @@
 		font-size: 0.64rem;
 		font-weight: 700;
 		padding: 0.12rem 0.42rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: rgba(255, 97, 136, 0.85);
 		color: #19181a;
 	}
@@ -436,7 +436,7 @@
 		font-size: 0.64rem;
 		font-weight: 700;
 		padding: 0.12rem 0.42rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: rgba(255, 216, 102, 0.9);
 		color: #19181a;
 		white-space: nowrap;
@@ -460,5 +460,19 @@
 		display: flex;
 		justify-content: space-between;
 		gap: 0.45rem;
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.card-panel h2 {
+		font-family: var(--serif);
+		font-weight: 400;
+		font-size: 1.75rem;
+		line-height: 1.05;
+		letter-spacing: -0.01em;
+	}
+	.card-panel {
+		border: none;
+		border-radius: 28px;
+		background: var(--card);
 	}
 </style>

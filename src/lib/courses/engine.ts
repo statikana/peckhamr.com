@@ -1912,14 +1912,14 @@ function classDefsForTheme(theme: 'light' | 'dark'): string[] {
 			'classDef coreElective fill:#1d3826,stroke:#a9dc76,color:#fcfcfa,stroke-width:1.5px',
 			'classDef upperCe fill:#2d2544,stroke:#ab9df2,color:#fcfcfa,stroke-width:1.5px',
 			'classDef mde fill:#421c2c,stroke:#ff6188,color:#fcfcfa,stroke-width:2.5px',
-			'classDef otherCourse fill:#2d2a2e,stroke:#727072,color:#e2e1de,stroke-width:1.5px',
+			'classDef otherCourse fill:#2a2232,stroke:#7f7488,color:#dcd2e4,stroke-width:1.5px',
 			'classDef targetCourse fill:#4c1d2b,stroke:#ff6188,color:#fcfcfa,stroke-width:3px',
 			'classDef completedCourse fill:#1b3b24,stroke:#a9dc76,color:#fcfcfa,stroke-width:2.5px',
 			'classDef inProgressCourse fill:#1d3448,stroke:#78dce8,color:#fcfcfa,stroke-width:2.5px',
 			'classDef eligibleCourse fill:#443716,stroke:#ffd866,color:#fcfcfa,stroke-width:2.5px',
-			'classDef lockedCourse fill:#221f22,stroke:#524e53,color:#939293,stroke-width:1px,stroke-dasharray: 4 2',
-			'classDef orNode fill:#312e32,stroke:#939293,color:#fcfcfa,stroke-width:1.5px',
-			'classDef andNode fill:#3a373b,stroke:#ab9df2,color:#fcfcfa,stroke-width:1.5px'
+			'classDef lockedCourse fill:#15111a,stroke:#4d4157,color:#a497ad,stroke-width:1px,stroke-dasharray: 4 2',
+			'classDef orNode fill:#2a2232,stroke:#a497ad,color:#f7eefc,stroke-width:1.5px',
+			'classDef andNode fill:#392f42,stroke:#b49cff,color:#f7eefc,stroke-width:1.5px'
 		];
 	}
 	return [
@@ -1928,14 +1928,14 @@ function classDefsForTheme(theme: 'light' | 'dark'): string[] {
 		'classDef coreElective fill:#dcfce7,stroke:#218859,color:#14532d,stroke-width:1.5px',
 		'classDef upperCe fill:#ede9fe,stroke:#6851a8,color:#4c1d95,stroke-width:1.5px',
 		'classDef mde fill:#fce7f3,stroke:#e14775,color:#831843,stroke-width:2.5px',
-		'classDef otherCourse fill:#f3edea,stroke:#72696a,color:#2d2a2e,stroke-width:1.5px',
+		'classDef otherCourse fill:#ffffff,stroke:#8a7f91,color:#2a2233,stroke-width:1.5px',
 		'classDef targetCourse fill:#fee2e2,stroke:#e14775,color:#7f1d1d,stroke-width:3px',
 		'classDef completedCourse fill:#bbf7d0,stroke:#218859,color:#14532d,stroke-width:2.5px',
 		'classDef inProgressCourse fill:#dbeafe,stroke:#177996,color:#1e3a8a,stroke-width:2.5px',
 		'classDef eligibleCourse fill:#fef08a,stroke:#b57600,color:#713f12,stroke-width:2.5px',
-		'classDef lockedCourse fill:#f3edea,stroke:#c7bcb6,color:#72696a,stroke-width:1px,stroke-dasharray: 4 2',
-		'classDef orNode fill:#eae2de,stroke:#72696a,color:#2d2a2e,stroke-width:1.5px',
-		'classDef andNode fill:#ded5d0,stroke:#403c41,color:#2d2a2e,stroke-width:1.5px'
+		'classDef lockedCourse fill:#f7eeeb,stroke:#dccbd4,color:#7f7486,stroke-width:1px,stroke-dasharray: 4 2',
+		'classDef orNode fill:#f7eeeb,stroke:#8a7f91,color:#2a2233,stroke-width:1.5px',
+		'classDef andNode fill:#ece4ff,stroke:#4a4052,color:#2a2233,stroke-width:1.5px'
 	];
 }
 

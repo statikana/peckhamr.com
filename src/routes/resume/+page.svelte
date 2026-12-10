@@ -1,8 +1,7 @@
 <script lang="ts">
     import { onMount, onDestroy } from "svelte";
-    import { page } from "$app/state";
     import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
-    import { appUrl } from "../../lib/apps";
+    import SiteBar from "../../lib/bloom/SiteBar.svelte";
 
     const PDF_URL = "/ryan_peckham_resume.pdf";
     const MIN_ZOOM = 0.75;
@@ -11,7 +10,6 @@
     const MAX_DESKTOP_FIT_WIDTH = 860;
     const MAX_CANVAS_PIXELS = 12_000_000;
 
-    let theme = $state<"light" | "dark">("light");
     let zoom = $state(1);
     let numPages = $state(0);
     let loading = $state(true);
@@ -27,22 +25,6 @@
     let renderGeneration = 0;
     let lastMeasuredWidth = 0;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-
-    function applyTheme(nextTheme: "light" | "dark") {
-        theme = nextTheme;
-        if (typeof document !== "undefined") {
-            document.documentElement.setAttribute("data-theme", theme);
-        }
-        try {
-            localStorage.setItem("peckhamr-theme", theme);
-        } catch {
-            // Ignore storage errors in restricted browsing contexts.
-        }
-    }
-
-    function toggleTheme() {
-        applyTheme(theme === "light" ? "dark" : "light");
-    }
 
     function createLinkService() {
         return {
@@ -251,13 +233,6 @@
     }
 
     onMount(() => {
-        try {
-            const saved = localStorage.getItem("peckhamr-theme");
-            applyTheme(saved === "dark" ? "dark" : "light");
-        } catch {
-            applyTheme("light");
-        }
-
         let disposed = false;
         let observer: ResizeObserver | null = null;
 
@@ -332,82 +307,32 @@
 </svelte:head>
 
 <div class="resume-shell">
-    <header class="resume-nav no-print">
-        <div class="nav-left">
-            <a href={appUrl("home", "/", page.url)} class="nav-back">
-                <span aria-hidden="true">←</span>
-                <span>peckhamr.com</span>
-            </a>
-            <span class="nav-divider">/</span>
-            <span class="nav-crumb">resume</span>
-        </div>
-
-        <div class="nav-right">
-            <div class="zoom-controls" role="group" aria-label="PDF zoom controls">
+    <div class="no-print">
+        <SiteBar title="Résumé">
+            <div class="zoom" role="group" aria-label="PDF zoom controls">
                 <button
                     type="button"
-                    class="zoom-btn"
                     onclick={() => changeZoom(-ZOOM_STEP)}
                     disabled={zoom <= MIN_ZOOM || loading || !!errorMessage}
                     aria-label="Zoom out"
-                    title="Zoom out"
-                >
-                    −
-                </button>
+                    title="Zoom out">−</button>
                 <button
                     type="button"
-                    class="zoom-btn zoom-reset"
+                    class="zoom-reset"
                     onclick={resetZoom}
                     disabled={loading || !!errorMessage}
-                    title="Reset zoom to fit width"
-                >
-                    {Math.round(zoom * 100)}%
-                </button>
+                    title="Reset zoom to fit width">{Math.round(zoom * 100)}%</button>
                 <button
                     type="button"
-                    class="zoom-btn"
                     onclick={() => changeZoom(ZOOM_STEP)}
                     disabled={zoom >= MAX_ZOOM || loading || !!errorMessage}
                     aria-label="Zoom in"
-                    title="Zoom in"
-                >
-                    +
-                </button>
+                    title="Zoom in">+</button>
             </div>
-
-            <a
-                class="action-btn download-btn"
-                href={PDF_URL}
-                download="ryan_peckham_resume.pdf"
-                title="Download PDF to device"
-            >
-                <span aria-hidden="true">↓</span>
-                <span>Download</span>
-            </a>
-
-            <a
-                class="action-btn raw-btn"
-                href={PDF_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open raw PDF file"
-            >
-                <span>Open PDF</span>
-                <span aria-hidden="true">↗</span>
-            </a>
-
-            <button
-                type="button"
-                class="action-btn theme-btn"
-                onclick={toggleTheme}
-                aria-label="Toggle Monokai Pro Light/Dark"
-                title={theme === "light" ? "Switch to Monokai Pro Dark" : "Switch to Monokai Pro Light"}
-            >
-                <span aria-hidden="true">{theme === "light" ? "☾" : "☀"}</span>
-                <span class="theme-label">{theme === "light" ? "Dark" : "Light"}</span>
-            </button>
-        </div>
-    </header>
+            <a class="b-btn small solid" href={PDF_URL} download="ryan_peckham_resume.pdf" title="Download PDF">↓ Download</a>
+            <a class="b-btn small" href={PDF_URL} target="_blank" rel="noopener noreferrer" title="Open raw PDF">Open PDF ↗</a>
+        </SiteBar>
+    </div>
 
     <main class="resume-content">
         <div class="pdf-stage" bind:this={stageEl}>
@@ -424,14 +349,14 @@
                     </p>
                     <div class="fallback-actions">
                         <a
-                            class="action-btn download-btn"
+                            class="b-btn small solid"
                             href={PDF_URL}
                             download="ryan_peckham_resume.pdf"
                         >
                             ↓ Download PDF
                         </a>
                         <a
-                            class="action-btn raw-btn"
+                            class="b-btn small"
                             href={PDF_URL}
                             target="_blank"
                             rel="noopener noreferrer"
@@ -448,7 +373,7 @@
                 <div class="pdf-fallback">
                     <p class="fallback-title">JavaScript is required for the inline viewer.</p>
                     <div class="fallback-actions">
-                        <a class="action-btn download-btn" href={PDF_URL}>
+                        <a class="b-btn small solid" href={PDF_URL}>
                             Open / Download Résumé PDF ↗
                         </a>
                     </div>
@@ -464,150 +389,7 @@
         min-height: 100dvh;
         display: flex;
         flex-direction: column;
-        background-color: var(--mp-bg);
         color: var(--mp-text);
-    }
-
-    .resume-nav {
-        position: sticky;
-        top: 0;
-        z-index: 50;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 0.65rem 1rem;
-        padding: 0.75rem 1.25rem;
-        background-color: var(--mp-bg);
-        border-bottom: 1px solid var(--mp-border);
-        backdrop-filter: blur(8px);
-    }
-
-    .nav-left {
-        display: flex;
-        align-items: center;
-        gap: 0.45rem;
-        font-family: var(--mono-font);
-        font-size: 0.88rem;
-    }
-
-    .nav-back {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.35rem;
-        color: var(--mp-cyan);
-        font-weight: 600;
-        text-decoration: none;
-    }
-
-    .nav-back:hover {
-        color: var(--mp-red);
-    }
-
-    .nav-divider {
-        color: var(--mp-border-strong);
-    }
-
-    .nav-crumb {
-        color: var(--mp-text-muted);
-    }
-
-    .nav-right {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-    }
-
-    .zoom-controls {
-        display: inline-flex;
-        align-items: center;
-        border: 1px solid var(--mp-border-strong);
-        border-radius: 6px;
-        overflow: hidden;
-        background-color: var(--mp-bg-elevated);
-    }
-
-    .zoom-btn {
-        background: transparent;
-        border: none;
-        color: var(--mp-text);
-        font-family: var(--mono-font);
-        font-size: 0.82rem;
-        font-weight: 600;
-        padding: 0.4rem 0.6rem;
-        min-height: 34px;
-        cursor: pointer;
-        transition: background-color 0.15s ease, color 0.15s ease;
-    }
-
-    .zoom-btn:hover:not(:disabled) {
-        background-color: var(--mp-bg-hover);
-        color: var(--mp-cyan);
-    }
-
-    .zoom-btn:disabled {
-        opacity: 0.45;
-        cursor: not-allowed;
-    }
-
-    .zoom-reset {
-        border-left: 1px solid var(--mp-border);
-        border-right: 1px solid var(--mp-border);
-        min-width: 3.3rem;
-        text-align: center;
-    }
-
-    .action-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.35rem;
-        padding: 0.4rem 0.8rem;
-        min-height: 34px;
-        box-sizing: border-box;
-        border-radius: 6px;
-        font-family: inherit;
-        font-size: 0.84rem;
-        font-weight: 600;
-        text-decoration: none;
-        cursor: pointer;
-        border: 1px solid var(--mp-border-strong);
-        transition: all 0.15s ease;
-    }
-
-    .download-btn {
-        background-color: var(--mp-btn-bg);
-        color: var(--mp-btn-fg);
-        border-color: var(--mp-btn-bg);
-    }
-
-    .download-btn:hover {
-        background-color: var(--mp-btn-hover);
-        color: var(--mp-btn-hover-fg);
-        border-color: var(--mp-btn-hover);
-    }
-
-    .raw-btn {
-        background-color: var(--mp-bg-elevated);
-        color: var(--mp-text);
-    }
-
-    .raw-btn:hover {
-        background-color: var(--mp-bg-hover);
-        border-color: var(--mp-cyan);
-        color: var(--mp-cyan);
-    }
-
-    .theme-btn {
-        background-color: var(--mp-bg-elevated);
-        color: var(--mp-text);
-    }
-
-    .theme-btn:hover {
-        background-color: var(--mp-bg-hover);
-        border-color: var(--mp-orange);
-        color: var(--mp-orange);
     }
 
     .resume-content {
@@ -615,6 +397,39 @@
         display: flex;
         justify-content: center;
         padding: 1.5rem 1rem 3rem;
+    }
+
+    .zoom {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.2rem;
+        border-radius: 999px;
+        background: var(--card);
+    }
+
+    .zoom button {
+        min-width: 2rem;
+        padding: 0.35rem 0.6rem;
+        border: none;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--ink);
+        font: 600 0.82rem var(--sans);
+        cursor: pointer;
+    }
+
+    .zoom button:hover:not(:disabled) {
+        background: var(--t2);
+    }
+
+    .zoom button:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    .zoom .zoom-reset {
+        min-width: 3.4rem;
+        font-variant-numeric: tabular-nums;
     }
 
     .pdf-stage {
@@ -643,7 +458,7 @@
         margin: 2rem auto 0;
         padding: 1.5rem 1.75rem;
         border: 1px solid var(--mp-border);
-        border-radius: 8px;
+        border-radius: var(--r-md);
         background-color: var(--mp-bg-elevated);
         color: var(--mp-text);
         text-align: center;
@@ -657,7 +472,7 @@
         align-items: center;
         justify-content: center;
         gap: 0.6rem;
-        font-family: var(--mono-font);
+        font-family: var(--ui-font);
         font-size: 0.9rem;
         color: var(--mp-text-muted);
     }
@@ -704,9 +519,8 @@
     :global(.pdf-page) {
         position: relative;
         background-color: #ffffff;
-        border: 1px solid var(--mp-border);
-        border-radius: 4px;
-        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+        border-radius: 18px;
+        box-shadow: 0 30px 70px -36px rgba(42, 34, 51, 0.5), 0 2px 8px rgba(42, 34, 51, 0.06);
         overflow: hidden;
         flex-shrink: 0;
     }
@@ -803,34 +617,8 @@
     }
 
     @media (max-width: 640px) {
-        .resume-nav {
-            padding: 0.6rem 0.75rem;
-            gap: 0.5rem;
-        }
-
-        .nav-right {
-            width: 100%;
-            justify-content: space-between;
-            gap: 0.35rem;
-        }
-
-        .zoom-btn {
-            padding: 0.35rem 0.5rem;
-            font-size: 0.78rem;
-        }
-
-        .zoom-reset {
-            min-width: 2.75rem;
-        }
-
-        .action-btn {
-            padding: 0.35rem 0.55rem;
-            font-size: 0.78rem;
-            gap: 0.25rem;
-        }
-
-        .theme-label {
-            display: none;
+        .zoom button {
+            padding: 0.3rem 0.45rem;
         }
 
         .resume-content {

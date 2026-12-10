@@ -328,7 +328,7 @@
 		width: min(560px, 100%);
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 9px;
+		border-radius: var(--r-md);
 		box-shadow: 0 22px 54px rgba(0, 0, 0, 0.34);
 		overflow: hidden;
 	}
@@ -407,7 +407,7 @@
 		width: 100%;
 		box-sizing: border-box;
 		padding: 0.48rem 0.65rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
 		color: var(--mp-text);
@@ -421,7 +421,7 @@
 		font-size: 0.72rem;
 		color: var(--mp-text-muted);
 		padding: 0.4rem 0.6rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg-subtle);
 	}
 
@@ -447,7 +447,7 @@
 
 	.share-btn {
 		padding: 0.45rem 0.78rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text);
@@ -471,7 +471,7 @@
 	.share-msg {
 		font-size: 0.78rem;
 		padding: 0.45rem 0.65rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 	}
 
 	.share-msg.ok {

@@ -1183,7 +1183,7 @@
 		max-width: 82rem;
 		margin: 0 auto;
 		padding: 1.25rem 1.25rem 4rem 1.25rem;
-		font-family: var(--mono-font, monospace);
+		font-family: var(--ui-font);
 		color: var(--mp-text);
 		display: flex;
 		flex-direction: column;
@@ -1193,7 +1193,7 @@
 	.loading-box {
 		padding: 2rem;
 		text-align: center;
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
 		color: var(--mp-text-muted);
@@ -1205,7 +1205,7 @@
 		justify-content: space-between;
 		align-items: center;
 		padding: 0.55rem 0.85rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		font-size: 0.82rem;
 	}
 	.banner.ok {
@@ -1226,19 +1226,19 @@
 		transform: translateX(-50%);
 		z-index: 250;
 		padding: 0.5rem 1rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: #22141b;
 		display: flex;
 		gap: 0.75rem;
 		align-items: center;
-		font-family: var(--mono-font, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.8rem;
 	}
 	.banner button,
 	.floating-err button {
 		background: none;
 		border: 1px solid currentColor;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.12rem 0.45rem;
 		font-family: inherit;
 		font-size: 0.72rem;

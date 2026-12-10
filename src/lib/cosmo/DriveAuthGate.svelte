@@ -276,18 +276,18 @@
 		width: min(440px, 100%);
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 1.75rem 1.6rem;
 		box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14);
 	}
 	.gate-badge {
 		display: inline-block;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		font-weight: 600;
 		color: var(--mp-accent);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.15rem 0.45rem;
 		margin-bottom: 0.65rem;
 	}
@@ -307,7 +307,7 @@
 		background: color-mix(in srgb, var(--mp-red) 12%, transparent);
 		border: 1px solid color-mix(in srgb, var(--mp-red) 45%, transparent);
 		color: var(--mp-text);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.7rem 0.85rem;
 		font-size: 0.8rem;
 		line-height: 1.45;
@@ -322,7 +322,7 @@
 		border: none;
 		padding: 0;
 		color: var(--mp-red);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		cursor: pointer;
 		text-decoration: underline;
@@ -337,7 +337,7 @@
 		align-items: center;
 		gap: 0.75rem;
 		padding: 0.72rem 0.95rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
 		color: var(--mp-text);
@@ -367,9 +367,9 @@
 		justify-content: center;
 		width: 26px;
 		height: 26px;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		background: color-mix(in srgb, currentColor 12%, transparent);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		font-weight: 700;
 		flex-shrink: 0;
@@ -380,7 +380,7 @@
 		gap: 0.7rem;
 		margin: 0.25rem 0;
 		color: var(--mp-text-faint);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 	}
 	.divider::before,
@@ -395,7 +395,7 @@
 		background: transparent;
 		border: none;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		cursor: pointer;
 		text-align: center;
@@ -425,19 +425,19 @@
 		color: var(--mp-accent);
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.5rem 1.2rem;
 	}
 	.qr-frame {
 		padding: 0.55rem;
 		background: #fcfcfa;
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		border: 1px solid var(--mp-border);
 		line-height: 0;
 	}
 	.pair-waiting {
 		margin: 0;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		color: var(--mp-cyan);
 	}
@@ -447,11 +447,11 @@
 	}
 	.mini-btn {
 		padding: 0.45rem 0.85rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.78rem;
 		cursor: pointer;
 	}
@@ -467,20 +467,20 @@
 	.text-input {
 		flex: 1;
 		padding: 0.55rem 0.7rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.82rem;
 	}
 	.primary-sm {
 		padding: 0.55rem 0.95rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: none;
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.8rem;
 		font-weight: 600;
 		cursor: pointer;
@@ -497,5 +497,62 @@
 	.muted {
 		color: var(--mp-text-muted);
 		font-size: 0.84rem;
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.gate-shell {
+		background: transparent;
+	}
+	.gate-card {
+		border: none;
+		border-radius: 32px;
+		background: var(--card);
+		padding: clamp(1.6rem, 4vw, 2.4rem);
+		box-shadow: 0 30px 70px -45px rgba(42, 34, 51, 0.55);
+	}
+	.gate-badge {
+		border: none;
+		border-radius: 999px;
+		background: var(--t2);
+		color: var(--ink);
+		transform: rotate(-2deg);
+		font-family: var(--sans);
+		letter-spacing: 0.02em;
+	}
+	h1 {
+		font-family: var(--serif);
+		font-weight: 400;
+		font-size: clamp(2.2rem, 6vw, 2.9rem);
+		line-height: 1;
+		letter-spacing: -0.02em;
+	}
+	.oauth-btn {
+		border: none;
+		border-radius: 999px;
+		background: var(--card-solid);
+		padding: 0.75rem 1.1rem;
+		font-family: var(--sans);
+		font-weight: 600;
+	}
+	.oauth-btn:hover {
+		background: var(--t2);
+	}
+	.oauth-btn.primary {
+		background: var(--grad);
+		color: #fff;
+	}
+	:global([data-theme='dark']) .oauth-btn.primary {
+		color: #1a1320;
+	}
+	.oauth-btn.primary:hover {
+		background: var(--grad);
+		filter: brightness(1.06);
+	}
+	.oauth-glyph {
+		border-radius: 999px;
+	}
+	.pair-code {
+		border-radius: 18px;
+		background: var(--t5);
 	}
 </style>

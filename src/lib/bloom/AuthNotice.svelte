@@ -1,0 +1,96 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
+
+	/**
+	 * Surfaces `?auth_error=…` redirects from src/lib/server/oauth.ts (any page),
+	 * then strips the parameter so a refresh doesn't repeat it.
+	 */
+	const MESSAGES: Record<string, { text: string; dev: string }> = {
+		google_not_configured: {
+			text: "Google sign-in isn't set up on this server.",
+			dev: 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .dev.vars and restart the dev server.'
+		},
+		github_not_configured: {
+			text: "GitHub sign-in isn't set up on this server.",
+			dev: 'Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to .dev.vars and restart the dev server.'
+		}
+	};
+
+	let notice = $state<{ text: string; dev: string } | null>(null);
+
+	$effect(() => {
+		const code = page.url.searchParams.get('auth_error');
+		if (!code) return;
+		notice = MESSAGES[code] ?? { text: `Sign-in failed (${code}).`, dev: '' };
+		const url = new URL(page.url.href);
+		url.searchParams.delete('auth_error');
+		// Defer: replaceState must not run during the navigation that set the URL.
+		queueMicrotask(() => replaceState(url, page.state));
+	});
+</script>
+
+{#if notice}
+	<div class="auth-notice" role="alert">
+		<span class="icon" aria-hidden="true">!</span>
+		<div class="body">
+			<strong>{notice.text}</strong>
+			{#if import.meta.env.DEV && notice.dev}<span>{notice.dev}</span>{/if}
+		</div>
+		<button type="button" onclick={() => (notice = null)} aria-label="Dismiss">×</button>
+	</div>
+{/if}
+
+<style>
+	.auth-notice {
+		position: fixed;
+		left: 50%;
+		bottom: 1.25rem;
+		transform: translateX(-50%);
+		z-index: 9500;
+		display: flex;
+		align-items: flex-start;
+		gap: 0.75rem;
+		width: min(34rem, calc(100vw - 2rem));
+		padding: 0.9rem 1rem;
+		border-radius: 20px;
+		background: var(--card-solid);
+		color: var(--ink);
+		font-family: var(--sans);
+		font-size: 0.9rem;
+		box-shadow: 0 24px 60px -30px rgba(42, 34, 51, 0.6);
+	}
+	.icon {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 1.6rem;
+		height: 1.6rem;
+		border-radius: 50%;
+		background: var(--grad);
+		color: #fff;
+		font-weight: 700;
+	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		flex: 1;
+		line-height: 1.4;
+	}
+	.body span {
+		color: var(--soft);
+		font-size: 0.84rem;
+	}
+	button {
+		border: none;
+		background: none;
+		color: var(--soft);
+		font-size: 1.2rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+	button:hover {
+		color: var(--ink);
+	}
+</style>

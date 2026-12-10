@@ -524,7 +524,7 @@
 	.card-panel {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 1.1rem;
 		display: flex;
 		flex-direction: column;
@@ -544,7 +544,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.65rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -553,7 +553,7 @@
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		border: 1px solid var(--mp-btn-bg);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.9rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -564,7 +564,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.42rem 0.75rem;
 		font-family: inherit;
 		font-size: 0.78rem;
@@ -580,7 +580,7 @@
 		color: var(--mp-accent);
 		border: 1px solid var(--mp-border-strong);
 		padding: 0.18rem 0.5rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		margin-right: 0.5rem;
 	}
 	.code-badge.large {
@@ -606,7 +606,7 @@
 		width: 8px;
 		align-self: stretch;
 		cursor: col-resize;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		background: transparent;
 		transition: background 0.15s ease;
 	}
@@ -655,7 +655,7 @@
 	}
 	.seat-card {
 		position: relative;
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		border: 1px dashed var(--mp-border-strong);
 		background: var(--mp-bg);
 		padding: 0.85rem;
@@ -739,7 +739,7 @@
 		background: linear-gradient(135deg, #e14775, #d45c1e);
 		color: #ffffff;
 		border: none;
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 0.75rem 1.35rem;
 		font-family: inherit;
 		font-size: 0.92rem;
@@ -799,7 +799,7 @@
 		width: 96px;
 		height: 8px;
 		padding: 0;
-		border-radius: 3px;
+		border-radius: 6px;
 		border: 1px solid var(--mp-border-strong);
 		background: linear-gradient(
 			90deg,
@@ -813,7 +813,7 @@
 	}
 	.sq-range::-webkit-slider-runnable-track {
 		height: 6px;
-		border-radius: 2px;
+		border-radius: 6px;
 		background: transparent;
 	}
 	.sq-range::-webkit-slider-thumb {
@@ -822,7 +822,7 @@
 		width: 14px;
 		height: 14px;
 		margin-top: -4px;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: #ffd866;
 		border: 1.5px solid #19181a;
 		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
@@ -834,19 +834,19 @@
 	}
 	.sq-range::-moz-range-track {
 		height: 6px;
-		border-radius: 2px;
+		border-radius: 6px;
 		background: transparent;
 		border: none;
 	}
 	.sq-range::-moz-range-progress {
 		height: 6px;
-		border-radius: 2px;
+		border-radius: 6px;
 		background: #ffd866;
 	}
 	.sq-range::-moz-range-thumb {
 		width: 12px;
 		height: 12px;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: #ffd866;
 		border: 1.5px solid #19181a;
 		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
@@ -861,7 +861,7 @@
 		overflow-y: auto;
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.6rem;
 		display: flex;
 		flex-direction: column;

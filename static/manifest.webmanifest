@@ -6,8 +6,8 @@
 	"start_url": "/notes",
 	"scope": "/",
 	"display": "standalone",
-	"background_color": "#221f22",
-	"theme_color": "#221f22",
+	"background_color": "#15111a",
+	"theme_color": "#15111a",
 	"orientation": "any",
 	"icons": [
 		{

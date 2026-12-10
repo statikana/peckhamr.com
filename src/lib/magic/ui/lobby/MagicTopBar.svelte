@@ -40,9 +40,9 @@
 
 <header class="topbar">
 	<div class="brand-nav">
-		<a href={homeHref} class="brand-link">peckhamr.com</a>
-		<span class="sep">/</span>
-		<span class="brand-current">magic commander</span>
+		<a href={homeHref} class="b-mark" aria-label="Back to peckhamr.com">RP<span>.</span></a>
+		<span class="title-sep" aria-hidden="true"></span>
+		<span class="brand-current">Commander <em class="b-grad">arena</em></span>
 	</div>
 
 	<div class="user-nav">
@@ -114,7 +114,7 @@
 			class="theme-btn"
 			onclick={onToggleTheme}
 			aria-label="Toggle color theme"
-			title={theme === 'light' ? 'Switch to Monokai Pro Dark' : 'Switch to Monokai Pro Light'}
+			title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
 		>
 			<svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
 				{#if theme === 'light'}
@@ -154,16 +154,17 @@
 		gap: 0.55rem;
 		flex-wrap: wrap;
 	}
-	.brand-link {
-		color: var(--mp-text-muted);
-		font-size: 0.85rem;
-	}
 	.brand-current {
-		font-weight: 700;
-		color: var(--mp-accent);
+		font-family: var(--serif);
+		font-weight: 400;
+		font-size: 1.6rem;
+		line-height: 1;
+		color: var(--mp-text);
 	}
-	.sep {
-		color: var(--mp-text-faint);
+	.title-sep {
+		width: 1px;
+		height: 1.3rem;
+		background: var(--line);
 	}
 
 	.theme-btn {
@@ -171,7 +172,7 @@
 		align-items: center;
 		gap: 0.35rem;
 		padding: 0.34rem 0.65rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text-muted);
@@ -192,7 +193,7 @@
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.38rem 0.75rem;
 		font-family: inherit;
 		font-size: 0.8rem;
@@ -211,7 +212,7 @@
 		gap: 0.4rem;
 		font-size: 0.8rem;
 		padding: 0.3rem 0.6rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
 	}
@@ -234,7 +235,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.42rem 0.75rem;
 		font-family: inherit;
 		font-size: 0.78rem;
@@ -252,7 +253,7 @@
 		min-width: 190px;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 7px;
+		border-radius: var(--r-md);
 		padding: 0.3rem;
 		box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
 		display: flex;
@@ -267,7 +268,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid transparent;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		padding: 0.36rem 0.55rem;
 		font-family: inherit;
 		font-size: 0.74rem;
@@ -281,5 +282,23 @@
 	.dq-seat {
 		font-size: 0.65rem;
 		color: var(--mp-cyan);
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.topbar {
+		border-bottom: none;
+	}
+	.tab-btn,
+	.theme-btn {
+		border: none;
+		border-radius: 999px;
+		background: var(--card);
+	}
+	.tab-btn.active {
+		background: var(--grad);
+		color: #fff;
+	}
+	:global([data-theme='dark']) .tab-btn.active {
+		color: #1a1320;
 	}
 </style>

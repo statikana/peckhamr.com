@@ -161,7 +161,7 @@
 		width: 100%;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		padding: 1.75rem;
 		display: flex;
 		flex-direction: column;
@@ -181,7 +181,7 @@
 		color: var(--mp-accent);
 		background: var(--mp-bg-subtle);
 		padding: 0.25rem 0.6rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 	}
 	.auth-card h1 {
 		margin: 0;
@@ -195,7 +195,7 @@
 	}
 	.guest-join-box {
 		padding: 0.95rem 1rem;
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
 		display: flex;
@@ -224,7 +224,7 @@
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.65rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -245,7 +245,7 @@
 	}
 	.oauth-notice {
 		padding: 0.65rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg-subtle);
 		border-left: 3px solid var(--mp-orange);
 		font-size: 0.78rem;
@@ -266,7 +266,7 @@
 		justify-content: center;
 		gap: 0.55rem;
 		padding: 0.7rem 1rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		font-weight: 700;
 		font-size: 0.85rem;
 		border: 1px solid var(--mp-border-strong);
@@ -313,7 +313,7 @@
 	.preset-btn {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.5rem 0.65rem;
 		display: flex;
 		flex-direction: column;
@@ -343,7 +343,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.65rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -353,11 +353,25 @@
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		border: 1px solid var(--mp-btn-bg);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.9rem;
 		font-family: inherit;
 		font-size: 0.82rem;
 		font-weight: 700;
 		cursor: pointer;
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.auth-card h1 {
+		font-family: var(--serif);
+		font-weight: 400;
+		font-size: clamp(2.2rem, 5vw, 3rem);
+		line-height: 1.05;
+		letter-spacing: -0.01em;
+	}
+	.auth-card {
+		border: none;
+		border-radius: 28px;
+		background: var(--card);
 	}
 </style>

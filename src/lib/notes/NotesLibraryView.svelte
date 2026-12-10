@@ -206,7 +206,7 @@
 		display: flex;
 		align-items: center;
 		gap: 0.4rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		color: var(--mp-text-muted);
 		margin-bottom: 0.25rem;
@@ -242,8 +242,8 @@
 		border: 1px solid var(--mp-border-strong);
 		color: var(--mp-text-body);
 		padding: 0.3rem 0.65rem;
-		border-radius: 4px;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		border-radius: var(--r-sm);
+		font-family: var(--ui-font);
 		font-size: 0.74rem;
 		cursor: pointer;
 	}
@@ -257,8 +257,8 @@
 		border: 1px solid transparent;
 		color: var(--mp-btn-fg);
 		padding: 0.32rem 0.72rem;
-		border-radius: 4px;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		border-radius: var(--r-sm);
+		font-family: var(--ui-font);
 		font-size: 0.74rem;
 		font-weight: 600;
 		cursor: pointer;
@@ -270,7 +270,7 @@
 
 	.strip-heading {
 		margin: 0 0 0.55rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
@@ -291,7 +291,7 @@
 		padding: 0.6rem 0.75rem;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		cursor: pointer;
 	}
 	.quick-card:hover {
@@ -300,7 +300,7 @@
 	}
 
 	.quick-card-course {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.67rem;
 		color: var(--mp-purple);
 		text-transform: uppercase;
@@ -322,7 +322,7 @@
 	.course-card {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		padding: 0.85rem;
 		display: flex;
 		flex-direction: column;
@@ -373,9 +373,9 @@
 	.sf-pill {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.12rem 0.42rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.68rem;
 		color: var(--mp-text-muted);
 	}
@@ -421,7 +421,7 @@
 	.lib-section-card {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		padding: 0.85rem;
 		display: flex;
 		flex-direction: column;
@@ -449,7 +449,7 @@
 	}
 
 	.lib-badge {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		color: var(--mp-text-muted);
 	}
@@ -468,7 +468,7 @@
 		text-align: left;
 		padding: 0.35rem 0.45rem;
 		border: none;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: transparent;
 		cursor: pointer;
 	}
@@ -483,7 +483,7 @@
 	}
 
 	.lib-note-rel {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.68rem;
 		color: var(--mp-text-faint);
 	}

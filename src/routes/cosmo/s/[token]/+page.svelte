@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SiteBar from '../../../../lib/bloom/SiteBar.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 
@@ -78,15 +79,7 @@
 </svelte:head>
 
 <div class="share-page">
-	<header class="top">
-		<div class="crumb">
-			<a href="/">peckhamr.com</a>
-			<span>/</span>
-			<a href="/cosmo">cosmo</a>
-			<span>/</span>
-			<span class="cur">shared</span>
-		</div>
-	</header>
+	<SiteBar title="Shared" accent="via cosmo" />
 
 	<main class="main">
 		{#if loading}
@@ -159,27 +152,7 @@
 <style>
 	.share-page {
 		min-height: 100vh;
-		background: var(--mp-bg);
 		color: var(--mp-text);
-	}
-	.top {
-		padding: 0.75rem 1.25rem;
-		border-bottom: 1px solid var(--mp-border);
-		background: var(--mp-bg-elevated);
-		font-family: var(--mono-font);
-		font-size: 0.82rem;
-	}
-	.crumb {
-		display: flex;
-		gap: 0.4rem;
-		color: var(--mp-text-muted);
-	}
-	.crumb a {
-		color: var(--mp-text-muted);
-	}
-	.crumb .cur {
-		color: var(--mp-accent);
-		font-weight: 600;
 	}
 	.main {
 		max-width: 960px;
@@ -187,10 +160,9 @@
 		padding: 0 1rem;
 	}
 	.card {
-		background: var(--mp-bg-elevated);
-		border: 1px solid var(--mp-border);
-		border-radius: 8px;
-		padding: 1.25rem;
+		background: var(--card);
+		border-radius: 28px;
+		padding: clamp(1.25rem, 3vw, 2rem);
 	}
 	.center {
 		text-align: center;
@@ -216,16 +188,16 @@
 		word-break: break-word;
 	}
 	.meta {
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		color: var(--mp-text-muted);
 	}
 	.dl-btn {
 		padding: 0.55rem 1rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.82rem;
 		font-weight: 600;
 		text-decoration: none;
@@ -238,7 +210,7 @@
 	.preview video {
 		max-width: 100%;
 		max-height: 70vh;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 	}
 	.preview audio {
 		width: 100%;
@@ -247,7 +219,7 @@
 		width: 100%;
 		height: 72vh;
 		border: 1px solid var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: #fff;
 	}
 	.preview pre {
@@ -257,7 +229,7 @@
 		padding: 1rem;
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		font-family: var(--mono-font);
 		font-size: 0.82rem;
 		line-height: 1.5;
@@ -282,7 +254,7 @@
 		padding: 0.65rem 0.8rem;
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 	}
 	.row-info {
 		display: flex;
@@ -303,10 +275,10 @@
 	}
 	.sm-btn {
 		padding: 0.35rem 0.65rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.74rem;
 		text-decoration: none;
 	}
@@ -314,5 +286,15 @@
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		border-color: var(--mp-btn-bg);
+	}
+
+	/* ---------------- Bloom ---------------- */
+	h1 {
+		font-family: var(--serif);
+		font-weight: 400;
+		font-size: clamp(1.9rem, 4vw, 2.6rem);
+		line-height: 1.05;
+		letter-spacing: -0.01em;
+		word-break: break-word;
 	}
 </style>

@@ -136,7 +136,7 @@
 	.modal-box {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 10px;
+		border-radius: var(--r-md);
 		padding: 1.15rem 1.25rem;
 		max-width: 600px;
 		width: 100%;
@@ -146,7 +146,7 @@
 		flex-direction: column;
 		gap: 0.85rem;
 		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
-		font-family: var(--mono-font, monospace);
+		font-family: var(--ui-font);
 		color: var(--mp-text);
 	}
 	.sleek-modal-head {
@@ -201,7 +201,7 @@
 		font-size: 0.66rem;
 		font-weight: 600;
 		padding: 0.1rem 0.42rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
 		color: var(--mp-text-muted);
@@ -215,7 +215,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.5rem 0.65rem;
 		font-family: inherit;
 		font-size: 0.8rem;
@@ -252,7 +252,7 @@
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		border: 1px solid var(--mp-btn-bg);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.9rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -267,7 +267,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.42rem 0.75rem;
 		font-family: inherit;
 		font-size: 0.78rem;

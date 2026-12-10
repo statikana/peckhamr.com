@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -60,6 +61,8 @@
 	<meta name="robots" content="noindex, nofollow, noarchive" />
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>
+
+<SiteBar title="Stats" accent="private" />
 
 <main class="stats">
 	{#if !data.authorized}
@@ -205,43 +208,43 @@
 	.stats {
 		max-width: 1200px;
 		margin: 0 auto;
-		padding: 2rem 1.25rem 4rem;
-		font-family: var(--mono-font);
+		padding: 0.5rem var(--gutter) 4rem;
+		font-family: var(--ui-font);
 		color: var(--mp-text-body);
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
 	}
-	h1 { margin: 0; color: var(--mp-text); font-size: 1.6rem; }
-	h2 { margin: 0 0 0.75rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--mp-text-muted); }
+	h1 { margin: 0; color: var(--mp-text); font-family: var(--serif); font-weight: 400; font-size: clamp(2.4rem, 5vw, 3.4rem); line-height: 1; letter-spacing: -0.02em; }
+	h2 { margin: 0 0 0.85rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; color: var(--soft); }
 	.muted { color: var(--mp-text-muted); }
 	.small { font-size: 0.75rem; margin: -0.5rem 0 0; }
 	header { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem; }
 	header p { margin: 0.25rem 0 0; font-size: 0.8rem; }
 	.controls { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-	.seg { display: flex; border: 1px solid var(--mp-border); border-radius: 8px; overflow: hidden; }
-	.seg a { padding: 0.35rem 0.7rem; font-size: 0.8rem; color: var(--mp-text-muted); text-decoration: none; }
-	.seg a + a { border-left: 1px solid var(--mp-border); }
-	.seg a.active { background: var(--mp-btn-bg); color: var(--mp-btn-fg); }
-	.card { background: var(--mp-bg-elevated); border: 1px solid var(--mp-border); border-radius: 10px; padding: 1rem; min-width: 0; }
+	.seg { display: flex; gap: 0.15rem; padding: 0.22rem; border-radius: 999px; background: var(--card); }
+	.seg a { padding: 0.38rem 0.8rem; border-radius: 999px; font-size: 0.82rem; font-weight: 600; color: var(--body); text-decoration: none; }
+	.seg a.active { background: var(--grad); color: #fff; }
+	:global([data-theme='dark']) .seg a.active { color: #1a1320; }
+	.card { background: var(--card); border-radius: 24px; padding: 1.25rem 1.35rem; min-width: 0; }
 	.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; }
-	.kpi span { display: block; font-size: 1.8rem; font-weight: 700; color: var(--mp-text); }
+	.kpi span { display: block; font-family: var(--serif); font-size: 2.8rem; font-weight: 400; line-height: 1; color: var(--mp-text); }
 	.kpi small { font-size: 0.75rem; color: var(--mp-text-muted); }
 	.kpi.live span { color: var(--mp-green); }
 	.chart { display: flex; align-items: flex-end; gap: 2px; height: 160px; }
 	.bar { flex: 1; height: 100%; position: relative; min-width: 2px; }
-	.bar div { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 2px 2px 0 0; }
+	.bar div { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 6px 6px 0 0; }
 	.views { background: var(--mp-accent-secondary); opacity: 0.35; }
-	.uniq { background: var(--mp-accent); left: 25% !important; right: 25% !important; }
+	.uniq { background: var(--grad); left: 25% !important; right: 25% !important; }
 	.axis { display: flex; justify-content: space-between; font-size: 0.7rem; margin-top: 0.3rem; }
 	.legend { font-size: 0.75rem; margin: 0.5rem 0 0; }
-	.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 0.2rem 0 0.6rem; }
+	.sw { display: inline-block; width: 10px; height: 10px; border-radius: 6px; margin: 0 0.2rem 0 0.6rem; }
 	.sw.v { background: var(--mp-accent-secondary); opacity: 0.35; }
 	.sw.u { background: var(--mp-accent); }
 	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
 	.toplist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 	.toplist li { position: relative; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.25rem 0.45rem; font-size: 0.8rem; }
-	.toplist .fill { position: absolute; inset: 0 auto 0 0; background: var(--mp-bg-subtle); border-radius: 4px; z-index: 0; }
+	.toplist .fill { position: absolute; inset: 0 auto 0 0; background: var(--mp-bg-subtle); border-radius: var(--r-sm); z-index: 0; }
 	.toplist .k, .toplist .v { position: relative; z-index: 1; }
 	.toplist .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.toplist .v { color: var(--mp-text-muted); white-space: nowrap; }
@@ -255,6 +258,6 @@
 	.ellip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 	.mono { font-variant-numeric: tabular-nums; }
 	.denied { max-width: 480px; margin: 4rem auto; text-align: center; }
-	.btn { display: inline-block; margin-top: 0.5rem; padding: 0.5rem 1rem; border-radius: 8px; background: var(--mp-btn-bg); color: var(--mp-btn-fg); text-decoration: none; }
-	.btn:hover { background: var(--mp-btn-hover); color: var(--mp-btn-hover-fg); }
+	.btn { display: inline-block; margin-top: 0.5rem; padding: 0.7rem 1.2rem; border-radius: 999px; background: var(--grad); color: #fff; font-weight: 600; text-decoration: none; }
+	.btn:hover { filter: brightness(1.06); }
 </style>

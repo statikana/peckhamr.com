@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { appUrl } from '../../lib/apps';
+	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import {
 		AUDIO_ONLY_FORMATS,
 		applyDocScanToCanvas,
@@ -1666,67 +1667,52 @@
 	<title>media</title>
 </svelte:head>
 
-<div class="wrap">
-	<header class="topbar">
-		<div class="left">
-			<a href={appUrl('home', '/', page.url)} class="brand">peckhamr.com</a>
-			<span class="sep">/</span>
-			<a href={appUrl('cosmo', '/', page.url)} class="brand">cosmo</a>
-			<span class="sep">/</span>
-			<span class="current">media</span>
-			<span class="sep">/</span>
-			<a href={appUrl('notes', '/', page.url)} class="brand">notes</a>
-		</div>
-		<div class="right">
+<SiteBar title="Media" accent="studio">
 			{#if statusMsg}
-				<span class="msg">{statusMsg}</span>
-			{/if}
-			<div class="engine-toggle" role="group" aria-label="Processing engine">
-				<button
-					type="button"
-					class="engine-btn"
-					class:active={engineMode === 'local'}
-					onclick={() => setEngineMode('local')}
-					title="Run everything 100% locally in your browser (Canvas, WebAudio, ffmpeg.wasm, Whisper, Tesseract)"
-				>
-					Local (Browser)
-				</button>
-				<button
-					type="button"
-					class="engine-btn"
-					class:active={engineMode === 'gpu'}
-					onclick={() => setEngineMode('gpu')}
-					title={pcAvailable
-						? `Offload to ${pcStatusDetail}`
-						: 'PC is currently not available — will fall back to browser if run'}
-				>
-					PC GPU
-				</button>
-			</div>
-			<button
-				type="button"
-				class="status"
-				class:online={pcAvailable}
-				class:offline={!pcAvailable}
-				onclick={pollBackendStatus}
-				title="{pcStatusDetail} — click to re-check PC availability"
-			>
-				<span class="dot"></span>
-				<span>PC: {pcAvailable ? 'Available' : 'Not Available'}</span>
-				<span class="pc-refresh" class:spin={checkingPc} aria-hidden="true">↻</span>
-			</button>
-			<button
-				type="button"
-				class="theme-btn"
-				onclick={toggleTheme}
-				aria-label="Toggle color theme"
-				title={theme === 'light' ? 'Switch to Monokai Pro Dark' : 'Switch to Monokai Pro Light'}
-			>
-				<span class="theme-icon">{theme === 'light' ? '☾' : '☀'}</span>
-				<span class="theme-label">{theme === 'light' ? 'Dark' : 'Light'}</span>
-			</button>
-		</div>
-	</header>
+		<span class="msg">{statusMsg}</span>
+	{/if}
+	<div class="engine-toggle" role="group" aria-label="Processing engine">
+		<button
+			type="button"
+			class="engine-btn"
+			class:active={engineMode === 'local'}
+			onclick={() => setEngineMode('local')}
+			title="Run everything 100% locally in your browser (Canvas, WebAudio, ffmpeg.wasm, Whisper, Tesseract)"
+		>
+			Local (Browser)
+		</button>
+		<button
+			type="button"
+			class="engine-btn"
+			class:active={engineMode === 'gpu'}
+			onclick={() => setEngineMode('gpu')}
+			title={pcAvailable
+				? `Offload to ${pcStatusDetail}`
+				: 'PC is currently not available — will fall back to browser if run'}
+		>
+			PC GPU
+		</button>
+	</div>
+	<button
+		type="button"
+		class="status"
+		class:online={pcAvailable}
+		class:offline={!pcAvailable}
+		onclick={pollBackendStatus}
+		title="{pcStatusDetail} — click to re-check PC availability"
+	>
+		<span class="dot"></span>
+		<span>PC: {pcAvailable ? 'Available' : 'Not Available'}</span>
+		<span class="pc-refresh" class:spin={checkingPc} aria-hidden="true">↻</span>
+	</button>
+</SiteBar>
+
+<div class="wrap">
+	<section class="intro">
+		<p class="b-kicker">Photos · PDFs · video · audio</p>
+		<h1 class="intro-title">Convert anything, <em class="b-grad">right in your browser.</em></h1>
+		<p class="intro-sub">Resize, re-encode, transcribe, or OCR without uploading a thing. Flip to PC GPU when my desktop is online for the heavy lifting.</p>
+	</section>
 
 	<div class="pc-banner" class:online={pcAvailable} class:warn={engineMode === 'gpu' && !pcAvailable}>
 		<span class="pc-banner-left">
@@ -1762,23 +1748,23 @@
 	<div class="mode-bar">
 		<div class="tabs">
 			<button type="button" class:active={activeTab === 'photo'} onclick={() => (activeTab = 'photo')}>
-				photo / pdf
+				Photo & PDF
 			</button>
 			<button type="button" class:active={activeTab === 'video'} onclick={() => (activeTab = 'video')}>
-				video
+				Video
 			</button>
 			<button type="button" class:active={activeTab === 'audio'} onclick={() => (activeTab = 'audio')}>
-				audio
+				Audio
 			</button>
 		</div>
 
 		<div class="quick-actions">
 			<button type="button" class="btn" class:rec={isRecordingAudio} onclick={toggleAudioRecord}>
-				{isRecordingAudio ? `stop mic (${recSeconds}s)` : 'rec mic'}
+				{isRecordingAudio ? `Stop mic (${recSeconds}s)` : 'Record mic'}
 			</button>
-			<button type="button" class="btn" onclick={() => fileInputEl?.click()}>select files</button>
+			<button type="button" class="btn" onclick={() => fileInputEl?.click()}>Select files</button>
 			<button type="button" class="btn accent" disabled={processing || !currentFile} onclick={runConversion}>
-				{processing ? 'working...' : `convert${filesQueue.length > 1 ? ` (${filesQueue.length})` : ''}`}
+				{processing ? 'Working…' : `Convert${filesQueue.length > 1 ? ` (${filesQueue.length})` : ''}`}
 			</button>
 		</div>
 	</div>
@@ -1827,8 +1813,8 @@
 				onkeydown={(e) => e.key === 'Enter' && fileInputEl?.click()}
 			>
 				{currentFile
-					? 'drop / click / paste (ctrl+v) to replace files'
-					: 'drop photo, pdf, video, or audio · click to browse · paste (ctrl+v)'}
+					? 'Drop, click, or paste (Ctrl+V) to replace files'
+					: 'Drop a photo, PDF, video, or audio file · click to browse · or paste (Ctrl+V)'}
 			</div>
 
 			{#if currentFile && (previewUrl || pdfLoadingPreview)}
@@ -2472,46 +2458,15 @@
 		max-width: 68rem;
 		margin: 1.25rem auto 3rem auto;
 		padding: 0 1rem;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.82rem;
 		color: var(--mp-text);
 		display: flex;
 		flex-direction: column;
 		gap: 0.75rem;
 	}
-
-	.topbar {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		padding-bottom: 0.55rem;
-		border-bottom: 1px solid var(--mp-border);
-	}
-
-	.left,
-	.right {
-		display: flex;
-		align-items: center;
-		gap: 0.55rem;
-		flex-wrap: wrap;
-	}
-
-	.brand {
-		color: var(--mp-text-muted);
-		text-decoration: none;
-		transition: color 0.14s ease;
-	}
-	.brand:hover {
-		color: var(--mp-text);
-	}
 	.sep {
 		color: var(--mp-text-faint);
-	}
-	.current {
-		color: var(--mp-text);
-		font-weight: 600;
 	}
 	.msg {
 		color: var(--mp-green);
@@ -2523,16 +2478,16 @@
 		align-items: center;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		padding: 2px;
 		gap: 2px;
 	}
 	.engine-btn {
 		background: transparent;
 		border: none;
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.2rem 0.55rem;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.73rem;
 		color: var(--mp-text-muted);
 		cursor: pointer;
@@ -2555,8 +2510,8 @@
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
 		padding: 0.2rem 0.55rem;
-		border-radius: 4px;
-		font-family: var(--mono-font);
+		border-radius: var(--r-sm);
+		font-family: var(--ui-font);
 		font-size: 0.74rem;
 		cursor: pointer;
 	}
@@ -2605,7 +2560,7 @@
 		padding: 0.4rem 0.65rem;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		font-size: 0.74rem;
 	}
 	.pc-banner.warn {
@@ -2630,13 +2585,13 @@
 		padding: 0.35rem 0.65rem;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 	}
 	.progress-track {
 		flex: 1;
 		height: 7px;
 		background: var(--mp-bg);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		overflow: hidden;
 	}
 	.progress-fill {
@@ -2648,34 +2603,6 @@
 		font-size: 0.72rem;
 		color: var(--mp-text-muted);
 		white-space: nowrap;
-	}
-
-	.theme-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.35rem;
-		min-width: 4.5rem;
-		background: var(--mp-bg-elevated);
-		color: var(--mp-text-body);
-		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
-		padding: 0.2rem 0.55rem;
-		font-family: var(--mono-font);
-		font-size: 0.75rem;
-		font-weight: 500;
-		cursor: pointer;
-		transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-	}
-	.theme-btn:hover {
-		background: var(--mp-bg-subtle);
-		color: var(--mp-text);
-		border-color: var(--mp-accent);
-	}
-	.theme-icon {
-		color: var(--mp-accent);
-		font-size: 0.85rem;
-		line-height: 1;
 	}
 
 	.mode-bar {
@@ -2694,9 +2621,9 @@
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text-muted);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.35rem 0.85rem;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.8rem;
 		cursor: pointer;
 		transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
@@ -2731,7 +2658,7 @@
 	.panel {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.75rem;
 		display: flex;
 		flex-direction: column;
@@ -2752,7 +2679,7 @@
 	.dropzone {
 		border: 1px dashed var(--mp-border-strong);
 		background: var(--mp-bg);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 1.6rem 0.75rem;
 		text-align: center;
 		color: var(--mp-text-muted);
@@ -2773,7 +2700,7 @@
 	.stage {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.5rem;
 		display: flex;
 		flex-direction: column;
@@ -2799,7 +2726,7 @@
 	.waveform {
 		width: 100%;
 		height: 72px;
-		border-radius: 3px;
+		border-radius: 6px;
 		border: 1px solid var(--mp-border);
 	}
 	.stage-audio {
@@ -2828,9 +2755,9 @@
 		background: var(--mp-bg);
 		color: var(--mp-text-muted);
 		border: 1px solid var(--mp-border);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.2rem 0.5rem;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.73rem;
 		white-space: nowrap;
 		cursor: pointer;
@@ -2867,7 +2794,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.3rem 0.5rem;
 		font-family: var(--mono-font);
 		font-size: 0.78rem;
@@ -2919,9 +2846,9 @@
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.35rem 0.7rem;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.78rem;
 		cursor: pointer;
 		transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -2954,9 +2881,9 @@
 		background: var(--mp-bg);
 		color: var(--mp-text-body);
 		border: 1px solid var(--mp-border);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.2rem 0.45rem;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		cursor: pointer;
 		text-decoration: none;
@@ -2977,7 +2904,7 @@
 		background: none;
 		border: none;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.74rem;
 		cursor: pointer;
 		padding: 0;
@@ -3026,7 +2953,7 @@
 	.tag {
 		font-size: 0.7rem;
 		padding: 0.05rem 0.38rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text-muted);
 	}
@@ -3038,5 +2965,139 @@
 		margin-left: auto;
 		color: var(--mp-text-muted);
 		font-size: 0.73rem;
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.wrap {
+		max-width: 74rem;
+		margin: 0 auto 4rem;
+		padding: 0 var(--gutter);
+		font-size: 0.9rem;
+		gap: 1rem;
+	}
+	.intro {
+		padding: 1.5rem 0 0.5rem;
+	}
+	.intro-title {
+		margin: 0.5rem 0 0.6rem;
+		font-family: var(--serif);
+		font-weight: 400;
+		font-size: clamp(2.2rem, 5vw, 3.6rem);
+		line-height: 1;
+		letter-spacing: -0.02em;
+	}
+	.intro-sub {
+		margin: 0;
+		max-width: 44rem;
+		color: var(--body);
+		font-size: 1.02rem;
+		line-height: 1.55;
+	}
+	.engine-toggle,
+	.tabs {
+		padding: 0.25rem;
+		gap: 0.2rem;
+		border: none;
+		border-radius: 999px;
+		background: var(--card);
+	}
+	.engine-btn,
+	.tabs button {
+		border: none;
+		border-radius: 999px;
+		padding: 0.4rem 0.9rem;
+		background: transparent;
+		color: var(--body);
+		font-size: 0.85rem;
+	}
+	.engine-btn.active,
+	.tabs button.active {
+		background: var(--grad);
+		color: #fff;
+		border: none;
+	}
+	:global([data-theme='dark']) .engine-btn.active,
+	:global([data-theme='dark']) .tabs button.active {
+		color: #1a1320;
+	}
+	.status {
+		border: none;
+		border-radius: 999px;
+		padding: 0.4rem 0.8rem;
+		background: var(--card);
+	}
+	.pc-banner {
+		border: none;
+		border-radius: 18px;
+		background: var(--card);
+	}
+	.panel {
+		border: none;
+		border-radius: 24px;
+		background: var(--card);
+		padding: 1.1rem 1.2rem;
+		gap: 0.8rem;
+	}
+	.panel-head {
+		font-size: 0.72rem;
+		letter-spacing: 0.14em;
+		color: var(--soft);
+	}
+	.dropzone {
+		border: 2px dashed color-mix(in srgb, var(--hot-2) 35%, transparent);
+		background: var(--t2);
+		border-radius: 18px;
+		padding: 2.4rem 1rem;
+		font-size: 0.95rem;
+		color: var(--body);
+	}
+	.dropzone:hover,
+	.dropzone.drag {
+		border-color: var(--hot);
+		color: var(--ink);
+		background: var(--t1);
+	}
+	.btn {
+		border: none;
+		border-radius: 999px;
+		padding: 0.55rem 1.05rem;
+		background: var(--card);
+		font-size: 0.85rem;
+		font-weight: 600;
+	}
+	.btn:hover {
+		background: var(--t2);
+	}
+	.btn.accent {
+		background: var(--grad);
+		color: #fff;
+		border: none;
+	}
+	:global([data-theme='dark']) .btn.accent {
+		color: #1a1320;
+	}
+	.btn.accent:hover {
+		background: var(--grad);
+		filter: brightness(1.06);
+	}
+	.btn.rec {
+		background: var(--t1);
+	}
+	select,
+	input[type='text'],
+	input[type='number'],
+	.input {
+		font-family: var(--sans);
+		font-size: 0.85rem;
+		border-radius: 10px;
+		padding: 0.45rem 0.6rem;
+		background: var(--card-solid);
+	}
+	input[type='range'],
+	.chk input {
+		accent-color: var(--hot);
+	}
+	.progress-fill {
+		background: var(--grad);
 	}
 </style>

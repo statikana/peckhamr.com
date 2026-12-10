@@ -137,7 +137,7 @@
 	.card-panel {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 1.1rem;
 		display: flex;
 		flex-direction: column;
@@ -161,7 +161,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.65rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -170,7 +170,7 @@
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		border: 1px solid var(--mp-btn-bg);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.48rem 0.9rem;
 		font-family: inherit;
 		font-size: 0.82rem;
@@ -181,7 +181,7 @@
 		background: var(--mp-bg);
 		color: var(--mp-text);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		padding: 0.42rem 0.75rem;
 		font-family: inherit;
 		font-size: 0.78rem;
@@ -201,7 +201,7 @@
 		padding: 0.6rem 0.75rem;
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 	}
 	.lobby-row-right {
 		display: flex;
@@ -215,7 +215,7 @@
 		color: var(--mp-accent);
 		border: 1px solid var(--mp-border-strong);
 		padding: 0.18rem 0.5rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		margin-right: 0.5rem;
 	}
 	.status-tag {
@@ -223,5 +223,19 @@
 		font-size: 0.7rem;
 		color: var(--mp-text-muted);
 		text-transform: uppercase;
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.card-panel h2 {
+		font-family: var(--serif);
+		font-weight: 400;
+		font-size: 1.75rem;
+		line-height: 1.05;
+		letter-spacing: -0.01em;
+	}
+	.card-panel {
+		border: none;
+		border-radius: 28px;
+		background: var(--card);
 	}
 </style>

@@ -484,7 +484,7 @@
 		flex-direction: column;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		overflow: hidden;
 		color: var(--mp-text);
 	}
@@ -511,7 +511,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 0.3rem;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.7rem;
 		padding: 0.14rem 0.48rem;
 		border-radius: 99px;
@@ -548,7 +548,7 @@
 	}
 	.dropzone {
 		border: 1.5px dashed var(--mp-border-strong);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		padding: 1.15rem 1rem;
 		text-align: center;
 		background: var(--mp-bg);
@@ -580,22 +580,22 @@
 	}
 	.btn-primary {
 		padding: 0.5rem 0.95rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: none;
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.8rem;
 		font-weight: 700;
 		cursor: pointer;
 	}
 	.btn-sec {
 		padding: 0.5rem 0.9rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.8rem;
 		cursor: pointer;
 	}
@@ -604,7 +604,7 @@
 		flex-direction: column;
 		gap: 0.6rem;
 		padding: 0.75rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
 	}
@@ -624,11 +624,11 @@
 	}
 	.opt-row select {
 		padding: 0.3rem 0.5rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 	}
 	.chk {
@@ -641,7 +641,7 @@
 	.cap-input {
 		flex: 1;
 		padding: 0.45rem 0.65rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
@@ -649,11 +649,11 @@
 	}
 	.btn-voice {
 		padding: 0.45rem 0.75rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.75rem;
 		cursor: pointer;
 		flex-shrink: 0;
@@ -664,10 +664,10 @@
 	}
 	.status {
 		padding: 0.45rem 0.7rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		color: var(--mp-green);
 	}
@@ -683,7 +683,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.75rem;
 		color: var(--mp-text-muted);
 	}
@@ -691,7 +691,7 @@
 		background: transparent;
 		border: none;
 		color: var(--mp-cyan);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.74rem;
 		cursor: pointer;
 	}
@@ -712,7 +712,7 @@
 		gap: 0.6rem;
 		flex-wrap: wrap;
 		padding: 0.55rem 0.7rem;
-		border-radius: 6px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
 	}
@@ -731,7 +731,7 @@
 		font-size: 0.84rem;
 	}
 	.q-meta {
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.7rem;
 		color: var(--mp-text-faint);
 		display: flex;
@@ -743,10 +743,10 @@
 	}
 	.st-pill,
 	.badge-pill {
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.66rem;
 		padding: 0.08rem 0.38rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text-muted);
 	}
@@ -767,11 +767,11 @@
 	}
 	.mini-btn {
 		padding: 0.25rem 0.55rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg-elevated);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		text-decoration: none;
 		cursor: pointer;

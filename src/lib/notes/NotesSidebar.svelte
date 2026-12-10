@@ -437,10 +437,10 @@
 		gap: 0.4rem;
 		background: transparent;
 		border: 1px solid transparent;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.16rem 0.35rem;
 		color: var(--mp-text);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		font-weight: 700;
 		cursor: pointer;
@@ -468,9 +468,9 @@
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
 		color: var(--mp-text-muted);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.14rem 0.42rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.7rem;
 		cursor: pointer;
 	}
@@ -492,9 +492,9 @@
 		padding: 0.28rem 0.5rem;
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.68rem;
 		cursor: pointer;
 		text-align: left;
@@ -531,7 +531,7 @@
 	.sync-lock-tag {
 		font-size: 0.62rem;
 		padding: 0.04rem 0.3rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: var(--mp-bg-subtle);
 		color: var(--mp-text-faint);
 		text-transform: uppercase;
@@ -552,10 +552,10 @@
 		min-width: 0;
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.28rem 0.48rem;
 		color: var(--mp-text);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		outline: none;
 	}
@@ -566,10 +566,10 @@
 	.sidebar-sort-select {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.25rem 0.3rem;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.69rem;
 	}
 
@@ -582,10 +582,10 @@
 	.kind-pill {
 		background: transparent;
 		border: 1px solid var(--mp-border);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.1rem 0.38rem;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.66rem;
 		cursor: pointer;
 	}
@@ -603,8 +603,8 @@
 		padding: 0.2rem 0.45rem;
 		background: var(--mp-bg-subtle);
 		border: 1px solid var(--mp-purple);
-		border-radius: 3px;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		border-radius: 6px;
+		font-family: var(--ui-font);
 		font-size: 0.69rem;
 		color: var(--mp-purple);
 	}
@@ -630,11 +630,11 @@
 		background: transparent;
 		border: none;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.68rem;
 		cursor: pointer;
 		padding: 0.1rem 0.25rem;
-		border-radius: 3px;
+		border-radius: 6px;
 	}
 	.tray-toggle:hover,
 	.tray-toggle.active {
@@ -666,7 +666,7 @@
 		text-align: left;
 		background: transparent;
 		border: none;
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.26rem 0.4rem;
 		cursor: pointer;
 		color: var(--mp-text-body);
@@ -686,7 +686,7 @@
 	}
 
 	.tray-note-meta {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.64rem;
 		color: var(--mp-text-faint);
 	}
@@ -694,9 +694,9 @@
 	.tag-chip {
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border);
-		border-radius: 3px;
+		border-radius: 6px;
 		padding: 0.1rem 0.35rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.66rem;
 		color: var(--mp-purple);
 		cursor: pointer;
@@ -724,9 +724,9 @@
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border-strong);
 		color: var(--mp-red);
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		padding: 0.25rem 0.55rem;
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		cursor: pointer;
 	}
@@ -756,7 +756,7 @@
 		background: transparent;
 		border: none;
 		color: var(--mp-text);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.75rem;
 		cursor: pointer;
 		text-align: left;
@@ -780,7 +780,7 @@
 	.course-dot {
 		width: 7px;
 		height: 7px;
-		border-radius: 2px;
+		border-radius: 6px;
 		flex-shrink: 0;
 		background: var(--mp-text-faint);
 	}
@@ -854,7 +854,7 @@
 		background: transparent;
 		border: none;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.69rem;
 		font-weight: 600;
 		cursor: pointer;
@@ -951,7 +951,7 @@
 	}
 
 	.note-item-sub {
-		font-family: var(--mono-font, ui-monospace, monospace);
+		font-family: var(--ui-font);
 		font-size: 0.64rem;
 		color: var(--mp-text-faint);
 		overflow: hidden;
@@ -972,5 +972,15 @@
 		.sidebar-left.open {
 			transform: translateX(0);
 		}
+	}
+
+	/* ---------------- Bloom ---------------- */
+	.sidebar-left {
+		border: none;
+		border-radius: 24px;
+		background: var(--card);
+	}
+	.sidebar-top {
+		border-bottom-color: var(--line);
 	}
 </style>

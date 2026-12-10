@@ -380,7 +380,7 @@
 		flex-direction: column;
 		background: var(--mp-bg-elevated);
 		border: 1px solid var(--mp-border-strong);
-		border-radius: 8px;
+		border-radius: var(--r-md);
 		overflow: hidden;
 		color: var(--mp-text);
 	}
@@ -415,7 +415,7 @@
 		border: none;
 		border-bottom: 2px solid transparent;
 		color: var(--mp-text-muted);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.76rem;
 		font-weight: 600;
 		cursor: pointer;
@@ -427,7 +427,7 @@
 	.banner {
 		margin: 0.75rem 1.1rem 0;
 		padding: 0.55rem 0.75rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		font-size: 0.8rem;
 	}
 	.banner.ok {
@@ -449,7 +449,7 @@
 	}
 	h3 {
 		margin: 0;
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.78rem;
 		color: var(--mp-text-muted);
 		text-transform: uppercase;
@@ -470,11 +470,11 @@
 		flex: 1;
 		min-width: 140px;
 		padding: 0.5rem 0.7rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.82rem;
 	}
 	.inp.sm {
@@ -489,32 +489,32 @@
 	}
 	.btn-primary {
 		padding: 0.5rem 0.9rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: none;
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.8rem;
 		font-weight: 600;
 		cursor: pointer;
 	}
 	.btn-ghost {
 		padding: 0.45rem 0.85rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		border: 1px solid var(--mp-border-strong);
 		background: var(--mp-bg);
 		color: var(--mp-text);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.78rem;
 		cursor: pointer;
 	}
 	.btn-danger-sm {
 		padding: 0.3rem 0.6rem;
-		border-radius: 4px;
+		border-radius: var(--r-sm);
 		border: 1px solid color-mix(in srgb, var(--mp-red) 45%, transparent);
 		background: transparent;
 		color: var(--mp-red);
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.72rem;
 		cursor: pointer;
 	}
@@ -532,7 +532,7 @@
 		justify-content: space-between;
 		gap: 0.6rem;
 		padding: 0.5rem 0.7rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
 		font-size: 0.8rem;
@@ -545,10 +545,10 @@
 		min-width: 0;
 	}
 	.pill {
-		font-family: var(--mono-font);
+		font-family: var(--ui-font);
 		font-size: 0.68rem;
 		padding: 0.1rem 0.4rem;
-		border-radius: 3px;
+		border-radius: 6px;
 		background: var(--mp-bg-subtle);
 		border: 1px solid var(--mp-border-strong);
 		color: var(--mp-text-muted);
@@ -571,7 +571,7 @@
 		flex-direction: column;
 		gap: 0.25rem;
 		padding: 0.6rem 0.75rem;
-		border-radius: 5px;
+		border-radius: var(--r-sm);
 		background: color-mix(in srgb, var(--mp-yellow) 12%, transparent);
 		border: 1px solid color-mix(in srgb, var(--mp-yellow) 45%, transparent);
 		font-size: 0.78rem;
