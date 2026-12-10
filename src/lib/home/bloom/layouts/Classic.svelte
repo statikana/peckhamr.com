@@ -22,7 +22,7 @@
 		</h1>
 		<div class="hero-foot">
 			<p class="statement">
-				Computer engineer at the <strong>University of Michigan</strong>, <em class="b-serif b-grad">animating</em> hardware and <em class="b-serif b-grad">building</em> tools
+				Computer engineer at the <strong>University of Michigan</strong>, <em class="b-serif b-grad">animating</em> hardware and <em class="b-serif b-grad">building</em> tools.
 			</p>
 			<div class="ctas">
 				<a class="b-btn solid" href={profile.resume}>Read my résumé <span aria-hidden="true">→</span></a>

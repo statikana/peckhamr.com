@@ -1,0 +1,1 @@
+git add . && git commit -m "$@" && npx wranger types && npx wranger deploy
