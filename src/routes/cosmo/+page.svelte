@@ -237,14 +237,66 @@
 		syncMobile();
 		mq.addEventListener('change', syncMobile);
 
+		document.addEventListener('paste', onPaste);
+
 		const poll = setInterval(() => {
 			if (isOwner && !uploading) void loadDrive(true);
 		}, 12000);
 		return () => {
 			clearInterval(poll);
 			mq.removeEventListener('change', syncMobile);
+			document.removeEventListener('paste', onPaste);
 		};
 	});
+
+	// ---- Image paste: Ctrl/⌘+V anywhere, or "Paste image" (async Clipboard API) ----
+	const canReadClipboard =
+		typeof navigator !== 'undefined' && typeof navigator.clipboard?.read === 'function';
+
+	/** Clipboard images arrive as "image.png"; give them a sortable, unique name. */
+	function pastedFile(blob: Blob, originalName = ''): File {
+		const generic = !originalName || /^image\.(png|jpe?g|gif|webp|bmp)$/i.test(originalName);
+		if (!generic && blob instanceof File) return blob;
+		const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\+.*$/, '');
+		const d = new Date();
+		const p = (n: number) => String(n).padStart(2, '0');
+		const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
+		return new File([blob], `Pasted ${stamp}.${ext}`, { type: blob.type });
+	}
+
+	function isEditableTarget(t: EventTarget | null): boolean {
+		const el = t as HTMLElement | null;
+		return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+	}
+
+	function onPaste(e: ClipboardEvent) {
+		if (!isOwner || uploading || !e.clipboardData) return;
+		const files = Array.from(e.clipboardData.files);
+		if (files.length === 0) return;
+		// In a text box, let plain-text pastes through; only take over when there's no text.
+		if (isEditableTarget(e.target) && e.clipboardData.getData('text/plain')) return;
+		e.preventDefault();
+		void uploadFiles(files.map((f) => pastedFile(f, f.name)));
+	}
+
+	async function pasteImageFromClipboard() {
+		sheet = '';
+		try {
+			const items = await navigator.clipboard.read();
+			const files: File[] = [];
+			for (const item of items) {
+				const type = item.types.find((t) => t.startsWith('image/'));
+				if (type) files.push(pastedFile(await item.getType(type)));
+			}
+			if (files.length === 0) {
+				showToast('No image on the clipboard', 'info');
+				return;
+			}
+			await uploadFiles(files);
+		} catch {
+			showToast('Clipboard access was blocked — try long-press → Paste in a text box', 'err');
+		}
+	}
 
 	function switchView(nextView: typeof view) {
 		view = nextView;
@@ -822,7 +874,7 @@
 							{:else if searchQuery.trim()}
 								No files or folders match "{searchQuery.trim()}".
 							{:else}
-								Drop files anywhere here or click <strong>+ Upload Files</strong> to store in Cloudflare R2.
+								Drop files anywhere here, paste an image (Ctrl/⌘+V), or click <strong>+ Upload Files</strong> to store in Cloudflare R2.
 							{/if}
 						</p>
 						{#if view === 'drive' && !searchQuery.trim()}
@@ -1403,6 +1455,9 @@
 				>
 					Upload files
 				</button>
+				{#if canReadClipboard}
+					<button type="button" onclick={pasteImageFromClipboard}>Paste image</button>
+				{/if}
 				<button
 					type="button"
 					onclick={() => {
