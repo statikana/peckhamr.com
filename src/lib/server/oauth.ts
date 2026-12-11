@@ -5,7 +5,8 @@ import {
 	isHttpsRequest,
 	parseCookies,
 	randomHex,
-	sanitizeNextPath
+	sanitizeNextPath,
+	timingSafeEqualStr
 } from './cf.ts';
 import { grantMetricsAccess, isMetricsEmailAllowed } from './metrics.ts';
 
@@ -15,19 +16,27 @@ export function buildOAuthCallbackUri(origin: string, provider: OAuthProvider): 
 	return `${origin}/api/auth/callback/${provider}`;
 }
 
+/**
+ * Redirects back to the app with `?auth_error=<code>&auth_reason=<detail>`, which
+ * the global AuthNotice (src/lib/bloom/AuthNotice.svelte) shows on every page.
+ */
 function oauthFailed(
 	error: string,
 	reason?: string,
 	description?: string,
-	nextPath = '/cosmo'
+	nextPath = '/cosmo',
+	secure = ''
 ): Response {
 	console.error(
 		`[auth] ${error}: ${reason || 'no reason given'}${description ? ` (${description})` : ''}`
 	);
-	const params = new URLSearchParams({ error });
-	if (reason) params.set('reason', reason.slice(0, 80));
+	const params = new URLSearchParams({ auth_error: error });
+	if (reason) params.set('auth_reason', reason.slice(0, 80));
 	const sep = nextPath.includes('?') ? '&' : '?';
-	return new Response(null, { status: 302, headers: { Location: `${nextPath}${sep}${params}` } });
+	const headers = new Headers({ Location: `${nextPath}${sep}${params}` });
+	headers.append('Set-Cookie', `magic_oauth_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+	headers.append('Set-Cookie', `peckhamr_oauth_next=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+	return new Response(null, { status: 302, headers });
 }
 
 export function handleOAuthLogin(
@@ -108,6 +117,7 @@ export async function handleOAuthCallback(
 	const { provider } = options;
 	const cookies = parseCookies(request);
 	const nextPath = sanitizeNextPath(cookies.peckhamr_oauth_next, options.defaultNext || '/cosmo');
+	const secure = isHttpsRequest(request) ? '; Secure' : '';
 	const code = url.searchParams.get('code') || '';
 	if (!code) {
 		const providerErr = url.searchParams.get('error') || '';
@@ -115,13 +125,26 @@ export async function handleOAuthCallback(
 			providerErr || 'missing_code',
 			url.searchParams.get('error_description') || undefined,
 			undefined,
-			nextPath
+			nextPath,
+			secure
+		);
+	}
+
+	// CSRF: the provider must echo back the state we set as a cookie at login.
+	const returnedState = url.searchParams.get('state') || '';
+	const expectedState = cookies.magic_oauth_state || '';
+	if (!returnedState || !expectedState || !timingSafeEqualStr(returnedState, expectedState)) {
+		return oauthFailed(
+			'state_mismatch',
+			expectedState ? 'state did not match' : 'login cookie missing or expired',
+			undefined,
+			nextPath,
+			secure
 		);
 	}
 
 	const redirectUri = options.redirectUri || buildOAuthCallbackUri(url.origin, provider);
 	const ua = request.headers.get('user-agent') || '';
-	const secure = isHttpsRequest(request) ? '; Secure' : '';
 
 	try {
 		let token = '';
@@ -149,7 +172,8 @@ export async function handleOAuthCallback(
 					'google_token_failed',
 					tokenData.error,
 					tokenData.error_description,
-					nextPath
+					nextPath,
+					secure
 				);
 			}
 
@@ -213,7 +237,8 @@ export async function handleOAuthCallback(
 					'github_token_failed',
 					tokenData.error,
 					tokenData.error_description,
-					nextPath
+					nextPath,
+					secure
 				);
 			}
 
@@ -288,7 +313,8 @@ export async function handleOAuthCallback(
 			'oauth_exception',
 			err instanceof Error ? err.message : String(err),
 			undefined,
-			nextPath
+			nextPath,
+			secure
 		);
 	}
 }

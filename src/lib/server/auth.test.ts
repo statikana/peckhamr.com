@@ -13,7 +13,7 @@ import {
 	startDevicePair,
 	upsertOAuthIdentity
 } from './auth.ts';
-import { buildOAuthCallbackUri, handleOAuthLogin } from './oauth.ts';
+import { buildOAuthCallbackUri, handleOAuthCallback, handleOAuthLogin } from './oauth.ts';
 import { createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
 
 describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens)', () => {
@@ -186,5 +186,66 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		assert.equal(ghRes.status, 302);
 		const ghLoc = new URL(ghRes.headers.get('Location') || '');
 		assert.equal(ghLoc.searchParams.get('redirect_uri'), 'https://peckhamr.com/api/auth/callback/github');
+	});
+
+	describe('OAuth callback failures', () => {
+		const cbPlatform = {
+			env: { GOOGLE_CLIENT_ID: 'gid_test', GITHUB_CLIENT_ID: 'ghid_test' } as unknown as Env
+		} as App.Platform;
+
+		function callback(query: string, cookie = ''): Promise<Response> {
+			const url = new URL(`https://peckhamr.com/api/auth/callback/github?${query}`);
+			const req = new Request(url, { headers: cookie ? { cookie } : {} });
+			return handleOAuthCallback(url, req, cbPlatform, { provider: 'github', defaultNext: '/cosmo' });
+		}
+
+		function failure(res: Response) {
+			assert.equal(res.status, 302);
+			const loc = new URL(res.headers.get('Location') || '', 'https://peckhamr.com');
+			return {
+				path: loc.pathname,
+				code: loc.searchParams.get('auth_error'),
+				reason: loc.searchParams.get('auth_reason')
+			};
+		}
+
+		it('reports provider errors as ?auth_error= so AuthNotice shows them', async () => {
+			const f = failure(
+				await callback('error=access_denied&error_description=The+user+denied', 'peckhamr_oauth_next=%2Fnotes')
+			);
+			assert.deepEqual(f, { path: '/notes', code: 'access_denied', reason: 'The user denied' });
+		});
+
+		it('rejects a callback whose state does not match the login cookie', async () => {
+			const noCookie = failure(await callback('code=abc&state=s1'));
+			assert.equal(noCookie.code, 'state_mismatch');
+
+			const wrong = failure(await callback('code=abc&state=s1', 'magic_oauth_state=s2'));
+			assert.equal(wrong.code, 'state_mismatch');
+		});
+	});
+
+	it('refuses Magic dev_login outside localhost so nobody can mint an owner session', async () => {
+		const { POST } = await import('../../routes/magic/api/auth/+server.ts');
+		const devLogin = (origin: string) => {
+			const url = new URL(`${origin}/magic/api/auth`);
+			const request = new Request(url, {
+				method: 'POST',
+				body: JSON.stringify({
+					action: 'dev_login',
+					provider: 'google',
+					providerId: 'google-dev-test-1',
+					email: 'owner@example.com'
+				})
+			});
+			return (POST as unknown as (e: unknown) => Promise<Response>)({ request, url, platform });
+		};
+
+		const prod = await devLogin('https://peckhamr.com');
+		assert.equal(prod.status, 403);
+		assert.equal(prod.headers.get('set-cookie'), null);
+
+		const local = await devLogin('http://localhost:5173');
+		assert.equal(local.status, 200);
 	});
 });

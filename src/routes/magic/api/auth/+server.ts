@@ -8,6 +8,7 @@ import {
 	jsonResponse,
 	upsertUserAndCreateSession
 } from '../../../../lib/magic/db.ts';
+import { isLocalDevHost } from '../../../../lib/apps.ts';
 import { buildSessionCookies, clearSessionCookies } from '../../../../lib/server/cf.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../../lib/server/oauth.ts';
 
@@ -50,7 +51,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	return jsonResponse({ ok: false, error: `Unknown auth action: ${action}` }, 400);
 };
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request, url, platform }) => {
 	const body = (await request.json()) as Record<string, any>;
 	const action = String(body.action || '');
 	const ua = request.headers.get('user-agent') || '';
@@ -91,6 +92,11 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	if (action === 'dev_login') {
+		// Dev logins mint real sessions for arbitrary Google/GitHub IDs and emails,
+		// which would let anyone claim the owner account. Local dev hosts only.
+		if (!isLocalDevHost(url.host)) {
+			return jsonResponse({ ok: false, error: 'Dev login is only available on localhost.' }, 403);
+		}
 		const provider =
 			body.provider === 'google' || body.provider === 'github' ? body.provider : 'dev';
 		const username = String(body.username || 'Jace Beleren').trim().slice(0, 32);
