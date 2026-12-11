@@ -86,7 +86,18 @@
 	let toast = $state('');
 	let toastKind = $state<'ok' | 'err' | 'info'>('info');
 	let theme = $state<'light' | 'dark'>('light');
-	let mobileNavOpen = $state(false);
+	// Phones: bottom tabs, list-only layout, one ⋯ action sheet per item.
+	let isMobile = $state(false);
+	let menuItem = $state<
+		{ type: 'file'; item: DriveFile } | { type: 'folder'; item: DriveFolder } | null
+	>(null);
+	let sheet = $state<'' | 'new' | 'clip'>('');
+	const effectiveLayout = $derived(isMobile ? 'list' : layout);
+
+	function fromMenu(fn: () => unknown) {
+		menuItem = null;
+		void fn();
+	}
 
 	// Clipboard
 	let clipboardText = $state('');
@@ -221,17 +232,24 @@
 			if (isOwner) await loadDrive();
 		})();
 
+		const mq = window.matchMedia('(max-width: 820px)');
+		const syncMobile = () => (isMobile = mq.matches);
+		syncMobile();
+		mq.addEventListener('change', syncMobile);
+
 		const poll = setInterval(() => {
 			if (isOwner && !uploading) void loadDrive(true);
 		}, 12000);
-		return () => clearInterval(poll);
+		return () => {
+			clearInterval(poll);
+			mq.removeEventListener('change', syncMobile);
+		};
 	});
 
 	function switchView(nextView: typeof view) {
 		view = nextView;
 		searchQuery = '';
 		if (nextView === 'drive') currentFolderId = '';
-		mobileNavOpen = false;
 		void loadDrive();
 	}
 
@@ -591,14 +609,6 @@
 >
 	<SiteBar title="Drive" accent="cosmo" flush sticky>
 		{#if isOwner}
-			<button
-				type="button"
-				class="mobile-menu-btn"
-				onclick={() => (mobileNavOpen = !mobileNavOpen)}
-				aria-label="Toggle drive sidebar"
-			>
-				☰
-			</button>
 			<div class="tb-search">
 				<input
 					type="search"
@@ -609,6 +619,14 @@
 			</div>
 			<button
 				type="button"
+				class="pill-btn show-sm"
+				onclick={() => (sheet = 'clip')}
+				aria-label="Clipboard and storage"
+			>
+				Clipboard
+			</button>
+			<button
+				type="button"
 				class="pill-btn"
 				onclick={() => {
 					accountsModalTab = 'pair';
@@ -616,7 +634,7 @@
 				}}
 				title="Link Google accounts, pair new devices, or manage API tokens"
 			>
-				{authUser?.username || 'Account'} · Devices
+				{#if isMobile}Account{:else}{authUser?.username || 'Account'} · Devices{/if}
 			</button>
 		{/if}
 	</SiteBar>
@@ -633,7 +651,7 @@
 	{:else}
 		<div class="workspace">
 			<!-- Left Drive Sidebar -->
-			<aside class="sidebar" class:open={mobileNavOpen}>
+			<aside class="sidebar">
 				<div class="new-actions">
 					<button type="button" class="btn-upload" onclick={() => fileInputEl?.click()} disabled={uploading}>
 						+ Upload Files
@@ -679,43 +697,13 @@
 					</button>
 				</nav>
 
-				<!-- Storage Meter -->
-				<div class="side-card">
-					<div class="side-card-head">
-						<span>R2 Storage</span>
-						<span>{fmtBytes(storage.used_bytes)} / 10 GB</span>
-					</div>
-					<div class="meter-track">
-						<div class="meter-fill" style="width: {storagePct}%"></div>
-					</div>
-				</div>
-
-				<!-- Cross-Device Shared Clipboard & Laptop Status -->
-				<div class="side-card">
-					<div class="side-card-head">
-						<span>Clipboard</span>
-						<span class="dev-pill" class:online={device.online}>
-							<span class="dot"></span>
-							{device.hostname}
-						</span>
-					</div>
-					<textarea
-						class="clip-area"
-						rows="3"
-						placeholder="Paste text to sync across devices…"
-						bind:value={clipboardText}
-						oninput={() => (clipboardDirty = true)}
-					></textarea>
-					<div class="clip-btns">
-						<button type="button" class="sm-btn primary" onclick={pushClipboard}>Push</button>
-						<button type="button" class="sm-btn" onclick={copyClipboard}>Copy</button>
-					</div>
-				</div>
+				{@render sideCards()}
 
 				<div class="side-foot-links">
 					<a href="/notes">Handwritten note upload moved to /notes →</a>
 				</div>
 			</aside>
+
 
 			<!-- Main Drive Surface -->
 			<main class="content">
@@ -859,6 +847,12 @@
 										<span class="fld-name">{f.name}</span>
 										{#if f.share_token}<span class="shared-dot" title="Shared via link">🔗</span>{/if}
 									</button>
+									<button
+										type="button"
+										class="more-btn"
+										onclick={() => (menuItem = { type: 'folder', item: f })}
+										aria-label="Actions for {f.name}">⋯</button
+									>
 									<div class="card-acts">
 										{#if view === 'trash'}
 											<button type="button" class="act-btn" onclick={() => restoreItem('folder', f.id)}>
@@ -920,7 +914,7 @@
 					<!-- Files -->
 					{#if files.length > 0}
 						<div class="section-label">Files</div>
-						{#if layout === 'grid'}
+						{#if effectiveLayout === 'grid'}
 							<div class="file-grid">
 								{#each files as f (f.id)}
 									<div class="file-card">
@@ -1013,9 +1007,18 @@
 									<div class="list-row">
 										<button type="button" class="lr-main click" onclick={() => openPreview(f)}>
 											<span class="type-tag">{fileIcon(f.mime_type, f.name)}</span>
-											<strong>{f.name}</strong>
+											<span class="lr-text">
+												<strong>{f.name}</strong>
+												<span class="lr-sub">{fmtBytes(f.size_bytes)} · {fmtTime(f.updated_at)}</span>
+											</span>
 											{#if f.share_token}<span title="Shared">🔗</span>{/if}
 										</button>
+										<button
+											type="button"
+											class="more-btn"
+											onclick={() => (menuItem = { type: 'file', item: f })}
+											aria-label="Actions for {f.name}">⋯</button
+										>
 										<div class="lr-meta">
 											<span>{fmtBytes(f.size_bytes)}</span>
 											<span>{fmtTime(f.updated_at)}</span>
@@ -1083,6 +1086,25 @@
 				{/if}
 			</main>
 		</div>
+
+		{#if view !== 'trash' && view !== 'shares'}
+			<button
+				type="button"
+				class="fab"
+				onclick={() => (sheet = 'new')}
+				disabled={uploading}
+				aria-label="Upload or create folder">+</button
+			>
+		{/if}
+
+		<nav class="mnav" aria-label="Drive sections">
+			{#each [['drive', 'Drive'], ['recent', 'Recent'], ['starred', 'Starred'], ['shares', 'Shared'], ['trash', 'Trash']] as const as [v, label]}
+				<button type="button" class:active={view === v} onclick={() => switchView(v)}>
+					{label}
+					{#if v === 'trash' && storage.trash_count > 0}<span class="mnav-dot"></span>{/if}
+				</button>
+			{/each}
+		</nav>
 	{/if}
 
 	{#if dragActive}
@@ -1265,6 +1287,140 @@
 	</div>
 {/if}
 
+{#snippet sideCards()}
+	<!-- Storage Meter -->
+	<div class="side-card">
+		<div class="side-card-head">
+			<span>R2 Storage</span>
+			<span>{fmtBytes(storage.used_bytes)} / 10 GB</span>
+		</div>
+		<div class="meter-track">
+			<div class="meter-fill" style="width: {storagePct}%"></div>
+		</div>
+	</div>
+
+	<!-- Cross-Device Shared Clipboard & Laptop Status -->
+	<div class="side-card">
+		<div class="side-card-head">
+			<span>Clipboard</span>
+			<span class="dev-pill" class:online={device.online}>
+				<span class="dot"></span>
+				{device.hostname}
+			</span>
+		</div>
+		<textarea
+			class="clip-area"
+			rows="3"
+			placeholder="Paste text to sync across devices…"
+			bind:value={clipboardText}
+			oninput={() => (clipboardDirty = true)}
+		></textarea>
+		<div class="clip-btns">
+			<button type="button" class="sm-btn primary" onclick={pushClipboard}>Push</button>
+			<button type="button" class="sm-btn" onclick={copyClipboard}>Copy</button>
+		</div>
+	</div>
+{/snippet}
+
+<!-- Mobile: per-item action sheet -->
+{#if menuItem}
+	{@const m = menuItem}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="sheet-bg" onclick={() => (menuItem = null)}>
+		<div class="sheet" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+			<div class="sheet-title">{m.item.name}</div>
+			{#if view === 'trash'}
+				<button type="button" onclick={() => fromMenu(() => restoreItem(m.type, m.item.id))}>Restore</button>
+				<button
+					type="button"
+					class="danger"
+					onclick={() => fromMenu(() => deleteForever(m.type, m.item.id, m.item.name))}
+				>
+					Delete forever
+				</button>
+			{:else}
+				{#if m.type === 'file'}
+					<button type="button" onclick={() => fromMenu(() => openPreview(m.item))}>Open</button>
+					<a
+						href={`/cosmo/api?action=download&id=${encodeURIComponent(m.item.id)}&download=1`}
+						download={m.item.name}
+						onclick={() => (menuItem = null)}>Download</a
+					>
+				{/if}
+				<button type="button" onclick={() => fromMenu(() => toggleStar(m.type, m.item.id, m.item.starred))}>
+					{m.item.starred ? 'Unstar' : 'Star'}
+				</button>
+				<button
+					type="button"
+					onclick={() => fromMenu(() => openShare(m.type, m.item.id, m.item.name, m.item.share_token))}
+				>
+					Share link
+				</button>
+				<button type="button" onclick={() => fromMenu(() => openRename(m.type, m.item.id, m.item.name))}>
+					Rename
+				</button>
+				<button
+					type="button"
+					onclick={() =>
+						fromMenu(() =>
+							openMove(
+								m.type,
+								m.item.id,
+								m.item.name,
+								m.type === 'file' ? m.item.folder_id : m.item.parent_id
+							)
+						)}
+				>
+					Move
+				</button>
+				<button
+					type="button"
+					class="danger"
+					onclick={() => fromMenu(() => trashItem(m.type, m.item.id, m.item.name))}
+				>
+					Move to Trash
+				</button>
+			{/if}
+			<button type="button" class="cancel" onclick={() => (menuItem = null)}>Cancel</button>
+		</div>
+	</div>
+{/if}
+
+<!-- Mobile: new / clipboard sheets -->
+{#if sheet}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="sheet-bg" onclick={() => (sheet = '')}>
+		<div class="sheet" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+			{#if sheet === 'new'}
+				<button
+					type="button"
+					onclick={() => {
+						sheet = '';
+						fileInputEl?.click();
+					}}
+				>
+					Upload files
+				</button>
+				<button
+					type="button"
+					onclick={() => {
+						sheet = '';
+						newFolderName = '';
+						newFolderModalOpen = true;
+					}}
+				>
+					New folder
+				</button>
+			{:else}
+				{@render sideCards()}
+			{/if}
+			<button type="button" class="cancel" onclick={() => (sheet = '')}>Close</button>
+		</div>
+	</div>
+{/if}
+
 <style>
 	.drive-root {
 		min-height: 100vh;
@@ -1276,15 +1432,6 @@
 	}
 	.sep {
 		color: var(--mp-text-faint);
-	}
-	.mobile-menu-btn {
-		display: none;
-		background: var(--mp-bg);
-		border: 1px solid var(--mp-border-strong);
-		color: var(--mp-text);
-		border-radius: var(--r-sm);
-		padding: 0.25rem 0.5rem;
-		cursor: pointer;
 	}
 	.tb-search {
 		flex: 1;
@@ -2002,31 +2149,6 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	@media (max-width: 820px) {
-		.mobile-menu-btn {
-			display: inline-block;
-		}
-		.hide-sm {
-			display: none;
-		}
-		.sidebar {
-			position: fixed;
-			top: 52px;
-			bottom: 0;
-			left: 0;
-			z-index: 50;
-			transform: translateX(-100%);
-			transition: transform 0.18s ease;
-			box-shadow: 4px 0 24px rgba(0, 0, 0, 0.35);
-		}
-		.sidebar.open {
-			transform: translateX(0);
-		}
-		.content {
-			padding: 0.85rem;
-		}
-	}
-
 	/* ---------------- Bloom ---------------- */
 	.drive-root {
 		background: transparent;
@@ -2117,8 +2239,7 @@
 		padding: 0.5rem 1rem;
 		font-family: var(--sans);
 	}
-	.pill-btn,
-	.mobile-menu-btn {
+	.pill-btn {
 		border: none;
 		border-radius: 999px;
 		background: var(--card);
@@ -2126,5 +2247,237 @@
 	.empty-box,
 	.pair-banner {
 		border-radius: 20px;
+	}
+
+	/* ---------------- Mobile (≤820px): bottom tabs, list rows, ⋯ sheets ---------------- */
+	.show-sm,
+	.more-btn,
+	.lr-sub,
+	.mnav,
+	.fab {
+		display: none;
+	}
+	.lr-text {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.sheet-bg {
+		position: fixed;
+		inset: 0;
+		z-index: 170;
+		background: rgba(12, 11, 14, 0.5);
+		display: flex;
+		align-items: flex-end;
+	}
+	.sheet {
+		width: 100%;
+		max-height: 85vh;
+		overflow: auto;
+		box-sizing: border-box;
+		background: var(--b-bg, var(--mp-bg-elevated));
+		border-radius: 22px 22px 0 0;
+		padding: 0.6rem 1rem calc(1rem + env(safe-area-inset-bottom));
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+	.sheet-title {
+		padding: 0.6rem 0.25rem 0.5rem;
+		font-weight: 700;
+		font-size: 0.95rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--ink, var(--mp-text));
+	}
+	.sheet > button,
+	.sheet > a {
+		display: block;
+		width: 100%;
+		text-align: left;
+		padding: 0.85rem 0.5rem;
+		border: none;
+		border-radius: 12px;
+		background: transparent;
+		color: var(--ink, var(--mp-text));
+		font: 500 1rem var(--sans, var(--ui-font));
+		text-decoration: none;
+		cursor: pointer;
+	}
+	.sheet > button:active,
+	.sheet > a:active {
+		background: var(--t2, var(--mp-bg-hover));
+	}
+	.sheet > .danger {
+		color: var(--mp-red);
+	}
+	.sheet > .cancel {
+		margin-top: 0.35rem;
+		text-align: center;
+		font-weight: 600;
+		background: var(--card, var(--mp-bg-subtle));
+	}
+	.sheet .side-card {
+		margin-bottom: 0.5rem;
+	}
+
+	@media (max-width: 820px) {
+		.show-sm {
+			display: inline-block;
+		}
+		.sidebar,
+		.tb-controls,
+		.card-acts,
+		.lr-meta {
+			display: none;
+		}
+		.workspace {
+			padding: 0 0.75rem;
+		}
+		.content {
+			padding: 0.25rem 0 calc(7rem + env(safe-area-inset-bottom));
+			gap: 0.6rem;
+		}
+		.crumb-title {
+			font-size: 1.45rem;
+		}
+		.crumb-btn {
+			font-size: 0.95rem;
+		}
+		.section-label {
+			display: none;
+		}
+		.folder-grid {
+			grid-template-columns: 1fr;
+			gap: 0.4rem;
+		}
+		.folder-card {
+			flex-direction: row;
+			align-items: center;
+			padding: 0.35rem 0.35rem 0.35rem 0.9rem;
+			border-radius: 16px;
+		}
+		.folder-open {
+			flex: 1;
+			padding: 0.4rem 0;
+		}
+		.list-row {
+			flex-wrap: nowrap;
+			padding: 0.35rem 0.35rem 0.35rem 0.75rem;
+			border-radius: 16px;
+		}
+		.folder-card:hover,
+		.list-row:hover {
+			transform: none;
+			box-shadow: none;
+		}
+		.lr-main {
+			padding: 0.3rem 0;
+		}
+		.lr-sub {
+			display: block;
+			font-family: var(--ui-font);
+			font-size: 0.72rem;
+			font-weight: 400;
+			color: var(--mp-text-faint);
+		}
+		.more-btn {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			flex-shrink: 0;
+			width: 2.6rem;
+			height: 2.6rem;
+			border: none;
+			border-radius: 999px;
+			background: transparent;
+			color: var(--mp-text-muted);
+			font-size: 1.3rem;
+			line-height: 1;
+			cursor: pointer;
+		}
+		.more-btn:active {
+			background: var(--t2, var(--mp-bg-hover));
+		}
+		/* Shares view rows keep their Copy / Revoke buttons. */
+		.table-list .list-row:has(.share-url) {
+			flex-wrap: wrap;
+		}
+		.table-list .list-row:has(.share-url) .lr-meta {
+			display: flex;
+		}
+		.toast {
+			position: fixed;
+			left: 0.75rem;
+			right: 0.75rem;
+			bottom: calc(5rem + env(safe-area-inset-bottom));
+			z-index: 60;
+			box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.4);
+		}
+		.empty-box {
+			padding: 2rem 1rem;
+		}
+		.mnav {
+			display: flex;
+			position: fixed;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			z-index: 40;
+			padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom));
+			background: color-mix(in srgb, var(--b-bg, var(--mp-bg)) 94%, transparent);
+			backdrop-filter: blur(10px);
+			border-top: 1px solid var(--line, var(--mp-border));
+		}
+		.mnav button {
+			flex: 1;
+			position: relative;
+			padding: 0.7rem 0.2rem;
+			border: none;
+			border-radius: 999px;
+			background: transparent;
+			color: var(--mp-text-muted);
+			font: 600 0.78rem var(--sans, var(--ui-font));
+			cursor: pointer;
+		}
+		.mnav button.active {
+			background: var(--t2, var(--mp-bg-subtle));
+			color: var(--ink, var(--mp-text));
+		}
+		.mnav-dot {
+			position: absolute;
+			top: 0.45rem;
+			right: 22%;
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+			background: var(--mp-orange);
+		}
+		.fab {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			position: fixed;
+			right: 1rem;
+			bottom: calc(4.6rem + env(safe-area-inset-bottom));
+			z-index: 45;
+			width: 3.5rem;
+			height: 3.5rem;
+			border: none;
+			border-radius: 999px;
+			background: var(--grad, var(--mp-btn-bg));
+			color: #fff;
+			font-size: 1.8rem;
+			line-height: 1;
+			box-shadow: 0 12px 28px -10px rgba(42, 34, 51, 0.55);
+			cursor: pointer;
+		}
+		:global([data-theme='dark']) .fab {
+			color: #1a1320;
+		}
+		.fab:disabled {
+			opacity: 0.5;
+		}
 	}
 </style>
