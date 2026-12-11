@@ -268,11 +268,54 @@ export async function resolveProxyIdentity(
 	return { user: created.user, bufferedBody, newSessionToken: created.token };
 }
 
+function isProductionHost(hostname: string): boolean {
+	return hostname === 'peckhamr.com' || hostname.endsWith('.peckhamr.com');
+}
+
+/**
+ * Plain http://peckhamr.com was served as-is (no redirect, no HSTS), so a phone
+ * that typed the bare domain stayed on an insecure page and OAuth built an
+ * http:// redirect_uri. Send production hosts to https with a 308 (keeps method).
+ */
+export function buildHttpsRedirect(url: URL, request: Request): Response | null {
+	if (url.protocol !== 'http:' || !isProductionHost(url.hostname)) return null;
+	if ((request.headers.get('x-forwarded-proto') || '').toLowerCase() === 'https') return null;
+	const target = new URL(url.href);
+	target.protocol = 'https:';
+	target.port = '';
+	return new Response(null, { status: 308, headers: { Location: target.toString() } });
+}
+
+/** Tell browsers to always use https for peckhamr.com (1 year). */
+function withHsts(response: Response, url: URL): Response {
+	if (url.protocol !== 'https:' || !isProductionHost(url.hostname)) return response;
+	try {
+		response.headers.set('Strict-Transport-Security', 'max-age=31536000');
+		return response;
+	} catch {
+		// Immutable headers (e.g. a proxied fetch response): copy them.
+		const headers = new Headers(response.headers);
+		headers.set('Strict-Transport-Security', 'max-age=31536000');
+		return new Response(response.body, {
+			status: response.status,
+			statusText: response.statusText,
+			headers
+		});
+	}
+}
+
 export function createHandle(proxyOptions: ProxyOptions = {}): Handle {
 	const logError =
 		proxyOptions.errorLogger ?? ((msg: string, err: unknown) => console.error(msg, err));
 
-	return async ({ event, resolve }) => {
+	return async (input) => withHsts(await handleInner(input), input.event.url);
+
+	async function handleInner({ event, resolve }: Parameters<Handle>[0]): Promise<Response> {
+		const httpsRedirect = buildHttpsRedirect(event.url, event.request);
+		if (httpsRedirect) {
+			return httpsRedirect;
+		}
+
 		const redirectResponse = buildAppSubdomainRedirect(event.url, event.request.method);
 		if (redirectResponse) {
 			return redirectResponse;
@@ -324,7 +367,7 @@ export function createHandle(proxyOptions: ProxyOptions = {}): Handle {
 		}
 
 		return resolve(event);
-	};
+	}
 }
 
 export const handle: Handle = createHandle();

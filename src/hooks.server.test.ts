@@ -127,6 +127,33 @@ describe('legacy subdomain -> path redirects', () => {
 	});
 });
 
+describe('https enforcement', () => {
+	it('redirects http://peckhamr.com to https with 308 and sends HSTS on https', async () => {
+		const resolve = async () => new Response('ok', { status: 200 });
+
+		const res = await handle({ event: makeEvent('http://peckhamr.com/cosmo?x=1', 'GET'), resolve });
+		assert.equal(res.status, 308);
+		assert.equal(res.headers.get('location'), 'https://peckhamr.com/cosmo?x=1');
+
+		const ok = await handle({ event: makeEvent('https://peckhamr.com/cosmo', 'GET'), resolve });
+		assert.equal(ok.status, 200);
+		assert.equal(ok.headers.get('strict-transport-security'), 'max-age=31536000');
+	});
+
+	it('leaves localhost, other hosts, and TLS-terminated proxies alone', async () => {
+		const resolve = async () => new Response('ok', { status: 200 });
+		for (const event of [
+			makeEvent('http://localhost:5173/cosmo', 'GET'),
+			makeEvent('http://desktop.tailnet.ts.net/cosmo', 'GET'),
+			makeEvent('http://peckhamr.com/cosmo', { headers: { 'x-forwarded-proto': 'https' } })
+		]) {
+			const res = await handle({ event, resolve });
+			assert.equal(res.status, 200);
+			assert.equal(res.headers.get('strict-transport-security'), null);
+		}
+	});
+});
+
 describe('Worker Magic API proxy (Part 3)', () => {
 	it('falls through to SvelteKit resolve when MAGIC_MODE is cloudflare, unset, or unknown', async () => {
 		for (const mode of [undefined, '', 'cloudflare', 'unknown-mode']) {
