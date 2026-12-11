@@ -48,7 +48,6 @@ export function handleOAuthLogin(
 	const provider: OAuthProvider =
 		url.searchParams.get('provider') === 'github' ? 'github' : 'google';
 	const next = sanitizeNextPath(url.searchParams.get('next'), defaultNext);
-	const selectAccount = url.searchParams.get('select') === '1';
 	const state = `${Date.now().toString(36)}_${randomHex(8)}`;
 	const redirectUri = buildOAuthCallbackUri(url.origin, provider);
 	const secure = isHttpsRequest(request) ? '; Secure' : '';
@@ -79,9 +78,9 @@ export function handleOAuthLogin(
 		authUrl.searchParams.set('response_type', 'code');
 		authUrl.searchParams.set('scope', 'openid email profile');
 		authUrl.searchParams.set('state', state);
-		if (selectAccount) {
-			authUrl.searchParams.set('prompt', 'select_account');
-		}
+		// Always show Google's account chooser so users can pick (or switch) accounts
+		// instead of being silently signed in with whichever session is active.
+		authUrl.searchParams.set('prompt', 'select_account');
 		headers.set('Location', authUrl.toString());
 		return new Response(null, { status: 302, headers });
 	}

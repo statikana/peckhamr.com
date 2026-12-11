@@ -174,7 +174,7 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 			} as unknown as Env
 		} as App.Platform;
 
-		const gUrl = new URL('https://peckhamr.com/api/auth?action=login&provider=google&next=/cosmo&select=1');
+		const gUrl = new URL('https://peckhamr.com/api/auth?action=login&provider=google&next=/cosmo');
 		const gRes = handleOAuthLogin(gUrl, new Request(gUrl), oauthPlatform, '/cosmo');
 		assert.equal(gRes.status, 302);
 		const gLoc = new URL(gRes.headers.get('Location') || '');
