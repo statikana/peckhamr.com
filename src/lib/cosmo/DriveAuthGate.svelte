@@ -152,10 +152,10 @@
 <div class="gate-shell">
 	<div class="gate-card">
 		<div class="gate-badge">cosmo drive</div>
-		<h1>Personal Cloud Drive</h1>
+		<h1>Sign in</h1>
 		<p class="gate-sub">
-			Sign in with any of your linked Google accounts, GitHub, or pair instantly from another device.
-			Sessions stay active for 90 days.
+			Use a linked Google or GitHub account, or a pairing code from a device that's already signed in.
+			Sessions last 90 days.
 		</p>
 
 		{#if deniedEmail}

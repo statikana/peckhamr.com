@@ -35,7 +35,7 @@
 <section class="auth-hero">
 	<div class="auth-card">
 		<div class="auth-badge-row">
-			<span class="auth-badge">COMMANDER / EDH LIVE ARENA</span>
+			<span class="auth-badge">COMMANDER / EDH</span>
 			<span class="mana-row">
 				<ManaSymbol symbol="W" size={18} />
 				<ManaSymbol symbol="U" size={18} />
@@ -47,9 +47,8 @@
 		</div>
 		<h1>Magic: The Gathering Commander</h1>
 		<p class="auth-sub">
-			Strictly rules-enforced 4-player Commander pods with live Scryfall deck imports,
-			LIFO Stack &amp; priority engine, Commander Tax &amp; 21 combat damage tracking,
-			customizable Host Rule 0 settings, VFX, and live pod chat.
+			Four-player Commander with the rules enforced for you. Import decks from Scryfall,
+			set house rules, and chat with the pod.
 		</p>
 
 		<!-- Guest Quick Join for Private Lobbies -->
@@ -57,7 +56,7 @@
 			<div class="guest-join-head">
 				<strong>Join Private Lobby as Guest</strong>
 				<span class="guest-join-sub"
-					>No account required — enter a display name &amp; invite code</span
+					>No account needed: a display name and the invite code are enough</span
 				>
 			</div>
 			<form

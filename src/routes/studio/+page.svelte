@@ -1749,8 +1749,7 @@
 <div class="wrap">
 	<section class="intro">
 		<p class="b-kicker">Photos · PDFs · video · audio</p>
-		<h1 class="intro-title">Convert anything, <em class="b-grad">right in your browser.</em></h1>
-		<p class="intro-sub">Resize, re-encode, transcribe, or OCR without uploading a thing. Flip to PC GPU when my desktop is online for the heavy lifting.</p>
+		<p class="intro-sub">Convert, trim, OCR and transcribe, in this browser or on my desktop's GPU when it's on.</p>
 	</section>
 
 	<div class="pc-banner" class:online={pcAvailable} class:warn={engineMode === 'gpu' && !pcAvailable}>
@@ -1767,7 +1766,7 @@
 					switch to local
 				</button>
 			{:else if engineMode === 'local'}
-				<span class="muted">Running 100% locally in browser (zero uploads)</span>
+				<span class="muted">Running in this browser</span>
 			{:else}
 				<span class="muted">Using PC GPU / FFmpeg engine</span>
 			{/if}
@@ -3071,22 +3070,14 @@
 		gap: 1rem;
 	}
 	.intro {
-		padding: 1.5rem 0 0.5rem;
-	}
-	.intro-title {
-		margin: 0.5rem 0 0.6rem;
-		font-family: var(--serif);
-		font-weight: 400;
-		font-size: clamp(2.2rem, 5vw, 3.6rem);
-		line-height: 1;
-		letter-spacing: -0.02em;
+		padding: 1rem 0 0.25rem;
 	}
 	.intro-sub {
-		margin: 0;
+		margin: 0.35rem 0 0;
 		max-width: 44rem;
 		color: var(--body);
-		font-size: 1.02rem;
-		line-height: 1.55;
+		font-size: 0.95rem;
+		line-height: 1.5;
 	}
 	.engine-toggle,
 	.tabs {

@@ -242,8 +242,8 @@ let commands = {
     ),
     tools: new Command(
         "tools",
-        "List or launch site tools (courses, notes, media, magic, cosmo)",
-        "tools [courses|notes|media|magic|cosmo]",
+        "List or launch site tools (courses, notes, studio, magic, cosmo)",
+        "tools [courses|notes|studio|magic|cosmo]",
         (args) => {
             const toolMap = {
                 courses: { url: appUrl("courses", "/"), desc: "UMich Course & Degree Planner" },

@@ -238,7 +238,7 @@
 			<div class="mbody">
 				{#if tab === 'pair'}
 					<p class="desc">
-						Sign in another laptop, tablet, or phone instantly without passwords or 2FA.
+						Sign in another laptop, tablet, or phone with a pairing code.
 						On the new device, open <code>/cosmo</code> → <em>Pair with Phone / Laptop</em>, then
 						enter its 6-character code here:
 					</p>

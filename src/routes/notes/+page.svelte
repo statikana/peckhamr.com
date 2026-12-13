@@ -230,17 +230,17 @@
 			title: 'Pass-2 Note Polisher & Verifier (GPU)',
 			category: 'GPU & Vision',
 			gpu: true,
-			desc: 'Runs a 100% local second-pass verification over lecture or handwritten notes using canonical course references.',
+			desc: 'Second pass over lecture or handwritten notes, checked against course references. Runs on the local GPU.',
 			toolNote: 'Auto Suite/Tools/11 - Pass-2 Note Polisher & Verifier.md',
 			outputNote: 'quantum/notes/lecture_2026_11_04.md'
 		},
 		{
 			num: 12,
 			id: 'local_ai',
-			title: 'Local Vault AI Assistant (Multi-Model GPU + 1-Hop Graph + SymPy)',
+			title: 'Vault AI Assistant (local GPU)',
 			category: 'Study & Math',
 			gpu: true,
-			desc: '100% local AI study assistant with 3 local GPU models (Qwen2.5-VL-3B, Qwen2.5-Math-1.5B, DeepSeek-R1-1.5B), 4 generation profiles, 1-hop Topic Hub routing, Hybrid RAG, and SymPy math.',
+			desc: 'Answers questions about the vault with small models on my GPU, pulling in linked topics and checking math with SymPy.',
 			toolNote: 'Auto Suite/Tools/12 - Local Vault AI Assistant.md',
 			outputNote: 'Auto Suite/Reports/Local GPU AI Model & Context Benchmark Report.md'
 		},
