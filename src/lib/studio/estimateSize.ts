@@ -132,3 +132,45 @@ export function formatEstimate(est: SizeEstimate, originalBytes = 0): string {
 	}
 	return `${prefix}${size}`;
 }
+
+export interface QualityMatch {
+	quality: number;
+	bytes: number;
+	/** False when even the lowest quality is still larger than the target. */
+	fits: boolean;
+}
+
+/**
+ * Highest integer quality in [min, max] whose encoded size is at most `targetBytes`
+ * (e.g. the original file's size, for "+0%"). Binary search, so ~7 calls to `sizeAt`.
+ * Size grows with quality, but encoders aren't perfectly monotonic, so the answer is the
+ * best one found by the search rather than a strict guarantee.
+ */
+export async function findQualityForSize(
+	sizeAt: (quality: number) => Promise<number | null>,
+	targetBytes: number,
+	min = 5,
+	max = 100
+): Promise<QualityMatch | null> {
+	const top = await sizeAt(max);
+	if (top === null) return null;
+	if (top <= targetBytes) return { quality: max, bytes: top, fits: true };
+	const bottom = await sizeAt(min);
+	if (bottom === null) return null;
+	if (bottom > targetBytes) return { quality: min, bytes: bottom, fits: false };
+	let lo = min; // known to fit
+	let loBytes = bottom;
+	let hi = max; // known too big
+	while (hi - lo > 1) {
+		const mid = Math.floor((lo + hi) / 2);
+		const b = await sizeAt(mid);
+		if (b === null) return null;
+		if (b <= targetBytes) {
+			lo = mid;
+			loBytes = b;
+		} else {
+			hi = mid;
+		}
+	}
+	return { quality: lo, bytes: loBytes, fits: true };
+}

@@ -18,7 +18,7 @@
 		wrapPngAsIco
 	} from '../../lib/studio/browserEngine';
 	import { buildPdfFromCanvases } from '../../lib/studio/pdf';
-	import { estimateEncodedSize, formatEstimate, type SizeEstimate } from '../../lib/studio/estimateSize';
+	import { estimateEncodedSize, findQualityForSize, formatEstimate, type SizeEstimate } from '../../lib/studio/estimateSize';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
 	type EngineMode = 'local' | 'gpu';
@@ -503,16 +503,63 @@
 	// The adjusted canvas only depends on the non-quality settings; dragging quality just re-encodes.
 	let estCanvas: { key: string; canvas: HTMLCanvasElement } | null = null;
 
-	$effect(() => {
-		const file = currentFile;
-		const fmt = photoFormat;
-		const q = photoQuality;
-		const key = JSON.stringify([
+	function photoSettingsKey(file: File | null): string {
+		return JSON.stringify([
 			file?.name, file?.size, file?.lastModified, photoScalePct, photoMaxDim, photoCustomW, photoCustomH,
 			photoLockAspect, photoRotateDeg, photoFineAngle, photoFlipH, photoFlipV, photoCropAspect,
 			photoBrightness, photoContrast, photoSaturation, photoSharpness, photoBlurPx, photoGrayscale,
 			photoInvert, photoSepia, photoAutocontrast, photoDocScan
 		]);
+	}
+
+	/** The photo with every non-quality setting applied, cached per file + settings. */
+	async function getAdjustedCanvas(file: File, key: string): Promise<HTMLCanvasElement | null> {
+		if (estBitmap?.file !== file) {
+			estCanvas = null;
+			estBitmap = { file, bmp: createImageBitmap(file).catch(() => null) };
+		}
+		const bmp = await estBitmap.bmp;
+		if (!bmp) return null;
+		if (estCanvas?.key !== key) estCanvas = { key, canvas: applyPhotoAdjustmentsToCanvas(bmp, true) };
+		return estCanvas.canvas;
+	}
+
+	let matchingSize = $state(false);
+
+	/** Sets quality to the highest value whose output is no bigger than the original (+0%). */
+	async function matchOriginalSize() {
+		const file = currentFile;
+		if (!file || matchingSize) return;
+		matchingSize = true;
+		try {
+			const canvas = await getAdjustedCanvas(file, photoSettingsKey(file));
+			if (!canvas) throw new Error('could not decode this image');
+			const fmt = photoFormat;
+			const m = await findQualityForSize(
+				async (q) => (await estimateEncodedSize(canvas, canvas.width, canvas.height, canvas.width, canvas.height, fmt, q))?.bytes ?? null,
+				file.size,
+				5,
+				100
+			);
+			if (!m) throw new Error(`no size estimate for ${fmt} in this browser`);
+			photoQuality = m.quality;
+			statusMsg = m.fits
+				? m.quality === 100
+					? 'already no bigger than the original at 100%'
+					: `quality ${m.quality}% keeps it at or under the original size`
+				: 'still bigger than the original at 5%; downscale to shrink it further';
+		} catch (e: any) {
+			statusMsg = e?.message || 'could not match the original size';
+		} finally {
+			matchingSize = false;
+		}
+	}
+
+	$effect(() => {
+		const file = currentFile;
+		const fmt = photoFormat;
+		const q = photoQuality;
+		const key = photoSettingsKey(file);
 		const lossy = fmt === 'jpg' || fmt === 'webp' || fmt === 'avif' || fmt === 'pdf';
 		if (!file || isPdfInput || activeTab !== 'photo' || !lossy) {
 			photoEstimate = null;
@@ -523,18 +570,12 @@
 		photoEstimating = true;
 		const timer = setTimeout(async () => {
 			try {
-				if (estBitmap?.file !== file) {
-					estCanvas = null;
-					estBitmap = { file, bmp: createImageBitmap(file).catch(() => null) };
-				}
-				const bmp = await estBitmap.bmp;
+				const c = await getAdjustedCanvas(file, key);
 				if (gen !== estimateGen) return;
-				if (!bmp) {
+				if (!c) {
 					photoEstimate = null;
 					return;
 				}
-				if (estCanvas?.key !== key) estCanvas = { key, canvas: applyPhotoAdjustmentsToCanvas(bmp, true) };
-				const c = estCanvas.canvas;
 				const est = await estimateEncodedSize(c, c.width, c.height, c.width, c.height, fmt, q);
 				if (gen === estimateGen) photoEstimate = est;
 			} catch {
@@ -647,7 +688,19 @@
 		}
 	}
 
+	// Each tab's "reset" restores every setting on that tab, output format and quality included.
 	function resetPhotoAdjustments() {
+		photoFormat = isPdfInput ? 'png' : 'jpg';
+		photoQuality = 88;
+		photoLockAspect = true;
+		photoStripExif = true;
+		photoTranscribe = false;
+		photoTranscribeHint = '';
+		pdfPageMode = 'all';
+		pdfPageRange = '';
+		pdfDpi = 200;
+		pdfPageLayout = 'fit';
+		pdfMergeQueue = true;
 		photoScalePct = 100;
 		photoMaxDim = 0;
 		photoCustomW = mediaWidth;
@@ -667,6 +720,49 @@
 		photoSepia = false;
 		photoAutocontrast = false;
 		photoDocScan = false;
+	}
+
+	function resetVideoSettings() {
+		videoFormat = 'mp4';
+		videoCodec = 'h264';
+		videoResolution = 'original';
+		videoCustomW = 0;
+		videoCustomH = 0;
+		videoFps = 0;
+		videoCrf = 23;
+		videoTargetMb = 0;
+		videoRotateDeg = 0;
+		videoFlipH = false;
+		videoFlipV = false;
+		videoGrayscale = false;
+		videoTrimStart = '';
+		videoTrimEnd = '';
+		videoSpeed = 1.0;
+		videoMute = false;
+		videoNormalize = false;
+		videoGainDb = 0;
+		videoTranscribe = false;
+		videoBurnSubs = false;
+	}
+
+	function resetAudioSettings() {
+		audioFormat = 'mp3';
+		audioBitrate = '192k';
+		audioSampleRate = 0;
+		audioChannels = 0;
+		audioTrimStart = '';
+		audioTrimEnd = '';
+		audioSpeed = 1.0;
+		audioPitchSemitones = 0;
+		audioGainDb = 0;
+		audioFadeIn = 0;
+		audioFadeOut = 0;
+		audioNormalize = false;
+		audioStripSilence = false;
+		audioVoiceClean = false;
+		audioReverse = false;
+		audioTranscribe = false;
+		audioGuitarTab = false;
 	}
 
 	function formatBytes(bytes: number): string {
@@ -1990,7 +2086,20 @@
 								<b class="q-est dim">estimating…</b>
 							{/if}
 						</span>
-						<input type="range" min="5" max="100" bind:value={photoQuality} />
+						<span class="q-slider">
+							<input type="range" min="5" max="100" bind:value={photoQuality} />
+							{#if photoEstimate || photoEstimating}
+								<button
+									type="button"
+									class="btn-xs q-match"
+									disabled={matchingSize || !currentFile}
+									onclick={(e) => (e.preventDefault(), matchOriginalSize())}
+									title="Set quality to the highest value that keeps the output no bigger than the original"
+								>
+									{matchingSize ? '…' : '±0%'}
+								</button>
+							{/if}
+						</span>
 					</label>
 
 					{#if isPdfInput}
@@ -2180,18 +2289,7 @@
 					<button
 						type="button"
 						class="btn-link"
-						onclick={() => {
-							videoResolution = 'original';
-							videoFps = 0;
-							videoCrf = 23;
-							videoTargetMb = 0;
-							videoRotateDeg = 0;
-							videoFlipH = false;
-							videoFlipV = false;
-							videoTrimStart = '';
-							videoTrimEnd = '';
-							videoSpeed = 1.0;
-						}}
+						onclick={resetVideoSettings}
 					>
 						reset
 					</button>
@@ -2304,19 +2402,7 @@
 					<button
 						type="button"
 						class="btn-link"
-						onclick={() => {
-							audioTrimStart = '';
-							audioTrimEnd = '';
-							audioSpeed = 1.0;
-							audioPitchSemitones = 0;
-							audioGainDb = 0;
-							audioFadeIn = 0;
-							audioFadeOut = 0;
-							audioNormalize = false;
-							audioStripSilence = false;
-							audioVoiceClean = false;
-							audioReverse = false;
-						}}
+						onclick={resetAudioSettings}
 					>
 						reset
 					</button>
@@ -2555,6 +2641,19 @@
 		color: var(--mp-text);
 		white-space: nowrap;
 		transition: opacity 0.15s;
+	}
+	.q-slider {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+	}
+	.q-slider input[type='range'] {
+		flex: 1;
+		min-width: 0;
+	}
+	.q-match {
+		flex-shrink: 0;
+		font-variant-numeric: tabular-nums;
 	}
 	.q-est.dim {
 		opacity: 0.5;

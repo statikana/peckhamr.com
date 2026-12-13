@@ -11,7 +11,7 @@
 		textTargetsFor
 	} from '../studio/convertFile';
 	import { AUDIO_ONLY_FORMATS } from '../studio/browserEngine';
-	import { estimateEncodedSize, formatEstimate, type SizeEstimate } from '../studio/estimateSize';
+	import { estimateEncodedSize, findQualityForSize, formatEstimate, type SizeEstimate } from '../studio/estimateSize';
 
 	interface SourceFile {
 		id: string;
@@ -106,6 +106,49 @@
 		return bitmapPromise;
 	}
 
+	/** Output dimensions for the current size cap. */
+	function outputSize(bmp: ImageBitmap, edge: number): { w: number; h: number } {
+		let w = bmp.width;
+		let h = bmp.height;
+		if (edge > 0 && Math.max(w, h) > edge) {
+			const k = edge / Math.max(w, h);
+			w = Math.max(1, Math.round(w * k));
+			h = Math.max(1, Math.round(h * k));
+		}
+		return { w, h };
+	}
+
+	let matchingSize = $state(false);
+	let matchNote = $state('');
+
+	/** Highest quality (slider range) whose output is no bigger than the original file. */
+	async function matchOriginalSize() {
+		if (matchingSize) return;
+		matchingSize = true;
+		matchNote = '';
+		try {
+			const bmp = await getBitmap();
+			if (!bmp) throw new Error('Could not decode this image here.');
+			const { w, h } = outputSize(bmp, maxEdge);
+			const t = target;
+			const m = await findQualityForSize(
+				async (q) => (await estimateEncodedSize(bmp, bmp.width, bmp.height, w, h, t, q))?.bytes ?? null,
+				file.size_bytes,
+				40,
+				100
+			);
+			if (!m) throw new Error(`No size estimate for ${t.toUpperCase()} in this browser.`);
+			quality = m.quality;
+			clearResult();
+			if (!m.fits) matchNote = 'Still bigger than the original at 40%. Pick a smaller size to shrink it further.';
+			else if (m.quality === 100) matchNote = 'Already no bigger than the original at 100%.';
+		} catch (e: any) {
+			matchNote = e?.message || 'Could not match the original size.';
+		} finally {
+			matchingSize = false;
+		}
+	}
+
 	let estimate = $state<SizeEstimate | null>(null);
 	let estimating = $state(false);
 	let estimateGen = 0;
@@ -124,13 +167,7 @@
 		const timer = setTimeout(async () => {
 			const bmp = await getBitmap();
 			if (gen !== estimateGen) return;
-			let w = bmp?.width ?? 0;
-			let h = bmp?.height ?? 0;
-			if (bmp && edge > 0 && Math.max(w, h) > edge) {
-				const k = edge / Math.max(w, h);
-				w = Math.max(1, Math.round(w * k));
-				h = Math.max(1, Math.round(h * k));
-			}
+			const { w, h } = bmp ? outputSize(bmp, edge) : { w: 0, h: 0 };
 			const est = bmp ? await estimateEncodedSize(bmp, bmp.width, bmp.height, w, h, t, q).catch(() => null) : null;
 			if (gen !== estimateGen) return;
 			estimate = est;
@@ -154,6 +191,7 @@
 
 	function pick(t: string) {
 		if (busy) return;
+		matchNote = '';
 		target = t;
 		error = '';
 		clearResult();
@@ -306,7 +344,19 @@
 					{:else if estimating}
 						Estimating size…
 					{/if}
+					{#if estimate || estimating}
+						<button
+							type="button"
+							class="cv-match"
+							onclick={matchOriginalSize}
+							disabled={matchingSize || busy}
+							title="Set quality to the highest value that keeps the file no bigger than the original"
+						>
+							{matchingSize ? 'Matching…' : 'Match original size'}
+						</button>
+					{/if}
 				</div>
+				{#if matchNote}<p class="cv-desc">{matchNote}</p>{/if}
 			{/if}
 			{#if showMaxEdge}
 				<label class="cv-row">
@@ -518,6 +568,24 @@
 	}
 	.cv-estimate b.dim {
 		opacity: 0.5;
+	}
+	.cv-match {
+		margin-left: 0.5rem;
+		padding: 0.15rem 0.5rem;
+		border-radius: 999px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text-muted);
+		font: 500 0.72rem var(--ui-font);
+		cursor: pointer;
+	}
+	.cv-match:hover:not(:disabled) {
+		border-color: var(--mp-accent);
+		color: var(--mp-accent);
+	}
+	.cv-match:disabled {
+		opacity: 0.6;
+		cursor: default;
 	}
 	.cv-desc {
 		margin: 0;
