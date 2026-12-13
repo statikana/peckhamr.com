@@ -18,6 +18,7 @@
 		wrapPngAsIco
 	} from '../../lib/studio/browserEngine';
 	import { buildPdfFromCanvases } from '../../lib/studio/pdf';
+	import { rotationLayout } from '../../lib/studio/rotate';
 	import { estimateEncodedSize, findQualityForSize, formatEstimate, type SizeEstimate } from '../../lib/studio/estimateSize';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
@@ -139,6 +140,8 @@
 	let photoCustomW = $state(0);
 	let photoCustomH = $state(0);
 	let photoLockAspect = $state(true);
+	// Rotation never crops: off = canvas grows to fit, on = keep pixel size and shrink to fit.
+	let photoLockSize = $state(false);
 	let photoRotateDeg = $state(0);
 	let photoFineAngle = $state(0);
 	let photoFlipH = $state(false);
@@ -510,7 +513,7 @@
 		return JSON.stringify([
 			flattensAlpha(photoFormat),
 			file?.name, file?.size, file?.lastModified, photoScalePct, photoMaxDim, photoCustomW, photoCustomH,
-			photoLockAspect, photoRotateDeg, photoFineAngle, photoFlipH, photoFlipV, photoCropAspect,
+			photoLockAspect, photoLockSize, photoRotateDeg, photoFineAngle, photoFlipH, photoFlipV, photoCropAspect,
 			photoBrightness, photoContrast, photoSaturation, photoSharpness, photoBlurPx, photoGrayscale,
 			photoInvert, photoSepia, photoAutocontrast, photoDocScan
 		]);
@@ -751,6 +754,7 @@
 		photoFormat = isPdfInput ? 'png' : 'jpg';
 		photoQuality = 88;
 		photoLockAspect = true;
+		photoLockSize = false;
 		photoStripExif = true;
 		pdfPageMode = 'all';
 		pdfPageRange = '';
@@ -979,10 +983,13 @@
 			outH = Math.max(1, Math.round(outH * s));
 		}
 
-		const totalRot = (((photoRotateDeg + photoFineAngle) % 360) + 360) % 360;
-		const swapDims = totalRot === 90 || totalRot === 270;
-		const canvasW = swapDims ? outH : outW;
-		const canvasH = swapDims ? outW : outH;
+		const { canvasW, canvasH, scale: fitScale, totalDeg: totalRot } = rotationLayout(
+			outW,
+			outH,
+			photoRotateDeg,
+			photoFineAngle,
+			photoLockSize
+		);
 
 		const canvas = document.createElement('canvas');
 		canvas.width = canvasW;
@@ -999,7 +1006,7 @@
 		ctx.save();
 		ctx.translate(canvasW / 2, canvasH / 2);
 		if (totalRot !== 0) ctx.rotate((totalRot * Math.PI) / 180);
-		ctx.scale(photoFlipH ? -1 : 1, photoFlipV ? -1 : 1);
+		ctx.scale((photoFlipH ? -1 : 1) * fitScale, (photoFlipV ? -1 : 1) * fitScale);
 		ctx.drawImage(source, cropX, cropY, cropW, cropH, -outW / 2, -outH / 2, outW, outH);
 		ctx.restore();
 		ctx.filter = 'none';
@@ -2443,6 +2450,9 @@
 
 				<div class="toggles-row">
 					<label class="chk"><input type="checkbox" bind:checked={photoLockAspect} /><span>lock aspect</span></label>
+					<label class="chk" title="Rotating keeps the pixel size and shrinks the image to fit, instead of growing the canvas">
+						<input type="checkbox" bind:checked={photoLockSize} /><span>lock size</span>
+					</label>
 					<label class="chk"><input type="checkbox" bind:checked={photoStripExif} /><span>strip exif</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={photoGrayscale} /><span>grayscale</span></label>
 					<label class="chk"><input type="checkbox" bind:checked={photoInvert} /><span>invert</span></label>
