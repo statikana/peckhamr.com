@@ -17,6 +17,7 @@
 		runBrowserWhisperTranscribe,
 		wrapPngAsIco
 	} from '../../lib/media/browserEngine';
+	import { buildPdfFromCanvases } from '../../lib/media/pdf';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
 	type EngineMode = 'local' | 'gpu';
@@ -286,6 +287,10 @@
 		pollBackendStatus();
 		const timer = setInterval(pollBackendStatus, 5000);
 
+		void checkCosmoOwner();
+		const cosmoId = page.url.searchParams.get('cosmo');
+		if (cosmoId) void loadFromCosmo(cosmoId, page.url.searchParams.get('folder') || '');
+
 		const onPaste = (e: ClipboardEvent) => {
 			if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
 				loadFiles(e.clipboardData.files);
@@ -381,8 +386,116 @@
 		return 'photo';
 	}
 
+	// ---- Cosmo handoff ----
+	// /media/?cosmo=<file id>&folder=<folder id> opens a Drive file here (from Cosmo's "Edit in Media"),
+	// and results can be saved back: into the source's folder, or a "Media" folder for local files.
+	let cosmoOwner = $state(false);
+	let cosmoSource = $state<{ id: string; folderId: string; name: string } | null>(null);
+	let cosmoSaved = $state<Record<string, string>>({});
+	let cosmoSaving = $state<Record<string, boolean>>({});
+
+	function filenameFromDisposition(header: string | null, fallback: string): string {
+		if (!header) return fallback;
+		const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+		if (star) {
+			try {
+				return decodeURIComponent(star[1]);
+			} catch {}
+		}
+		const plain = /filename="([^"]+)"/i.exec(header);
+		return plain ? plain[1] : fallback;
+	}
+
+	function cosmoFolderUrl(folderId: string): string {
+		return appUrl('cosmo', folderId ? `/?folder=${encodeURIComponent(folderId)}` : '/');
+	}
+
+	async function checkCosmoOwner() {
+		try {
+			const res = await fetch('/api/auth?action=me', { cache: 'no-store' });
+			const data = (await res.json()) as { isOwner?: boolean };
+			cosmoOwner = Boolean(data.isOwner);
+		} catch {
+			cosmoOwner = false;
+		}
+	}
+
+	async function loadFromCosmo(id: string, folderId: string) {
+		statusMsg = 'loading file from cosmo...';
+		try {
+			const res = await fetch(appUrl('cosmo', `/api?action=download&id=${encodeURIComponent(id)}`));
+			if (!res.ok) {
+				statusMsg =
+					res.status === 401 || res.status === 403
+						? 'sign in to cosmo to open drive files here'
+						: `could not load the drive file (${res.status})`;
+				return;
+			}
+			const blob = await res.blob();
+			const name = filenameFromDisposition(res.headers.get('content-disposition'), 'cosmo-file');
+			const type = (res.headers.get('content-type') || blob.type || '').split(';')[0].trim();
+			loadFiles([new File([blob], name, { type })]);
+			cosmoSource = { id, folderId, name };
+			statusMsg = `opened ${name} from cosmo; saving sends results back to its folder`;
+		} catch (e: any) {
+			statusMsg = e?.message || 'could not load the drive file';
+		}
+	}
+
+	async function saveToCosmo(key: string, blob: Blob, name: string, description: string) {
+		if (cosmoSaving[key]) return;
+		cosmoSaving[key] = true;
+		try {
+			const form = new FormData();
+			form.append('file', blob, name);
+			if (cosmoSource) {
+				if (cosmoSource.folderId) form.append('folder_id', cosmoSource.folderId);
+			} else {
+				form.append('folder_name', 'Media');
+			}
+			form.append('source_device', 'media');
+			form.append('description', description.slice(0, 500));
+			const res = await fetch(appUrl('cosmo', '/api'), { method: 'POST', body: form });
+			const data = (await res.json().catch(() => ({}))) as {
+				ok?: boolean;
+				error?: string;
+				files?: Array<{ folder_id?: string }>;
+			};
+			if (!data.ok) throw new Error(data.error || `upload failed (${res.status})`);
+			cosmoSaved[key] = data.files?.[0]?.folder_id ?? '';
+			statusMsg = `saved ${name} to cosmo`;
+		} catch (e: any) {
+			statusMsg = e?.message || 'could not save to cosmo';
+		} finally {
+			cosmoSaving[key] = false;
+		}
+	}
+
+	async function saveResultToCosmo(r: JobResult) {
+		try {
+			const blob = await (await fetch(r.downloadUrl)).blob();
+			await saveToCosmo(r.id, blob, r.outputName, `Made in Media from ${r.inputName}`);
+		} catch (e: any) {
+			statusMsg = e?.message || 'could not read the result';
+		}
+	}
+
+	function saveTextToCosmo(key: string, text: string, ext: string) {
+		const src = filesQueue[selectedIdx]?.name || 'transcript';
+		const stem = src.replace(/\.[^./]+$/, '') || 'transcript';
+		const mime = ext === 'vtt' ? 'text/vtt' : ext === 'srt' ? 'application/x-subrip' : ext === 'md' ? 'text/markdown' : 'text/plain';
+		void saveToCosmo(key, new Blob([text], { type: mime }), `${stem}.${ext}`, `Text from ${src}`);
+	}
+
+	// Keyed by content so a new transcript doesn't inherit the previous one's "saved" state.
+	const textSaveKey = $derived.by(() => {
+		const text = activeGuitarTab || activeTranscript;
+		return `${activeGuitarTab ? 'tab' : 'tx'}:${text.length}:${text.slice(0, 48)}`;
+	});
+
 	function loadFiles(list: FileList | File[] | null) {
 		if (!list || list.length === 0) return;
+		cosmoSource = null;
 		const arr = Array.from(list);
 		filesQueue = arr;
 		selectedIdx = 0;
@@ -700,133 +813,6 @@
 		}
 
 		return canvas;
-	}
-
-	function buildPdfFromCanvases(
-		canvases: HTMLCanvasElement[],
-		pageLayout: 'fit' | 'letter' | 'a4',
-		qualityPct: number
-	): Blob {
-		const enc = new TextEncoder();
-		const q = Math.max(0.1, Math.min(1.0, qualityPct / 100));
-
-		interface PageAsset {
-			jpegBytes: Uint8Array;
-			imgW: number;
-			imgH: number;
-			pageW: number;
-			pageH: number;
-			drawW: number;
-			drawH: number;
-			offX: number;
-			offY: number;
-		}
-
-		const pages: PageAsset[] = canvases.map((srcCanvas) => {
-			// Ensure white background before JPEG encode
-			const rgbCanvas = document.createElement('canvas');
-			rgbCanvas.width = srcCanvas.width;
-			rgbCanvas.height = srcCanvas.height;
-			const rctx = rgbCanvas.getContext('2d')!;
-			rctx.fillStyle = '#ffffff';
-			rctx.fillRect(0, 0, rgbCanvas.width, rgbCanvas.height);
-			rctx.drawImage(srcCanvas, 0, 0);
-
-			const dataUrl = rgbCanvas.toDataURL('image/jpeg', q);
-			const b64 = dataUrl.split(',')[1] || '';
-			const binStr = atob(b64);
-			const jpegBytes = new Uint8Array(binStr.length);
-			for (let i = 0; i < binStr.length; i++) {
-				jpegBytes[i] = binStr.charCodeAt(i);
-			}
-
-			const imgW = rgbCanvas.width;
-			const imgH = rgbCanvas.height;
-			let pageW = Math.max(1, Number((imgW * 0.75).toFixed(2)));
-			let pageH = Math.max(1, Number((imgH * 0.75).toFixed(2)));
-			let drawW = pageW;
-			let drawH = pageH;
-			let offX = 0;
-			let offY = 0;
-
-			if (pageLayout === 'letter' || pageLayout === 'a4') {
-				const baseW = pageLayout === 'letter' ? 612 : 595.28;
-				const baseH = pageLayout === 'letter' ? 792 : 841.89;
-				const landscape = imgW > imgH;
-				pageW = landscape ? baseH : baseW;
-				pageH = landscape ? baseW : baseH;
-				const margin = 18;
-				const availW = pageW - margin * 2;
-				const availH = pageH - margin * 2;
-				const scale = Math.min(availW / Math.max(1, imgW), availH / Math.max(1, imgH));
-				drawW = Number((imgW * scale).toFixed(2));
-				drawH = Number((imgH * scale).toFixed(2));
-				offX = Number(((pageW - drawW) / 2).toFixed(2));
-				offY = Number(((pageH - drawH) / 2).toFixed(2));
-			}
-
-			return { jpegBytes, imgW, imgH, pageW, pageH, drawW, drawH, offX, offY };
-		});
-
-		const chunks: BlobPart[] = [];
-		let byteOffset = 0;
-		const pushBytes = (arr: Uint8Array) => {
-			chunks.push(new Uint8Array(arr));
-			byteOffset += arr.byteLength;
-		};
-		const pushStr = (s: string) => pushBytes(enc.encode(s));
-
-		// PDF Header with binary comment marker
-		pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
-
-		const totalObjects = 2 + pages.length * 3;
-		const offsets = new Array<number>(totalObjects + 1).fill(0);
-
-		// Object 1: Catalog
-		offsets[1] = byteOffset;
-		pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-
-		// Object 2: Pages
-		const kidsRefs = pages.map((_, idx) => `${3 + idx * 3} 0 R`).join(' ');
-		offsets[2] = byteOffset;
-		pushStr(`2 0 obj\n<< /Type /Pages /Kids [ ${kidsRefs} ] /Count ${pages.length} >>\nendobj\n`);
-
-		// Per-page objects: Page (3 + 3i), Contents (4 + 3i), Image XObject (5 + 3i)
-		pages.forEach((p, idx) => {
-			const pageObjId = 3 + idx * 3;
-			const contentObjId = 4 + idx * 3;
-			const imgObjId = 5 + idx * 3;
-
-			offsets[pageObjId] = byteOffset;
-			pushStr(
-				`${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 ${p.pageW} ${p.pageH} ] /Resources << /XObject << /Im0 ${imgObjId} 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`
-			);
-
-			const contentStream = `q\n${p.drawW} 0 0 ${p.drawH} ${p.offX} ${p.offY} cm\n/Im0 Do\nQ\n`;
-			const contentBytes = enc.encode(contentStream);
-			offsets[contentObjId] = byteOffset;
-			pushStr(`${contentObjId} 0 obj\n<< /Length ${contentBytes.byteLength} >>\nstream\n`);
-			pushBytes(contentBytes);
-			pushStr('\nendstream\nendobj\n');
-
-			offsets[imgObjId] = byteOffset;
-			pushStr(
-				`${imgObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.imgW} /Height ${p.imgH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpegBytes.byteLength} >>\nstream\n`
-			);
-			pushBytes(p.jpegBytes);
-			pushStr('\nendstream\nendobj\n');
-		});
-
-		const xrefOffset = byteOffset;
-		pushStr(`xref\n0 ${totalObjects + 1}\n0000000000 65535 f \n`);
-		for (let id = 1; id <= totalObjects; id++) {
-			pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
-		}
-		pushStr(
-			`trailer\n<< /Size ${totalObjects + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
-		);
-
-		return new Blob(chunks, { type: 'application/pdf' });
 	}
 
 	async function canvasToJobResult(
@@ -2399,6 +2385,24 @@
 							.md tab
 						</button>
 					{/if}
+					{#if cosmoOwner}
+						{@const txKey = textSaveKey}
+						{#if txKey in cosmoSaved}
+							<a class="btn-xs accent-link" href={cosmoFolderUrl(cosmoSaved[txKey])}>in cosmo ↗</a>
+						{:else}
+							<button
+								type="button"
+								class="btn-xs"
+								disabled={cosmoSaving[txKey]}
+								onclick={() =>
+									activeGuitarTab
+										? saveTextToCosmo(txKey, activeGuitarTab, 'md')
+										: saveTextToCosmo(txKey, activeTranscript, 'txt')}
+							>
+								{cosmoSaving[txKey] ? 'saving…' : '→ cosmo'}
+							</button>
+						{/if}
+					{/if}
 				</div>
 			</div>
 			<textarea class="transcript-box" readonly value={activeGuitarTab || activeTranscript}></textarea>
@@ -2446,6 +2450,21 @@
 						<a class="btn-xs accent-link" href={r.downloadUrl} download={r.outputName} target="_blank">
 							save
 						</a>
+						{#if cosmoOwner}
+							{#if r.id in cosmoSaved}
+								<a class="btn-xs accent-link" href={cosmoFolderUrl(cosmoSaved[r.id])}>in cosmo ↗</a>
+							{:else}
+								<button
+									type="button"
+									class="btn-xs"
+									disabled={cosmoSaving[r.id]}
+									onclick={() => saveResultToCosmo(r)}
+									title={cosmoSource ? `Save next to ${cosmoSource.name} in Cosmo` : 'Save to the Media folder in Cosmo'}
+								>
+									{cosmoSaving[r.id] ? 'saving…' : '→ cosmo'}
+								</button>
+							{/if}
+						{/if}
 					</div>
 				{/each}
 			</div>

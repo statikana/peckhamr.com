@@ -1,0 +1,522 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import {
+		DEFAULT_IMAGE_QUALITY,
+		LOSSY_IMAGE_TARGETS,
+		TEXT_TARGETS,
+		convertMediaFile,
+		convertTargetsFor,
+		convertedName,
+		mediaKindOf,
+		textTargetsFor
+	} from '../media/convertFile';
+	import { AUDIO_ONLY_FORMATS } from '../media/browserEngine';
+
+	interface SourceFile {
+		id: string;
+		name: string;
+		mime_type: string;
+		size_bytes: number;
+		folder_id: string;
+	}
+
+	interface Props {
+		file: SourceFile;
+		/** Names already in the destination folder, to avoid duplicate names. */
+		siblingNames: string[];
+		onClose: () => void;
+		onSaved: (name: string) => void | Promise<void>;
+	}
+
+	let { file, siblingNames, onClose, onSaved }: Props = $props();
+
+	const kind = $derived(mediaKindOf(file.mime_type, file.name));
+	const targets = $derived(convertTargetsFor(file.mime_type, file.name));
+	const textTargets = $derived(textTargetsFor(file.mime_type, file.name));
+	const mediaHref = $derived(
+		`/media/?cosmo=${encodeURIComponent(file.id)}${file.folder_id ? `&folder=${encodeURIComponent(file.folder_id)}` : ''}`
+	);
+
+	function textLabel(t: string): string {
+		if (kind === 'image') return 'Text (OCR)';
+		return t === 'txt' ? 'Transcript' : `Subtitles ${t.toUpperCase()}`;
+	}
+
+	let target = $state('');
+	let quality = $state(DEFAULT_IMAGE_QUALITY);
+	let maxEdge = $state(0);
+	let resolution = $state('');
+	let bitrate = $state('192k');
+	let pageLayout = $state<'fit' | 'letter' | 'a4'>('fit');
+
+	let busy = $state(false);
+	let saving = $state(false);
+	let progressPct = $state(0);
+	let progressLabel = $state('');
+	let error = $state('');
+	let result = $state<{ blob: Blob; name: string; url: string; text?: string } | null>(null);
+	let copied = $state(false);
+
+	$effect(() => {
+		if (!target && targets.length) target = defaultTarget();
+	});
+
+	function defaultTarget(): string {
+		const pref = kind === 'image' ? 'jpg' : kind === 'audio' ? 'mp3' : 'mp4';
+		return targets.includes(pref) ? pref : targets[0];
+	}
+
+	const isText = $derived(TEXT_TARGETS.has(target));
+	const isAudioOut = $derived(!isText && (kind === 'audio' || AUDIO_ONLY_FORMATS.has(target)));
+	const showQuality = $derived(kind === 'image' && LOSSY_IMAGE_TARGETS.has(target));
+	const showMaxEdge = $derived(kind === 'image' && !isText && target !== 'ico');
+	const showPageSize = $derived(kind === 'image' && target === 'pdf');
+	const showResolution = $derived(kind === 'video' && !isText && !isAudioOut);
+	const showBitrate = $derived(isAudioOut && !['wav', 'flac'].includes(target));
+	const engineNote = $derived(
+		isText
+			? kind === 'image'
+				? 'Reads text with Tesseract OCR in your browser (English).'
+				: 'Transcribes with Whisper tiny in your browser (English). The model downloads once; expect roughly real time or slower on phones.'
+			: kind !== 'image'
+				? 'Runs in your browser with ffmpeg.wasm (about 31 MB, downloaded once). Long videos can take a while, and phones may run out of memory on big files.'
+				: ''
+	);
+
+	function fmtBytes(b: number): string {
+		if (!b || b <= 0) return '0 B';
+		if (b < 1024) return `${b} B`;
+		if (b < 1024 ** 2) return `${(b / 1024).toFixed(1)} KB`;
+		if (b < 1024 ** 3) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+		return `${(b / 1024 ** 3).toFixed(2)} GB`;
+	}
+
+	function clearResult() {
+		if (result) URL.revokeObjectURL(result.url);
+		result = null;
+	}
+
+	function pick(t: string) {
+		if (busy) return;
+		target = t;
+		error = '';
+		clearResult();
+	}
+
+	async function run() {
+		if (!target || busy) return;
+		busy = true;
+		error = '';
+		clearResult();
+		progressPct = 2;
+		progressLabel = 'downloading from Drive...';
+		try {
+			const res = await fetch(`/cosmo/api?action=download&id=${encodeURIComponent(file.id)}`);
+			if (!res.ok) throw new Error(`Could not read ${file.name} (${res.status})`);
+			const src = new File([await res.blob()], file.name, { type: file.mime_type });
+			const blob = await convertMediaFile(
+				src,
+				{ target, quality, maxEdge, resolution, bitrate, pageLayout },
+				(pct, label) => {
+					progressPct = pct;
+					progressLabel = label;
+				}
+			);
+			const name = convertedName(file.name, target, siblingNames);
+			const text = isText ? await blob.text() : undefined;
+			result = { blob, name, url: URL.createObjectURL(blob), text };
+		} catch (e: any) {
+			error = e?.message || 'Conversion failed';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function saveToDrive() {
+		if (!result || saving) return;
+		saving = true;
+		error = '';
+		try {
+			const form = new FormData();
+			form.append('file', result.blob, result.name);
+			if (file.folder_id) form.append('folder_id', file.folder_id);
+			form.append('source_device', 'convert');
+			form.append('description', isText ? `Text from ${file.name}` : `Converted from ${file.name}`);
+			const res = await fetch('/cosmo/api', { method: 'POST', body: form });
+			const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+			if (!data.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+			const name = result.name;
+			close(true);
+			await onSaved(name);
+		} catch (e: any) {
+			error = e?.message || 'Upload failed';
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function copyText() {
+		if (!result?.text) return;
+		try {
+			await navigator.clipboard.writeText(result.text);
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			error = 'Copy failed';
+		}
+	}
+
+	function close(force = false) {
+		if (busy && !force) return;
+		clearResult();
+		onClose();
+	}
+
+	onDestroy(clearResult);
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="cv-bg" onclick={() => close()}>
+	<div class="cv-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
+		<div class="cv-head">
+			<h3>Convert</h3>
+			<span class="cv-src" title={file.name}>{file.name} · {fmtBytes(file.size_bytes)}</span>
+		</div>
+
+		{#if targets.length === 0}
+			<p class="cv-desc">Only images, video and audio can be converted.</p>
+		{:else}
+			<div class="cv-label">Format</div>
+			<div class="cv-chips" role="radiogroup" aria-label="Output format">
+				{#each targets as t}
+					<button
+						type="button"
+						role="radio"
+						aria-checked={target === t}
+						class="cv-chip"
+						class:on={target === t}
+						disabled={busy}
+						onclick={() => pick(t)}>{t.toUpperCase()}</button
+					>
+				{/each}
+			</div>
+
+			{#if textTargets.length}
+				<div class="cv-label">Extract text</div>
+				<div class="cv-chips" role="radiogroup" aria-label="Extract text">
+					{#each textTargets as t}
+						<button
+							type="button"
+							role="radio"
+							aria-checked={target === t}
+							class="cv-chip"
+							class:on={target === t}
+							disabled={busy}
+							onclick={() => pick(t)}>{textLabel(t)}</button
+						>
+					{/each}
+				</div>
+			{/if}
+
+			{#if showQuality}
+				<label class="cv-row">
+					<span>Quality <b>{quality}%</b></span>
+					<input type="range" min="40" max="100" step="1" bind:value={quality} disabled={busy} oninput={clearResult} />
+				</label>
+			{/if}
+			{#if showMaxEdge}
+				<label class="cv-row">
+					<span>Size</span>
+					<select bind:value={maxEdge} disabled={busy} onchange={clearResult}>
+						<option value={0}>Original</option>
+						<option value={4096}>Max 4096 px</option>
+						<option value={2048}>Max 2048 px</option>
+						<option value={1080}>Max 1080 px</option>
+					</select>
+				</label>
+			{/if}
+			{#if showPageSize}
+				<label class="cv-row">
+					<span>Page</span>
+					<select bind:value={pageLayout} disabled={busy} onchange={clearResult}>
+						<option value="fit">Fit to image</option>
+						<option value="letter">Letter</option>
+						<option value="a4">A4</option>
+					</select>
+				</label>
+			{/if}
+			{#if showResolution}
+				<label class="cv-row">
+					<span>Resolution</span>
+					<select bind:value={resolution} disabled={busy} onchange={clearResult}>
+						<option value="">Original</option>
+						<option value="1080p">1080p</option>
+						<option value="720p">720p</option>
+						<option value="480p">480p</option>
+					</select>
+				</label>
+			{/if}
+			{#if showBitrate}
+				<label class="cv-row">
+					<span>Bitrate</span>
+					<select bind:value={bitrate} disabled={busy} onchange={clearResult}>
+						<option value="128k">128 kbps</option>
+						<option value="192k">192 kbps</option>
+						<option value="320k">320 kbps</option>
+					</select>
+				</label>
+			{/if}
+
+			{#if engineNote && !result && !busy}
+				<p class="cv-desc">{engineNote}</p>
+			{/if}
+
+			{#if busy}
+				<div class="cv-progress" aria-live="polite">
+					<div class="cv-bar"><div style:width={`${Math.max(2, progressPct)}%`}></div></div>
+					<span>{progressLabel}</span>
+				</div>
+			{/if}
+
+			{#if result}
+				<div class="cv-result">
+					<strong title={result.name}>{result.name}</strong>
+					{#if result.text !== undefined}
+						<pre class="cv-text">{result.text.slice(0, 1200)}{result.text.length > 1200 ? '…' : ''}</pre>
+					{:else}
+					<span>
+						{fmtBytes(file.size_bytes)} → {fmtBytes(result.blob.size)}
+						{#if file.size_bytes > 0}
+							({result.blob.size <= file.size_bytes ? '−' : '+'}{Math.abs(
+								Math.round((1 - result.blob.size / file.size_bytes) * 100)
+							)}%)
+						{/if}
+					</span>
+					{/if}
+				</div>
+			{/if}
+
+			{#if error}
+				<p class="cv-err">{error}</p>
+			{/if}
+		{/if}
+
+		<div class="cv-foot">
+			{#if kind}
+				<a class="cv-more" href={mediaHref}>Trim, filters and more in Media →</a>
+			{/if}
+			<button type="button" class="cv-btn" onclick={() => close()} disabled={busy}>
+				{result ? 'Done' : 'Cancel'}
+			</button>
+			{#if result}
+				{#if result.text !== undefined}
+					<button type="button" class="cv-btn" onclick={copyText}>{copied ? 'Copied' : 'Copy'}</button>
+				{/if}
+				<a class="cv-btn" href={result.url} download={result.name}>Download</a>
+				<button type="button" class="cv-btn primary" onclick={saveToDrive} disabled={saving}>
+					{saving ? 'Saving…' : 'Save to Drive'}
+				</button>
+			{:else if targets.length}
+				<button type="button" class="cv-btn primary" onclick={run} disabled={busy || !target}>
+					{busy ? 'Working…' : isText ? (kind === 'image' ? 'Extract text' : 'Transcribe') : `Convert to ${target.toUpperCase()}`}
+				</button>
+			{/if}
+		</div>
+	</div>
+</div>
+
+<style>
+	.cv-bg {
+		position: fixed;
+		inset: 0;
+		z-index: 170;
+		background: rgba(12, 11, 14, 0.64);
+		backdrop-filter: blur(4px);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1rem;
+	}
+	.cv-dialog {
+		width: min(460px, 100%);
+		max-height: calc(100dvh - 2rem);
+		overflow-y: auto;
+		box-sizing: border-box;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: var(--r-md);
+		color: var(--mp-text);
+		padding: 1.15rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+	.cv-head {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		min-width: 0;
+	}
+	.cv-head h3 {
+		margin: 0;
+		font-size: 1rem;
+	}
+	.cv-src {
+		font-size: 0.78rem;
+		color: var(--mp-text-muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.cv-label {
+		font-size: 0.74rem;
+		color: var(--mp-text-muted);
+		margin-bottom: -0.35rem;
+	}
+	.cv-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+	.cv-chip {
+		min-width: 3.4rem;
+		padding: 0.45rem 0.6rem;
+		border-radius: var(--r-sm);
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-family: var(--ui-font);
+		font-size: 0.78rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.cv-chip.on {
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
+		border-color: var(--mp-btn-bg);
+	}
+	.cv-chip:disabled {
+		cursor: default;
+		opacity: 0.6;
+	}
+	.cv-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		font-size: 0.84rem;
+	}
+	.cv-row input[type='range'] {
+		flex: 1;
+		max-width: 60%;
+		accent-color: var(--mp-accent);
+	}
+	.cv-row select {
+		padding: 0.42rem 0.6rem;
+		border-radius: var(--r-sm);
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-family: var(--ui-font);
+		font-size: 0.84rem;
+	}
+	.cv-desc {
+		margin: 0;
+		font-size: 0.78rem;
+		color: var(--mp-text-muted);
+	}
+	.cv-progress {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		font-size: 0.76rem;
+		color: var(--mp-text-muted);
+	}
+	.cv-bar {
+		height: 6px;
+		border-radius: 999px;
+		background: var(--mp-border);
+		overflow: hidden;
+	}
+	.cv-bar > div {
+		height: 100%;
+		background: var(--mp-accent);
+		transition: width 0.2s ease;
+	}
+	.cv-result {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		padding: 0.6rem 0.7rem;
+		border-radius: var(--r-sm);
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		font-size: 0.8rem;
+		min-width: 0;
+	}
+	.cv-result strong {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.cv-result span {
+		color: var(--mp-text-muted);
+	}
+	.cv-text {
+		margin: 0.35rem 0 0;
+		max-height: 11rem;
+		overflow: auto;
+		white-space: pre-wrap;
+		word-break: break-word;
+		font: 0.76rem/1.45 var(--mono, ui-monospace, monospace);
+		color: var(--mp-text);
+	}
+	.cv-more {
+		margin-right: auto;
+		align-self: center;
+		font-size: 0.76rem;
+		color: var(--mp-text-muted);
+		text-decoration: none;
+	}
+	.cv-more:hover {
+		color: var(--mp-accent);
+	}
+	.cv-err {
+		margin: 0;
+		font-size: 0.8rem;
+		color: var(--mp-red);
+	}
+	.cv-foot {
+		display: flex;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+		margin-top: 0.25rem;
+	}
+	.cv-btn {
+		padding: 0.5rem 0.8rem;
+		border-radius: var(--r-sm);
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font-family: var(--ui-font);
+		font-size: 0.8rem;
+		cursor: pointer;
+		text-decoration: none;
+	}
+	.cv-btn:hover:not(:disabled) {
+		border-color: var(--mp-accent);
+		color: var(--mp-accent);
+	}
+	.cv-btn.primary {
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
+		border-color: var(--mp-btn-bg);
+		font-weight: 600;
+	}
+	.cv-btn:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+</style>

@@ -5,6 +5,8 @@
 	import DriveAuthGate from '../../lib/cosmo/DriveAuthGate.svelte';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import AccountDevicesModal from '../../lib/cosmo/AccountDevicesModal.svelte';
+	import ConvertModal from '../../lib/cosmo/ConvertModal.svelte';
+	import { mediaKindOf } from '../../lib/media/convertFile';
 
 	interface DriveFolder {
 		id: string;
@@ -94,6 +96,24 @@
 	let sheet = $state<'' | 'new' | 'clip'>('');
 	const effectiveLayout = $derived(isMobile ? 'list' : layout);
 
+	// Desktop ⋯ opens an anchored popover; phones get the bottom sheet.
+	let menuAnchor = $state<{ top: number; right: number; up: boolean } | null>(null);
+
+	function openMenu(e: MouseEvent, item: NonNullable<typeof menuItem>) {
+		if (isMobile) {
+			menuAnchor = null;
+		} else {
+			const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+			const up = r.bottom + 200 > window.innerHeight;
+			menuAnchor = {
+				top: up ? r.top - 4 : r.bottom + 4,
+				right: Math.max(8, window.innerWidth - r.right),
+				up
+			};
+		}
+		menuItem = item;
+	}
+
 	function fromMenu(fn: () => unknown) {
 		menuItem = null;
 		void fn();
@@ -122,6 +142,24 @@
 
 	let renameTarget = $state<{ type: 'file' | 'folder'; id: string; name: string } | null>(null);
 	let renameInput = $state('');
+
+	let convertTarget = $state<DriveFile | null>(null);
+	const canConvert = (f: DriveFile) => mediaKindOf(f.mime_type, f.name) !== null;
+	// /media also handles PDFs (split, render to images, OCR).
+	const canEditInMedia = (f: DriveFile) =>
+		canConvert(f) || f.mime_type === 'application/pdf' || /\.pdf$/i.test(f.name);
+	const mediaHref = (f: DriveFile) =>
+		`/media/?cosmo=${encodeURIComponent(f.id)}${f.folder_id ? `&folder=${encodeURIComponent(f.folder_id)}` : ''}`;
+
+	function openConvert(file: DriveFile) {
+		previewFile = null;
+		convertTarget = file;
+	}
+
+	async function onConverted(name: string) {
+		showToast(`Saved "${name}"`, 'ok');
+		await loadDrive(true);
+	}
 
 	let newFolderModalOpen = $state(false);
 	let newFolderName = $state('');
@@ -229,6 +267,8 @@
 		}
 		void (async () => {
 			await checkAuth();
+			const urlFolder = page.url.searchParams.get('folder');
+			if (urlFolder) currentFolderId = urlFolder;
 			if (isOwner) await loadDrive();
 		})();
 
@@ -562,7 +602,7 @@
 		return (
 			mime.startsWith('text/') ||
 			mime === 'application/json' ||
-			/\.(md|txt|json|py|ts|js|nix|sh|yaml|yml|toml|tex|csv|css|html|svelte|rs|c|cpp|h|log)$/i.test(name)
+			/\.(md|txt|json|py|ts|js|nix|sh|yaml|yml|toml|tex|csv|css|html|svelte|rs|c|cpp|h|log|srt|vtt)$/i.test(name)
 		);
 	}
 
@@ -634,6 +674,8 @@
 		Math.min(100, Math.max(storage.used_bytes > 0 ? 1 : 0, (storage.used_bytes / storage.quota_bytes) * 100))
 	);
 </script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && menuItem && (menuItem = null)} />
 
 <svelte:head>
 	<title>cosmo drive — peckhamr.com</title>
@@ -897,12 +939,13 @@
 									>
 										<span class="fld-icon">📁</span>
 										<span class="fld-name">{f.name}</span>
+										{#if f.starred}<span class="star-dot" title="Starred">★</span>{/if}
 										{#if f.share_token}<span class="shared-dot" title="Shared via link">🔗</span>{/if}
 									</button>
 									<button
 										type="button"
 										class="more-btn"
-										onclick={() => (menuItem = { type: 'folder', item: f })}
+										onclick={(e) => openMenu(e, { type: 'folder', item: f })}
 										aria-label="Actions for {f.name}">⋯</button
 									>
 									<div class="card-acts">
@@ -920,41 +963,32 @@
 										{:else}
 											<button
 												type="button"
-												class="act-btn"
-												class:starred={f.starred === 1}
-												onclick={() => toggleStar('folder', f.id, f.starred)}
-												title="Star"
-											>
-												{f.starred ? '★' : '☆'}
-											</button>
-											<button
-												type="button"
-												class="act-btn"
+												class="icon-btn"
 												onclick={() => openShare('folder', f.id, f.name, f.share_token)}
 												title="Share link"
+												aria-label="Share {f.name}"
 											>
-												Share
+												{@render icon('share')}
 											</button>
 											<button
 												type="button"
-												class="act-btn"
-												onclick={() => openRename('folder', f.id, f.name)}
+												class="icon-btn"
+												class:starred={f.starred === 1}
+												onclick={() => toggleStar('folder', f.id, f.starred)}
+												title={f.starred ? 'Unstar' : 'Star'}
+												aria-label="{f.starred ? 'Unstar' : 'Star'} {f.name}"
+												aria-pressed={f.starred === 1}
 											>
-												Rename
+												{@render icon(f.starred ? 'star-on' : 'star')}
 											</button>
 											<button
 												type="button"
-												class="act-btn"
-												onclick={() => openMove('folder', f.id, f.name, f.parent_id)}
+												class="icon-btn"
+												onclick={(e) => openMenu(e, { type: 'folder', item: f })}
+												title="More"
+												aria-label="More actions for {f.name}"
 											>
-												Move
-											</button>
-											<button
-												type="button"
-												class="act-btn danger"
-												onclick={() => trashItem('folder', f.id, f.name)}
-											>
-												Trash
+												{@render icon('more')}
 											</button>
 										{/if}
 									</div>
@@ -989,6 +1023,7 @@
 												<span>{fmtBytes(f.size_bytes)}</span>
 												<span>·</span>
 												<span>{fmtTime(f.updated_at)}</span>
+												{#if f.starred}<span class="star-dot" title="Starred">★</span>{/if}
 												{#if f.share_token}<span title="Shared link active">· 🔗</span>{/if}
 											</div>
 										</div>
@@ -1005,49 +1040,55 @@
 													Delete
 												</button>
 											{:else}
-												<button
-													type="button"
-													class="act-btn"
-													class:starred={f.starred === 1}
-													onclick={() => toggleStar('file', f.id, f.starred)}
-												>
-													{f.starred ? '★' : '☆'}
-												</button>
-												<a
-													class="act-btn"
-													href={`/cosmo/api?action=download&id=${encodeURIComponent(f.id)}&download=1`}
-													download={f.name}
-												>
-													DL
-												</a>
-												<button
-													type="button"
-													class="act-btn"
-													onclick={() => openShare('file', f.id, f.name, f.share_token)}
-												>
-													Share
-												</button>
-												<button
-													type="button"
-													class="act-btn"
-													onclick={() => openMove('file', f.id, f.name, f.folder_id)}
-												>
-													Move
-												</button>
-												<button
-													type="button"
-													class="act-btn"
-													onclick={() => openRename('file', f.id, f.name)}
-												>
-													Ren
-												</button>
-												<button
-													type="button"
-													class="act-btn danger"
-													onclick={() => trashItem('file', f.id, f.name)}
-												>
-													×
-												</button>
+													<a
+														class="icon-btn"
+														href={`/cosmo/api?action=download&id=${encodeURIComponent(f.id)}&download=1`}
+														download={f.name}
+														title="Download"
+														aria-label="Download {f.name}"
+													>
+														{@render icon('download')}
+													</a>
+													<button
+														type="button"
+														class="icon-btn"
+														onclick={() => openShare('file', f.id, f.name, f.share_token)}
+														title="Share link"
+														aria-label="Share {f.name}"
+													>
+														{@render icon('share')}
+													</button>
+													{#if canConvert(f)}
+														<button
+															type="button"
+															class="icon-btn"
+															onclick={() => openConvert(f)}
+															title="Convert"
+															aria-label="Convert {f.name}"
+														>
+															{@render icon('convert')}
+														</button>
+													{/if}
+													<button
+														type="button"
+														class="icon-btn"
+														class:starred={f.starred === 1}
+														onclick={() => toggleStar('file', f.id, f.starred)}
+														title={f.starred ? 'Unstar' : 'Star'}
+														aria-label="{f.starred ? 'Unstar' : 'Star'} {f.name}"
+														aria-pressed={f.starred === 1}
+													>
+														{@render icon(f.starred ? 'star-on' : 'star')}
+													</button>
+													<button
+														type="button"
+														class="icon-btn"
+														onclick={(e) => openMenu(e, { type: 'file', item: f })}
+														title="More"
+														aria-label="More actions for {f.name}"
+													>
+														{@render icon('more')}
+													</button>
 											{/if}
 										</div>
 									</div>
@@ -1063,12 +1104,13 @@
 												<strong>{f.name}</strong>
 												<span class="lr-sub">{fmtBytes(f.size_bytes)} · {fmtTime(f.updated_at)}</span>
 											</span>
+											{#if f.starred}<span class="star-dot" title="Starred">★</span>{/if}
 											{#if f.share_token}<span title="Shared">🔗</span>{/if}
 										</button>
 										<button
 											type="button"
 											class="more-btn"
-											onclick={() => (menuItem = { type: 'file', item: f })}
+											onclick={(e) => openMenu(e, { type: 'file', item: f })}
 											aria-label="Actions for {f.name}">⋯</button
 										>
 										<div class="lr-meta">
@@ -1086,48 +1128,55 @@
 													Delete
 												</button>
 											{:else}
-												<button
-													type="button"
-													class="sm-btn"
-													onclick={() => toggleStar('file', f.id, f.starred)}
-												>
-													{f.starred ? '★' : '☆'}
-												</button>
-												<a
-													class="sm-btn"
-													href={`/cosmo/api?action=download&id=${encodeURIComponent(f.id)}&download=1`}
-													download={f.name}
-												>
-													DL
-												</a>
-												<button
-													type="button"
-													class="sm-btn"
-													onclick={() => openShare('file', f.id, f.name, f.share_token)}
-												>
-													Share
-												</button>
-												<button
-													type="button"
-													class="sm-btn"
-													onclick={() => openMove('file', f.id, f.name, f.folder_id)}
-												>
-													Move
-												</button>
-												<button
-													type="button"
-													class="sm-btn"
-													onclick={() => openRename('file', f.id, f.name)}
-												>
-													Rename
-												</button>
-												<button
-													type="button"
-													class="sm-btn danger"
-													onclick={() => trashItem('file', f.id, f.name)}
-												>
-													Trash
-												</button>
+													<a
+														class="icon-btn"
+														href={`/cosmo/api?action=download&id=${encodeURIComponent(f.id)}&download=1`}
+														download={f.name}
+														title="Download"
+														aria-label="Download {f.name}"
+													>
+														{@render icon('download')}
+													</a>
+													<button
+														type="button"
+														class="icon-btn"
+														onclick={() => openShare('file', f.id, f.name, f.share_token)}
+														title="Share link"
+														aria-label="Share {f.name}"
+													>
+														{@render icon('share')}
+													</button>
+													{#if canConvert(f)}
+														<button
+															type="button"
+															class="icon-btn"
+															onclick={() => openConvert(f)}
+															title="Convert"
+															aria-label="Convert {f.name}"
+														>
+															{@render icon('convert')}
+														</button>
+													{/if}
+													<button
+														type="button"
+														class="icon-btn"
+														class:starred={f.starred === 1}
+														onclick={() => toggleStar('file', f.id, f.starred)}
+														title={f.starred ? 'Unstar' : 'Star'}
+														aria-label="{f.starred ? 'Unstar' : 'Star'} {f.name}"
+														aria-pressed={f.starred === 1}
+													>
+														{@render icon(f.starred ? 'star-on' : 'star')}
+													</button>
+													<button
+														type="button"
+														class="icon-btn"
+														onclick={(e) => openMenu(e, { type: 'file', item: f })}
+														title="More"
+														aria-label="More actions for {f.name}"
+													>
+														{@render icon('more')}
+													</button>
 											{/if}
 										</div>
 									</div>
@@ -1173,6 +1222,15 @@
 	onSignedOut={afterAuthChange}
 />
 
+{#if convertTarget}
+	<ConvertModal
+		file={convertTarget}
+		siblingNames={files.filter((x) => x.folder_id === convertTarget?.folder_id).map((x) => x.name)}
+		onClose={() => (convertTarget = null)}
+		onSaved={onConverted}
+	/>
+{/if}
+
 <!-- File Preview Modal -->
 {#if previewFile}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -1185,6 +1243,10 @@
 					<span>{fmtBytes(previewFile.size_bytes)} · {previewFile.mime_type}</span>
 				</div>
 				<div class="pd-acts">
+					{#if canConvert(previewFile)}
+						{@const pf = previewFile}
+						<button type="button" class="sm-btn" onclick={() => openConvert(pf)}>Convert</button>
+					{/if}
 					<button
 						type="button"
 						class="sm-btn"
@@ -1374,8 +1436,67 @@
 	</div>
 {/snippet}
 
+{#snippet icon(name: 'download' | 'share' | 'convert' | 'star' | 'star-on' | 'more')}
+	<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+		{#if name === 'download'}
+			<path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M5 20h14" />
+		{:else if name === 'share'}
+			<path d="M12 3v12" /><path d="m8 7 4-4 4 4" /><path d="M6 12H5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-1" />
+		{:else if name === 'star' || name === 'star-on'}
+			<path
+				d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1-4.5-4.3 6.1-.8z"
+				fill={name === 'star-on' ? 'currentColor' : 'none'}
+			/>
+		{:else if name === 'convert'}
+			<path d="M4 8h13" /><path d="m14 4 4 4-4 4" /><path d="M20 16H7" /><path d="m10 12-4 4 4 4" />
+		{:else}
+			<circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none" />
+		{/if}
+	</svg>
+{/snippet}
+
+<!-- Desktop: ⋯ popover with the less-common actions -->
+{#if menuItem && menuAnchor}
+	{@const m = menuItem}
+	{@const a = menuAnchor}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="pop-bg" onclick={() => (menuItem = null)} oncontextmenu={(e) => (e.preventDefault(), (menuItem = null))}>
+		<div
+			class="pop"
+			style:right={`${a.right}px`}
+			style:top={a.up ? 'auto' : `${a.top}px`}
+			style:bottom={a.up ? `${window.innerHeight - a.top}px` : 'auto'}
+			onclick={(e) => e.stopPropagation()}
+			role="menu"
+			tabindex="-1"
+		>
+			{#if m.type === 'file' && canEditInMedia(m.item)}
+				<a role="menuitem" href={mediaHref(m.item)} onclick={() => (menuItem = null)}>Edit in Media</a>
+			{/if}
+			<button type="button" role="menuitem" onclick={() => fromMenu(() => openRename(m.type, m.item.id, m.item.name))}>
+				Rename
+			</button>
+			<button
+				type="button"
+				role="menuitem"
+				onclick={() =>
+					fromMenu(() =>
+						openMove(m.type, m.item.id, m.item.name, m.type === 'file' ? m.item.folder_id : m.item.parent_id)
+					)}
+			>
+				Move
+			</button>
+			<div class="pop-sep"></div>
+			<button type="button" role="menuitem" class="danger" onclick={() => fromMenu(() => trashItem(m.type, m.item.id, m.item.name))}>
+				Move to Trash
+			</button>
+		</div>
+	</div>
+{/if}
+
 <!-- Mobile: per-item action sheet -->
-{#if menuItem}
+{#if menuItem && !menuAnchor}
 	{@const m = menuItem}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1399,6 +1520,13 @@
 						download={m.item.name}
 						onclick={() => (menuItem = null)}>Download</a
 					>
+					{#if canConvert(m.item)}
+						{@const cf = m.item}
+						<button type="button" onclick={() => fromMenu(() => openConvert(cf))}>Convert</button>
+					{/if}
+					{#if canEditInMedia(m.item)}
+						<a href={mediaHref(m.item)} onclick={() => (menuItem = null)}>Edit in Media</a>
+					{/if}
 				{/if}
 				<button type="button" onclick={() => fromMenu(() => toggleStar(m.type, m.item.id, m.item.starred))}>
 					{m.item.starred ? 'Unstar' : 'Star'}
@@ -1930,6 +2058,87 @@
 		gap: 0.25rem;
 		padding: 0.35rem 0.55rem 0.55rem;
 	}
+	.icon-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.85rem;
+		height: 1.85rem;
+		padding: 0;
+		border-radius: var(--r-sm);
+		border: 1px solid transparent;
+		background: transparent;
+		color: var(--mp-text-muted);
+		cursor: pointer;
+		text-decoration: none;
+		flex-shrink: 0;
+	}
+	.icon-btn:hover {
+		background: var(--mp-bg);
+		border-color: var(--mp-border);
+		color: var(--mp-accent);
+	}
+	.icon-btn:focus-visible {
+		outline: 2px solid var(--mp-accent);
+		outline-offset: 1px;
+	}
+	.icon-btn.starred {
+		color: var(--mp-yellow);
+	}
+	/* Desktop shows star state on the icon; phones (no icon row) get this marker. */
+	.star-dot {
+		display: none;
+		color: var(--mp-yellow);
+		font-size: 0.8em;
+	}
+	.pop-bg {
+		position: fixed;
+		inset: 0;
+		z-index: 165;
+	}
+	.pop {
+		position: fixed;
+		min-width: 11rem;
+		padding: 0.3rem;
+		display: flex;
+		flex-direction: column;
+		background: var(--mp-bg-elevated);
+		border: 1px solid var(--mp-border-strong);
+		border-radius: var(--r-md);
+		box-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.35);
+	}
+	.pop > button {
+		text-align: left;
+		padding: 0.48rem 0.7rem;
+		border: none;
+		border-radius: var(--r-sm);
+		background: transparent;
+		color: var(--mp-text);
+		font: 500 0.82rem var(--ui-font);
+		cursor: pointer;
+	}
+	.pop > a {
+		padding: 0.48rem 0.7rem;
+		border-radius: var(--r-sm);
+		color: var(--mp-text);
+		font: 500 0.82rem var(--ui-font);
+		text-decoration: none;
+	}
+	.pop > a:hover,
+	.pop > a:focus-visible,
+	.pop > button:hover,
+	.pop > button:focus-visible {
+		background: var(--mp-bg-hover, var(--mp-bg));
+		outline: none;
+	}
+	.pop > button.danger {
+		color: var(--mp-red);
+	}
+	.pop-sep {
+		height: 1px;
+		margin: 0.25rem 0.3rem;
+		background: var(--mp-border);
+	}
 	.act-btn {
 		padding: 0.18rem 0.42rem;
 		border-radius: var(--r-sm);
@@ -2378,7 +2587,8 @@
 	}
 
 	@media (max-width: 820px) {
-		.show-sm {
+		.show-sm,
+		.star-dot {
 			display: inline-block;
 		}
 		.sidebar,
