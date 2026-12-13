@@ -3,6 +3,7 @@
  *   GET  ?token=                         link info for the upload page
  *   POST {action:'start'|'complete'|'abort', token, ...}
  *   PUT  ?token=&file_id=&part=N         one raw part of the file
+ *   PUT  ?token=&name=[&from=]           a whole file (up to one part) in a single request
  */
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDriveBucket, getDriveDb, jsonResponse } from '../../../../lib/server/cf.ts';
@@ -13,6 +14,7 @@ import {
 	startUpload,
 	uploadLinkInfo,
 	uploadPart,
+	uploadSmallFile,
 	type MultipartBucket
 } from '../../../../lib/server/uploadLinks.ts';
 
@@ -80,20 +82,35 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 	try {
 		const { db, bucket } = bindings(platform);
 		const length = Number(request.headers.get('content-length'));
-		if (!request.body || !Number.isFinite(length)) throw new UploadLinkError('Content-Length required', 411);
-		const part = await uploadPart(
-			db,
-			bucket,
-			(url.searchParams.get('token') || '').trim(),
-			(url.searchParams.get('file_id') || '').trim(),
-			Number(url.searchParams.get('part')),
-			length,
-			// Workers: stream straight into R2 (FixedLengthStream gives R2 the length it needs).
-			// Elsewhere (vite dev, Node) buffer the part; parts are at most UPLOAD_PART_BYTES.
+		if (!request.body || !Number.isFinite(length) || length <= 0) throw new UploadLinkError('Content-Length required', 411);
+		const token = (url.searchParams.get('token') || '').trim();
+		const fileId = (url.searchParams.get('file_id') || '').trim();
+		// Workers: stream straight into R2 (FixedLengthStream gives R2 the length it needs).
+		// Elsewhere (vite dev, Node) buffer it; a request carries at most UPLOAD_PART_BYTES.
+		const body = async () =>
 			typeof FixedLengthStream === 'function'
-				? request.body.pipeThrough(new FixedLengthStream(length))
-				: await request.arrayBuffer()
-		);
+				? request.body!.pipeThrough(new FixedLengthStream(length))
+				: await request.arrayBuffer();
+
+		if (!fileId) {
+			const now = Date.now();
+			const file = await uploadSmallFile(
+				db,
+				bucket,
+				token,
+				{
+					name: url.searchParams.get('name') || decodeURIComponent(request.headers.get('x-filename') || ''),
+					mime: (request.headers.get('content-type') || '').split(';')[0].trim(),
+					uploader: url.searchParams.get('from') || ''
+				},
+				length,
+				await body(),
+				now
+			);
+			return jsonResponse({ ok: true, file, link: await uploadLinkInfo(db, token, now) }, 200, NO_STORE);
+		}
+
+		const part = await uploadPart(db, bucket, token, fileId, Number(url.searchParams.get('part')), length, await body());
 		return jsonResponse({ ok: true, ...part }, 200, NO_STORE);
 	} catch (err) {
 		return fail(err);

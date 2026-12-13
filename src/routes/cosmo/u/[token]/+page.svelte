@@ -24,12 +24,16 @@
 		fileId?: string;
 	}
 
+	let { data }: { data: { link: LinkInfo | null; error: string } } = $props();
+
 	const token = $derived(page.params.token || '');
 	const API = '/cosmo/api/drop';
 
-	let loading = $state(true);
-	let loadError = $state('');
-	let link = $state<LinkInfo | null>(null);
+	// Rendered on the server; refreshed in the browser after each upload.
+	// svelte-ignore state_referenced_locally
+	let loadError = $state(data.error);
+	// svelte-ignore state_referenced_locally
+	let link = $state<LinkInfo | null>(data.link);
 	let items = $state<Item[]>([]);
 	let uploader = $state('');
 	let dragging = $state(false);
@@ -83,9 +87,6 @@
 	}
 
 	onMount(() => {
-		refresh()
-			.catch((e) => (loadError = e instanceof Error ? e.message : String(e)))
-			.finally(() => (loading = false));
 		const t = setInterval(() => (now = Date.now()), 30_000);
 		const stop = (e: Event) => e.preventDefault();
 		window.addEventListener('dragover', stop);
@@ -211,9 +212,7 @@
 	<SiteBar title="Upload" accent="via cosmo" />
 
 	<main class="main">
-		{#if loading}
-			<div class="card center">Loading…</div>
-		{:else if loadError || !link}
+		{#if loadError || !link}
 			<div class="card center err">{loadError || 'Upload link unavailable'}</div>
 		{:else}
 			<div class="card">
@@ -298,6 +297,31 @@
 					{#if doneCount > 0}
 						<p class="sent-note">{doneCount} file{doneCount === 1 ? '' : 's'} sent.</p>
 					{/if}
+				{/if}
+
+				{#if active}
+					{@const apiUrl = `${page.url.origin}${API}?token=${token}`}
+					{@const oneShotMb = Math.min(link.part_bytes, link.max_file_bytes) / 1024 ** 2}
+					<details class="script">
+						<summary>Upload from a script or AI agent</summary>
+						<p>Send a file of up to {oneShotMb} MB in one request (raw bytes as the body):</p>
+						<pre><code>curl -T photo.jpg "{apiUrl}&name=photo.jpg&from=YourName"</code></pre>
+						<p>
+							<code>name</code> is the filename to save, <code>from</code> (optional) says who sent it. The reply is JSON
+							with <code>ok</code>, the saved file and how many files are left.
+						</p>
+						{#if link.max_file_bytes > link.part_bytes}
+							<p>
+								Bigger files, up to {fmtBytes(link.max_file_bytes)}: POST
+								<code>{`{"action":"start","token":"${token}","name":…,"size":…,"mime":…}`}</code> to
+								<code>{page.url.origin}{API}</code>, PUT each {fmtBytes(link.part_bytes)} piece to
+								<code>{apiUrl}&file_id=…&part=N</code> (exact length; the last one is shorter), then POST
+								<code>{`{"action":"complete","token":…,"file_id":…,"parts":[{"part_number":1,"etag":…}]}`}</code>
+								with the etags the PUTs returned.
+							</p>
+						{/if}
+						<p>Link status as JSON: <code>GET {apiUrl}</code></p>
+					</details>
 				{/if}
 			</div>
 		{/if}
@@ -478,6 +502,33 @@
 	}
 	.item.done .bar span {
 		background: var(--mp-green, #2a8a4a);
+	}
+	.script {
+		margin-top: 1.1rem;
+		font: 400 0.8rem/1.5 var(--ui-font);
+		color: var(--mp-text-muted);
+	}
+	.script summary {
+		cursor: pointer;
+		color: var(--mp-text);
+	}
+	.script p {
+		margin: 0.5rem 0;
+	}
+	.script code {
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		word-break: break-all;
+	}
+	.script pre {
+		margin: 0.4rem 0;
+		padding: 0.6rem 0.7rem;
+		border-radius: var(--r-sm);
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		overflow-x: auto;
+		white-space: pre-wrap;
+		word-break: break-all;
 	}
 	.sent-note {
 		margin: 0.8rem 0 0;

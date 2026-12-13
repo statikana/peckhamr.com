@@ -19,6 +19,7 @@ import {
 	uploadDescription,
 	uploadLinkInfo,
 	uploadPart,
+	uploadSmallFile,
 	type MultipartBucket
 } from './uploadLinks.ts';
 
@@ -227,4 +228,17 @@ test('owner can only create links into their own live folders', async () => {
 	const root = await createUploadLink(db, 'owner', parseLinkOptions({ max_file_mb: 10, window_hours: 1 }), now);
 	assert.match(root.token, /^[0-9a-f]{24}$/);
 	assert.equal(root.expires_at, now + 3600_000);
+});
+
+test('one-request uploads for scripts', async () => {
+	const { db, bucket, objects, token, now } = await setup({ max_files: 1 });
+	const opts = { name: 'notes.txt', mime: 'text/plain', uploader: 'bot' };
+	await rejects(uploadSmallFile(db, bucket, token, opts, 0, new ArrayBuffer(0), now), 411);
+	await rejects(uploadSmallFile(db, bucket, token, opts, 11 * MB, new ArrayBuffer(0), now), 413);
+	// Declared length that doesn't match the body is caught at complete, and the slot comes back.
+	await rejects(uploadSmallFile(db, bucket, token, opts, 10, new ArrayBuffer(7), now), 400);
+	assert.equal((await uploadLinkInfo(db, token, now)).remaining, 1);
+	const done = await uploadSmallFile(db, bucket, token, opts, 7, new ArrayBuffer(7), now);
+	assert.equal(objects.get(`drive/owner/${done.id}`), 7);
+	assert.equal((await uploadLinkInfo(db, token, now)).status, 'full');
 });

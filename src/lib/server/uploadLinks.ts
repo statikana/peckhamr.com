@@ -388,6 +388,37 @@ export async function completeUpload(
 	return { id: p.file_id, name: p.name, size_bytes: p.size_bytes };
 }
 
+/**
+ * One-request upload for scripts (`curl -T file ".../cosmo/api/drop?token=…&name=…"`): start, a
+ * single part and complete in one go. Limited to one part's worth (UPLOAD_PART_BYTES); bigger
+ * files use the start / part / complete flow.
+ */
+export async function uploadSmallFile(
+	db: D1Database,
+	bucket: MultipartBucket,
+	token: string,
+	input: { name: string; mime: string; uploader: string },
+	contentLength: number,
+	body: ReadableStream | ArrayBuffer,
+	now: number
+) {
+	if (!Number.isInteger(contentLength) || contentLength <= 0) throw new UploadLinkError('Content-Length required', 411);
+	if (contentLength > UPLOAD_PART_BYTES) {
+		throw new UploadLinkError(
+			`One-request uploads take up to ${UPLOAD_PART_BYTES / MB} MB; use start/part/complete for bigger files`,
+			413
+		);
+	}
+	const started = await startUpload(db, bucket, token, { ...input, size: contentLength }, now);
+	try {
+		const part = await uploadPart(db, bucket, token, started.file_id, 1, contentLength, body);
+		return await completeUpload(db, bucket, token, started.file_id, [part], now);
+	} catch (err) {
+		await abortUpload(db, bucket, token, started.file_id).catch(() => {});
+		throw err;
+	}
+}
+
 /** Uploader cancelled or a part failed: drop the upload and give the slot back. */
 export async function abortUpload(db: D1Database, bucket: MultipartBucket, token: string, fileId: string) {
 	const p = await db
