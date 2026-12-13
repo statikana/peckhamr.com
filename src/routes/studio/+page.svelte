@@ -19,6 +19,9 @@
 	} from '../../lib/studio/browserEngine';
 	import { buildPdfFromCanvases } from '../../lib/studio/pdf';
 	import { rotationLayout } from '../../lib/studio/rotate';
+	import { defaultOutputFormat } from '../../lib/studio/defaultFormat';
+	import InfoTip from '../../lib/studio/InfoTip.svelte';
+	import { AUDIO_HELP, PDF_HELP, PHOTO_HELP, VIDEO_HELP } from '../../lib/studio/controlHelp';
 	import { estimateEncodedSize, findQualityForSize, formatEstimate, type SizeEstimate } from '../../lib/studio/estimateSize';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
@@ -655,6 +658,20 @@
 		filesQueue = arr;
 		selectedIdx = 0;
 		selectFile(0);
+		// Output starts in the input's format (set on load only, so a format picked
+		// for a batch isn't reset when clicking between files).
+		const kind = detectMediaKind(arr[0]);
+		const fmt = defaultOutputFormat(arr[0].name, arr[0].type, kind);
+		if (kind === 'photo') photoFormat = fmt;
+		else if (kind === 'video') videoFormat = fmt;
+		else audioFormat = fmt;
+	}
+
+	function inputFormat(kind: 'photo' | 'video' | 'audio'): string {
+		const f = currentFile;
+		return f && detectMediaKind(f) === kind
+			? defaultOutputFormat(f.name, f.type, kind)
+			: { photo: 'jpg', video: 'mp4', audio: 'mp3' }[kind];
 	}
 
 	function selectFile(idx: number) {
@@ -751,7 +768,7 @@
 
 	// Each tab's "reset" restores every setting on that tab, output format and quality included.
 	function resetPhotoAdjustments() {
-		photoFormat = isPdfInput ? 'png' : 'jpg';
+		photoFormat = inputFormat('photo');
 		photoQuality = 88;
 		photoLockAspect = true;
 		photoLockSize = false;
@@ -790,7 +807,7 @@
 	}
 
 	function resetVideoSettings() {
-		videoFormat = 'mp4';
+		videoFormat = inputFormat('video');
 		videoCodec = 'h264';
 		videoCrf = 23;
 		resetVideoEdits();
@@ -817,7 +834,7 @@
 	}
 
 	function resetAudioSettings() {
-		audioFormat = 'mp3';
+		audioFormat = inputFormat('audio');
 		audioBitrate = '192k';
 		audioSampleRate = 0;
 		audioChannels = 0;
@@ -1105,13 +1122,16 @@
 				jpg: 'image/jpeg',
 				png: 'image/png',
 				webp: 'image/webp',
-				avif: 'image/avif',
-				gif: 'image/png'
+				avif: 'image/avif'
 			};
 			const mime = mimeMap[photoFormat] || 'image/jpeg';
 			blob = await new Promise((resolve) =>
 				canvas.toBlob((b) => resolve(b || new Blob()), mime, photoQuality / 100)
 			);
+			// Browsers without an encoder silently return PNG; don't save that under the wrong extension.
+			if (blob.type !== mime) {
+				throw new Error(`this browser can't encode ${photoFormat.toUpperCase()}; pick another format`);
+			}
 		}
 		const url = URL.createObjectURL(blob);
 		const outName = `${stem}${stemSuffix}_${canvas.width}x${canvas.height}.${photoFormat}`;
@@ -2246,7 +2266,7 @@
 
 				<div class="ctrl-grid">
 					<label class="field">
-						<span>output format</span>
+						<span class="s-label">output format<InfoTip text={PHOTO_HELP.format} label="output format" /></span>
 						<select bind:value={photoFormat}>
 							<option value="png">png (lossless image)</option>
 							<option value="jpg">jpg (photo)</option>
@@ -2256,13 +2276,12 @@
 							<option value="ico">ico (favicon)</option>
 							<option value="bmp">bmp</option>
 							<option value="tiff">tiff</option>
-							<option value="gif">gif</option>
 						</select>
 					</label>
 
 					<label class="field">
 						<span class="q-label">
-							<span class="s-label">quality ({photoQuality}%){@render sliderReset(photoQuality != 88, () => (photoQuality = 88), 'quality')}</span>
+							<span class="s-label">quality ({photoQuality}%)<InfoTip text={PHOTO_HELP.quality} label="quality" />{@render sliderReset(photoQuality != 88, () => (photoQuality = 88), 'quality')}</span>
 							{#if photoEstimate}
 								<b class="q-est" class:dim={photoEstimating} title={photoEstimate.exact ? 'Exact output size' : 'Estimated from a downscaled sample'}>
 									{formatEstimate(photoEstimate, currentFile?.size ?? 0)}
@@ -2289,7 +2308,7 @@
 
 					{#if isPdfInput}
 						<label class="field">
-							<span>pdf pages to convert</span>
+							<span class="s-label">pdf pages to convert<InfoTip text={PDF_HELP.pages} label="pdf pages" /></span>
 							<select bind:value={pdfPageMode}>
 								<option value="all">all pages ({pdfTotalPages || 'all'} images)</option>
 								<option value="current">current page only (p.{pdfPreviewPage})</option>
@@ -2299,7 +2318,7 @@
 						</label>
 
 						<label class="field">
-							<span>pdf render dpi</span>
+							<span class="s-label">pdf render dpi<InfoTip text={PDF_HELP.dpi} label="pdf render dpi" /></span>
 							<select
 								bind:value={pdfDpi}
 								onchange={() => {
@@ -2317,7 +2336,7 @@
 
 						{#if pdfPageMode === 'range'}
 							<label class="field" style="grid-column: 1 / -1;">
-								<span>page range (1..{pdfTotalPages || 'N'})</span>
+								<span class="s-label">page range (1..{pdfTotalPages || 'N'})<InfoTip text={PDF_HELP.range} label="page range" /></span>
 								<input
 									type="text"
 									placeholder="e.g. 1-3, 5"
@@ -2329,7 +2348,7 @@
 
 					{#if photoFormat === 'pdf'}
 						<label class="field">
-							<span>pdf page size</span>
+							<span class="s-label">pdf page size<InfoTip text={PDF_HELP.pageSize} label="pdf page size" /></span>
 							<select bind:value={pdfPageLayout}>
 								<option value="fit">fit to image (exact px)</option>
 								<option value="letter">us letter (8.5 × 11 in)</option>
@@ -2341,14 +2360,14 @@
 							<div class="field" style="justify-content: flex-end;">
 								<label class="chk" style="padding-bottom: 0.3rem;">
 									<input type="checkbox" bind:checked={pdfMergeQueue} />
-									<span>merge all {filesQueue.length} files into 1 pdf</span>
+									<span>merge all {filesQueue.length} files into 1 pdf</span><InfoTip text={PDF_HELP.merge} label="merge into one PDF" />
 								</label>
 							</div>
 						{/if}
 					{/if}
 
 					<label class="field">
-						<span>downscale %</span>
+						<span class="s-label">downscale %<InfoTip text={PHOTO_HELP.scale} label="downscale" /></span>
 						<select bind:value={photoScalePct}>
 							<option value={100}>100% (original)</option>
 							<option value={75}>75%</option>
@@ -2360,7 +2379,7 @@
 					</label>
 
 					<label class="field">
-						<span>max edge px</span>
+						<span class="s-label">max edge px<InfoTip text={PHOTO_HELP.maxEdge} label="max edge" /></span>
 						<select bind:value={photoMaxDim}>
 							<option value={0}>none</option>
 							<option value={3840}>3840px (4k)</option>
@@ -2374,7 +2393,7 @@
 					</label>
 
 					<label class="field">
-						<span>width (px)</span>
+						<span class="s-label">width (px)<InfoTip text={PHOTO_HELP.width} label="width" /></span>
 						<input
 							type="number"
 							min="0"
@@ -2384,7 +2403,7 @@
 					</label>
 
 					<label class="field">
-						<span>height (px)</span>
+						<span class="s-label">height (px)<InfoTip text={PHOTO_HELP.height} label="height" /></span>
 						<input
 							type="number"
 							min="0"
@@ -2394,7 +2413,7 @@
 					</label>
 
 					<label class="field">
-						<span>aspect crop</span>
+						<span class="s-label">aspect crop<InfoTip text={PHOTO_HELP.crop} label="aspect crop" /></span>
 						<select bind:value={photoCropAspect}>
 							<option value="free">free (no crop)</option>
 							<option value="1:1">1:1 square</option>
@@ -2407,7 +2426,7 @@
 					</label>
 
 					<div class="field">
-						<span>rotate / flip</span>
+						<span class="s-label">rotate / flip<InfoTip text={PHOTO_HELP.rotate} label="rotate and flip" /></span>
 						<div class="btn-group">
 							<button type="button" class="btn-xs" onclick={() => (photoRotateDeg = (photoRotateDeg + 270) % 360)}>-90°</button>
 							<button type="button" class="btn-xs" onclick={() => (photoRotateDeg = (photoRotateDeg + 90) % 360)}>+90°</button>
@@ -2418,48 +2437,48 @@
 					</div>
 
 					<label class="field">
-						<span class="s-label">fine angle ({photoFineAngle}°){@render sliderReset(photoFineAngle != 0, () => (photoFineAngle = 0), 'fine angle')}</span>
+						<span class="s-label">fine angle ({photoFineAngle}°)<InfoTip text={PHOTO_HELP.fineAngle} label="fine angle" />{@render sliderReset(photoFineAngle != 0, () => (photoFineAngle = 0), 'fine angle')}</span>
 						<input type="range" min="-45" max="45" step="0.5" bind:value={photoFineAngle} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">brightness ({photoBrightness}){@render sliderReset(photoBrightness != 1, () => (photoBrightness = 1), 'brightness')}</span>
+						<span class="s-label">brightness ({photoBrightness})<InfoTip text={PHOTO_HELP.brightness} label="brightness" />{@render sliderReset(photoBrightness != 1, () => (photoBrightness = 1), 'brightness')}</span>
 						<input type="range" min="0.2" max="2.0" step="0.05" bind:value={photoBrightness} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">contrast ({photoContrast}){@render sliderReset(photoContrast != 1, () => (photoContrast = 1), 'contrast')}</span>
+						<span class="s-label">contrast ({photoContrast})<InfoTip text={PHOTO_HELP.contrast} label="contrast" />{@render sliderReset(photoContrast != 1, () => (photoContrast = 1), 'contrast')}</span>
 						<input type="range" min="0.2" max="2.5" step="0.05" bind:value={photoContrast} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">saturation ({photoSaturation}){@render sliderReset(photoSaturation != 1, () => (photoSaturation = 1), 'saturation')}</span>
+						<span class="s-label">saturation ({photoSaturation})<InfoTip text={PHOTO_HELP.saturation} label="saturation" />{@render sliderReset(photoSaturation != 1, () => (photoSaturation = 1), 'saturation')}</span>
 						<input type="range" min="0.0" max="2.5" step="0.05" bind:value={photoSaturation} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">sharpness ({photoSharpness}){@render sliderReset(photoSharpness != 1, () => (photoSharpness = 1), 'sharpness')}</span>
+						<span class="s-label">sharpness ({photoSharpness})<InfoTip text={PHOTO_HELP.sharpness} label="sharpness" />{@render sliderReset(photoSharpness != 1, () => (photoSharpness = 1), 'sharpness')}</span>
 						<input type="range" min="0.0" max="3.0" step="0.1" bind:value={photoSharpness} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">blur ({photoBlurPx}px){@render sliderReset(photoBlurPx != 0, () => (photoBlurPx = 0), 'blur')}</span>
+						<span class="s-label">blur ({photoBlurPx}px)<InfoTip text={PHOTO_HELP.blur} label="blur" />{@render sliderReset(photoBlurPx != 0, () => (photoBlurPx = 0), 'blur')}</span>
 						<input type="range" min="0" max="20" step="0.5" bind:value={photoBlurPx} />
 					</label>
 				</div>
 
 				<div class="toggles-row">
-					<label class="chk"><input type="checkbox" bind:checked={photoLockAspect} /><span>lock aspect</span></label>
-					<label class="chk" title="Rotating keeps the pixel size and shrinks the image to fit, instead of growing the canvas">
-						<input type="checkbox" bind:checked={photoLockSize} /><span>lock size</span>
+					<label class="chk"><input type="checkbox" bind:checked={photoLockAspect} /><span>lock aspect</span><InfoTip text={PHOTO_HELP.lockAspect} label="lock aspect" /></label>
+					<label class="chk">
+						<input type="checkbox" bind:checked={photoLockSize} /><span>lock size</span><InfoTip text={PHOTO_HELP.lockSize} label="lock size" />
 					</label>
-					<label class="chk"><input type="checkbox" bind:checked={photoStripExif} /><span>strip exif</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoGrayscale} /><span>grayscale</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoInvert} /><span>invert</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoSepia} /><span>sepia</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoAutocontrast} /><span>auto-level</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoDocScan} /><span>doc scan</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoTranscribe} /><span>ocr ({engineMode === 'gpu' && pcAvailable ? 'vlm latex' : 'browser tesseract'})</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoStripExif} /><span>strip exif</span><InfoTip text={PHOTO_HELP.stripExif} label="strip exif" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoGrayscale} /><span>grayscale</span><InfoTip text={PHOTO_HELP.grayscale} label="grayscale" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoInvert} /><span>invert</span><InfoTip text={PHOTO_HELP.invert} label="invert" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoSepia} /><span>sepia</span><InfoTip text={PHOTO_HELP.sepia} label="sepia" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoAutocontrast} /><span>auto-level</span><InfoTip text={PHOTO_HELP.autoLevel} label="auto-level" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoDocScan} /><span>doc scan</span><InfoTip text={PHOTO_HELP.docScan} label="doc scan" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoTranscribe} /><span>ocr ({engineMode === 'gpu' && pcAvailable ? 'vlm latex' : 'browser tesseract'})</span><InfoTip text={PHOTO_HELP.ocr} label="OCR" /></label>
 				</div>
 
 				{#if photoTranscribe}
@@ -2485,7 +2504,7 @@
 
 				<div class="ctrl-grid">
 					<label class="field">
-						<span>format / output</span>
+						<span class="s-label">format / output<InfoTip text={VIDEO_HELP.format} label="video format" /></span>
 						<select bind:value={videoFormat}>
 							<option value="mp4">mp4 (video)</option>
 							<option value="webm">webm (vp9)</option>
@@ -2501,7 +2520,7 @@
 					</label>
 
 					<label class="field">
-						<span>codec</span>
+						<span class="s-label">codec<InfoTip text={VIDEO_HELP.codec} label="codec" /></span>
 						<select bind:value={videoCodec}>
 							<option value="h264">h.264 (universal)</option>
 							<option value="h265">h.265 / hevc (smaller)</option>
@@ -2510,7 +2529,7 @@
 					</label>
 
 					<label class="field">
-						<span>downscale resolution</span>
+						<span class="s-label">downscale resolution<InfoTip text={VIDEO_HELP.resolution} label="resolution" /></span>
 						<select bind:value={videoResolution}>
 							<option value="original">original</option>
 							<option value="2160p">2160p (4k)</option>
@@ -2523,7 +2542,7 @@
 					</label>
 
 					<label class="field">
-						<span>frame rate (fps)</span>
+						<span class="s-label">frame rate (fps)<InfoTip text={VIDEO_HELP.fps} label="frame rate" /></span>
 						<select bind:value={videoFps}>
 							<option value={0}>original</option>
 							<option value={60}>60 fps</option>
@@ -2535,37 +2554,37 @@
 					</label>
 
 					<label class="field">
-						<span class="s-label">crf quality ({videoCrf}){@render sliderReset(videoCrf != 23, () => (videoCrf = 23), 'crf quality')}</span>
+						<span class="s-label">crf quality ({videoCrf})<InfoTip text={VIDEO_HELP.crf} label="CRF quality" />{@render sliderReset(videoCrf != 23, () => (videoCrf = 23), 'crf quality')}</span>
 						<input type="range" min="14" max="36" bind:value={videoCrf} />
 					</label>
 
 					<label class="field">
-						<span>target max mb (0=off)</span>
+						<span class="s-label">target max mb (0=off)<InfoTip text={VIDEO_HELP.targetMb} label="target max MB" /></span>
 						<input type="number" min="0" step="1" placeholder="e.g. 8 or 25" bind:value={videoTargetMb} />
 					</label>
 
 					<label class="field">
-						<span>trim start (s / hh:mm:ss)</span>
+						<span class="s-label">trim start (s / hh:mm:ss)<InfoTip text={VIDEO_HELP.trimStart} label="trim start" /></span>
 						<input type="text" placeholder="0.0" bind:value={videoTrimStart} />
 					</label>
 
 					<label class="field">
-						<span>trim end (s / hh:mm:ss)</span>
+						<span class="s-label">trim end (s / hh:mm:ss)<InfoTip text={VIDEO_HELP.trimEnd} label="trim end" /></span>
 						<input type="text" placeholder="end" bind:value={videoTrimEnd} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">speed ({videoSpeed}x){@render sliderReset(videoSpeed != 1, () => (videoSpeed = 1), 'speed')}</span>
+						<span class="s-label">speed ({videoSpeed}x)<InfoTip text={VIDEO_HELP.speed} label="speed" />{@render sliderReset(videoSpeed != 1, () => (videoSpeed = 1), 'speed')}</span>
 						<input type="range" min="0.25" max="4.0" step="0.05" bind:value={videoSpeed} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">audio gain ({videoGainDb} dB){@render sliderReset(videoGainDb != 0, () => (videoGainDb = 0), 'audio gain')}</span>
+						<span class="s-label">audio gain ({videoGainDb} dB)<InfoTip text={VIDEO_HELP.gain} label="audio gain" />{@render sliderReset(videoGainDb != 0, () => (videoGainDb = 0), 'audio gain')}</span>
 						<input type="range" min="-20" max="20" step="1" bind:value={videoGainDb} />
 					</label>
 
 					<div class="field" style="grid-column: 1 / -1;">
-						<span>rotate / flip</span>
+						<span class="s-label">rotate / flip<InfoTip text={VIDEO_HELP.rotate} label="rotate and flip" /></span>
 						<div class="btn-group">
 							<button type="button" class="btn-xs" onclick={() => (videoRotateDeg = (videoRotateDeg + 270) % 360)}>-90°</button>
 							<button type="button" class="btn-xs" onclick={() => (videoRotateDeg = (videoRotateDeg + 90) % 360)}>+90°</button>
@@ -2577,11 +2596,11 @@
 				</div>
 
 				<div class="toggles-row">
-					<label class="chk"><input type="checkbox" bind:checked={videoMute} /><span>strip audio</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={videoNormalize} /><span>loudnorm</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={videoGrayscale} /><span>grayscale</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={videoBurnSubs} /><span>burn-in subtitles</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoMute} /><span>strip audio</span><InfoTip text={VIDEO_HELP.mute} label="strip audio" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoNormalize} /><span>loudnorm</span><InfoTip text={VIDEO_HELP.loudnorm} label="loudnorm" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoGrayscale} /><span>grayscale</span><InfoTip text={VIDEO_HELP.grayscale} label="grayscale" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span><InfoTip text={VIDEO_HELP.transcribe} label="transcribe" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoBurnSubs} /><span>burn-in subtitles</span><InfoTip text={VIDEO_HELP.burnSubs} label="burn-in subtitles" /></label>
 				</div>
 
 			{:else}
@@ -2598,7 +2617,7 @@
 
 				<div class="ctrl-grid">
 					<label class="field">
-						<span>format</span>
+						<span class="s-label">format<InfoTip text={AUDIO_HELP.format} label="audio format" /></span>
 						<select bind:value={audioFormat}>
 							<option value="mp3">mp3</option>
 							<option value="wav">wav (pcm)</option>
@@ -2610,7 +2629,7 @@
 					</label>
 
 					<label class="field">
-						<span>bitrate</span>
+						<span class="s-label">bitrate<InfoTip text={AUDIO_HELP.bitrate} label="bitrate" /></span>
 						<select bind:value={audioBitrate}>
 							<option value="320k">320 kbps</option>
 							<option value="256k">256 kbps</option>
@@ -2622,7 +2641,7 @@
 					</label>
 
 					<label class="field">
-						<span>sample rate</span>
+						<span class="s-label">sample rate<InfoTip text={AUDIO_HELP.sampleRate} label="sample rate" /></span>
 						<select bind:value={audioSampleRate}>
 							<option value={0}>original</option>
 							<option value={48000}>48000 Hz</option>
@@ -2633,7 +2652,7 @@
 					</label>
 
 					<label class="field">
-						<span>channels</span>
+						<span class="s-label">channels<InfoTip text={AUDIO_HELP.channels} label="channels" /></span>
 						<select bind:value={audioChannels}>
 							<option value={0}>original</option>
 							<option value={2}>stereo (2ch)</option>
@@ -2642,32 +2661,32 @@
 					</label>
 
 					<label class="field">
-						<span>trim start (s)</span>
+						<span class="s-label">trim start (s)<InfoTip text={AUDIO_HELP.trimStart} label="trim start" /></span>
 						<input type="text" placeholder="0.0" bind:value={audioTrimStart} />
 					</label>
 
 					<label class="field">
-						<span>trim end (s)</span>
+						<span class="s-label">trim end (s)<InfoTip text={AUDIO_HELP.trimEnd} label="trim end" /></span>
 						<input type="text" placeholder="end" bind:value={audioTrimEnd} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">speed / tempo ({audioSpeed}x){@render sliderReset(audioSpeed != 1, () => (audioSpeed = 1), 'speed')}</span>
+						<span class="s-label">speed / tempo ({audioSpeed}x)<InfoTip text={AUDIO_HELP.speed} label="speed" />{@render sliderReset(audioSpeed != 1, () => (audioSpeed = 1), 'speed')}</span>
 						<input type="range" min="0.5" max="2.0" step="0.05" bind:value={audioSpeed} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">pitch ({audioPitchSemitones > 0 ? `+${audioPitchSemitones}` : audioPitchSemitones} st){@render sliderReset(audioPitchSemitones != 0, () => (audioPitchSemitones = 0), 'pitch')}</span>
+						<span class="s-label">pitch ({audioPitchSemitones > 0 ? `+${audioPitchSemitones}` : audioPitchSemitones} st)<InfoTip text={AUDIO_HELP.pitch} label="pitch" />{@render sliderReset(audioPitchSemitones != 0, () => (audioPitchSemitones = 0), 'pitch')}</span>
 						<input type="range" min="-12" max="12" step="1" bind:value={audioPitchSemitones} />
 					</label>
 
 					<label class="field">
-						<span class="s-label">gain ({audioGainDb} dB){@render sliderReset(audioGainDb != 0, () => (audioGainDb = 0), 'gain')}</span>
+						<span class="s-label">gain ({audioGainDb} dB)<InfoTip text={AUDIO_HELP.gain} label="gain" />{@render sliderReset(audioGainDb != 0, () => (audioGainDb = 0), 'gain')}</span>
 						<input type="range" min="-20" max="20" step="1" bind:value={audioGainDb} />
 					</label>
 
 					<label class="field">
-						<span>fade in / out (s)</span>
+						<span class="s-label">fade in / out (s)<InfoTip text={AUDIO_HELP.fade} label="fades" /></span>
 						<div class="row">
 							<input type="number" min="0" max="30" step="0.5" placeholder="in" bind:value={audioFadeIn} />
 							<input type="number" min="0" max="30" step="0.5" placeholder="out" bind:value={audioFadeOut} />
@@ -2676,12 +2695,12 @@
 				</div>
 
 				<div class="toggles-row">
-					<label class="chk"><input type="checkbox" bind:checked={audioNormalize} /><span>normalize</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioStripSilence} /><span>strip silence</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioVoiceClean} /><span>voice bandpass</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioReverse} /><span>reverse</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && pcAvailable ? 'gpu hpss' : 'browser'})</span></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioNormalize} /><span>normalize</span><InfoTip text={AUDIO_HELP.normalize} label="normalize" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioStripSilence} /><span>strip silence</span><InfoTip text={AUDIO_HELP.stripSilence} label="strip silence" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioVoiceClean} /><span>voice bandpass</span><InfoTip text={AUDIO_HELP.voiceClean} label="voice bandpass" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioReverse} /><span>reverse</span><InfoTip text={AUDIO_HELP.reverse} label="reverse" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span><InfoTip text={AUDIO_HELP.transcribe} label="transcribe" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && pcAvailable ? 'gpu hpss' : 'browser'})</span><InfoTip text={AUDIO_HELP.guitarTab} label="guitar tab" /></label>
 				</div>
 			{/if}
 		</section>
