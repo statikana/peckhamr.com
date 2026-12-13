@@ -34,7 +34,11 @@ With lock aspect on, width follows to keep the original image's proportions. If 
 
 	crop: `Trims the image to this shape, keeping the center. Happens first: resizing then applies to the cropped area, and rotation after that.
 
-A custom width/height with different proportions will stretch the crop, since lock aspect follows the original image, not the crop.`,
+With a drawn crop box, this instead locks the box to the chosen shape ("free" lets you drag any shape). A custom width/height with different proportions will stretch the crop, since lock aspect follows the original image, not the crop.`,
+
+	cropBox: `Draw opens a box over the original image: drag a corner or edge to resize it, drag inside to move it, or use the arrow keys (Shift for bigger steps). "done" shows the export again.
+
+The box replaces the centered aspect crop and keeps the shape picked in aspect crop. It's applied before resizing and rotation, so it's drawn on the unrotated image. "clear crop" or reset removes it. Browser processing only.`,
 
 	rotate: `Quarter turns swap width and height. Flips mirror the image. Fine angle adds on top of the quarter turns for the total rotation.`,
 

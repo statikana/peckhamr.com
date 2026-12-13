@@ -19,6 +19,8 @@
 	} from '../../lib/studio/browserEngine';
 	import { buildPdfFromCanvases } from '../../lib/studio/pdf';
 	import { rotationLayout } from '../../lib/studio/rotate';
+	import { cropRectToPixels, fitToRatio, initialCropRect, normRatio, type CropRect } from '../../lib/studio/crop';
+	import CropOverlay from '../../lib/studio/CropOverlay.svelte';
 	import { defaultOutputFormat } from '../../lib/studio/defaultFormat';
 	import InfoTip from '../../lib/studio/InfoTip.svelte';
 	import { AUDIO_HELP, PDF_HELP, PHOTO_HELP, VIDEO_HELP } from '../../lib/studio/controlHelp';
@@ -150,6 +152,9 @@
 	let photoFlipH = $state(false);
 	let photoFlipV = $state(false);
 	let photoCropAspect = $state('free');
+	// Drawn crop box (normalized to the source). Replaces the centered aspect crop when set.
+	let photoCropRect = $state<CropRect | null>(null);
+	let cropping = $state(false);
 	let photoBrightness = $state(1.0);
 	let photoContrast = $state(1.0);
 	let photoSaturation = $state(1.0);
@@ -509,6 +514,44 @@
 	// The adjusted canvas only depends on the non-quality settings; dragging quality just re-encodes.
 	let estCanvas: { key: string; canvas: HTMLCanvasElement } | null = null;
 
+	const CROP_ASPECTS: Record<string, number> = {
+		'1:1': 1,
+		'16:9': 16 / 9,
+		'9:16': 9 / 16,
+		'4:3': 4 / 3,
+		'3:2': 3 / 2,
+		a4: 1 / 1.4142
+	};
+
+	/** Normalized ratio the crop box keeps, from the aspect crop setting (null = free). */
+	const cropBoxRatio = $derived(
+		photoCropAspect in CROP_ASPECTS && mediaWidth > 0 && mediaHeight > 0
+			? normRatio(CROP_ASPECTS[photoCropAspect], mediaWidth, mediaHeight)
+			: null
+	);
+
+	function startCropping() {
+		if (!mediaWidth || !mediaHeight) return;
+		photoCropRect ??= initialCropRect(
+			mediaWidth,
+			mediaHeight,
+			photoCropAspect in CROP_ASPECTS ? CROP_ASPECTS[photoCropAspect] : null
+		);
+		cropping = true;
+	}
+
+	function clearCrop() {
+		photoCropRect = null;
+		cropping = false;
+	}
+
+	/** Changing the aspect setting reshapes an existing crop box to match. */
+	function onAspectChange() {
+		queueMicrotask(() => {
+			if (photoCropRect && cropBoxRatio !== null) photoCropRect = fitToRatio(photoCropRect, cropBoxRatio);
+		});
+	}
+
 	/** Formats with no alpha channel: transparent areas are filled white on export. */
 	const flattensAlpha = (fmt: string) => fmt === 'jpg' || fmt === 'bmp' || fmt === 'pdf' || fmt === 'tiff';
 
@@ -516,7 +559,7 @@
 		return JSON.stringify([
 			flattensAlpha(photoFormat),
 			file?.name, file?.size, file?.lastModified, photoScalePct, photoMaxDim, photoCustomW, photoCustomH,
-			photoLockAspect, photoLockSize, photoRotateDeg, photoFineAngle, photoFlipH, photoFlipV, photoCropAspect,
+			photoLockAspect, photoLockSize, photoRotateDeg, photoFineAngle, photoFlipH, photoFlipV, photoCropAspect, photoCropRect,
 			photoBrightness, photoContrast, photoSaturation, photoSharpness, photoBlurPx, photoGrayscale,
 			photoInvert, photoSepia, photoAutocontrast, photoDocScan
 		]);
@@ -657,6 +700,8 @@
 		const arr = Array.from(list);
 		filesQueue = arr;
 		selectedIdx = 0;
+		photoCropRect = null;
+		cropping = false;
 		selectFile(0);
 		// Output starts in the input's format (set on load only, so a format picked
 		// for a batch isn't reset when clicking between files).
@@ -794,6 +839,8 @@
 		photoFlipH = false;
 		photoFlipV = false;
 		photoCropAspect = 'free';
+		photoCropRect = null;
+		cropping = false;
 		photoBrightness = 1.0;
 		photoContrast = 1.0;
 		photoSaturation = 1.0;
@@ -959,16 +1006,14 @@
 		let cropY = 0;
 		let cropW = srcW;
 		let cropH = srcH;
-		const aspectMap: Record<string, number> = {
-			'1:1': 1,
-			'16:9': 16 / 9,
-			'9:16': 9 / 16,
-			'4:3': 4 / 3,
-			'3:2': 3 / 2,
-			a4: 1 / 1.4142
-		};
-		if (photoCropAspect in aspectMap) {
-			const targetRatio = aspectMap[photoCropAspect];
+		if (photoCropRect) {
+			const c = cropRectToPixels(photoCropRect, srcW, srcH);
+			cropX = c.x;
+			cropY = c.y;
+			cropW = c.w;
+			cropH = c.h;
+		} else if (photoCropAspect in CROP_ASPECTS) {
+			const targetRatio = CROP_ASPECTS[photoCropAspect];
 			const curRatio = srcW / srcH;
 			if (curRatio > targetRatio) {
 				cropW = Math.round(srcH * targetRatio);
@@ -1625,6 +1670,7 @@
 				flip_h: photoFlipH,
 				flip_v: photoFlipV,
 				crop_aspect: photoCropAspect,
+				crop_rect: photoCropRect,
 				brightness: photoBrightness,
 				contrast: photoContrast,
 				saturation: photoSaturation,
@@ -2141,6 +2187,20 @@
 					{#if activeTab === 'photo'}
 						{#if pdfLoadingPreview && !previewUrl}
 							<span class="muted">rendering pdf preview...</span>
+						{:else if cropping && photoCropRect && previewUrl}
+							<CropOverlay
+								src={previewUrl}
+								srcW={mediaWidth}
+								srcH={mediaHeight}
+								rect={photoCropRect}
+								ratio={cropBoxRatio}
+								onChange={(r) => (photoCropRect = r)}
+							/>
+							<div class="stage-bar">
+								<span class="muted">drag the corners, edges or the box; arrow keys nudge</span>
+								<button type="button" class="btn-xs" onclick={clearCrop}>clear crop</button>
+								<button type="button" class="btn-xs on" onclick={() => (cropping = false)}>done</button>
+							</div>
 						{:else if exportPreviewUrl}
 							<!-- The actual export (crop, rotation, filters, white fill for JPG/BMP/PDF/TIFF);
 							     the checkerboard is whatever stays transparent. -->
@@ -2159,7 +2219,7 @@
 								style="filter: {cssFilterPreview}; transform: {cssTransformPreview};"
 							/>
 						{/if}
-						{#if exportPreviewSize && !isPdfInput}
+						{#if exportPreviewSize && !isPdfInput && !cropping}
 							<div class="stage-bar">
 								<span class="muted">
 									export {exportPreviewSize.w}×{exportPreviewSize.h} ·
@@ -2412,9 +2472,10 @@
 						/>
 					</label>
 
-					<label class="field">
+					<div class="field">
 						<span class="s-label">aspect crop<InfoTip text={PHOTO_HELP.crop} label="aspect crop" /></span>
-						<select bind:value={photoCropAspect}>
+						<div class="crop-row">
+						<select bind:value={photoCropAspect} onchange={onAspectChange} aria-label="aspect crop">
 							<option value="free">free (no crop)</option>
 							<option value="1:1">1:1 square</option>
 							<option value="16:9">16:9 widescreen</option>
@@ -2423,7 +2484,19 @@
 							<option value="3:2">3:2 photo</option>
 							<option value="a4">a4 / letter</option>
 						</select>
-					</label>
+						<button
+							type="button"
+							class="btn-xs"
+							class:on={cropping || !!photoCropRect}
+							disabled={!currentFile || isPdfInput || !mediaWidth}
+							onclick={() => (cropping ? (cropping = false) : startCropping())}
+							title="Drag a crop box over the image"
+						>
+							{cropping ? 'done' : photoCropRect ? '✂ edit' : '✂ draw'}
+						</button>
+						<InfoTip text={PHOTO_HELP.cropBox} label="crop box" />
+						</div>
+					</div>
 
 					<div class="field">
 						<span class="s-label">rotate / flip<InfoTip text={PHOTO_HELP.rotate} label="rotate and flip" /></span>
@@ -2873,6 +2946,15 @@
 	.slider-reset:hover {
 		border-color: var(--mp-accent);
 		color: var(--mp-accent);
+	}
+	.crop-row {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	.crop-row select {
+		flex: 1;
+		min-width: 0;
 	}
 	.q-slider {
 		display: flex;
