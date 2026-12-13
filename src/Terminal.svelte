@@ -248,7 +248,7 @@ let commands = {
             const toolMap = {
                 courses: { url: appUrl("courses", "/"), desc: "UMich Course & Degree Planner" },
                 notes: { url: appUrl("notes", "/"), desc: "Class Notes & AI Search" },
-                media: { url: appUrl("media", "/"), desc: "Media Converter & Studio" },
+                studio: { url: appUrl("studio", "/"), desc: "Studio: media converter, OCR & transcription" },
                 magic: { url: appUrl("magic", "/"), desc: "MTG Commander Arena" },
                 cosmo: { url: appUrl("cosmo", "/"), desc: "Cosmo Bridge & Clipboard" }
             };
@@ -265,7 +265,7 @@ let commands = {
                 .join("\n") + "\n\nTip: run " + makeCode("tools courses") + " or press " + makeCode("⌘K") + " on home.";
         },
         null,
-        () => ["courses", "notes", "media", "magic", "cosmo"]
+        () => ["courses", "notes", "studio", "magic", "cosmo"]
     )
 };
 

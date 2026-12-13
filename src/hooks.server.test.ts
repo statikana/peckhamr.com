@@ -45,6 +45,35 @@ function makeEvent(urlStr: string, methodOrOpts: string | MakeEventOpts = 'GET')
 	} as any;
 }
 
+describe('renamed app paths', () => {
+	it('sends /media (and anything under it) to /studio, keeping path and query', async () => {
+		const cases: Array<[string, string, string, number]> = [
+			['https://peckhamr.com/media', 'GET', '/studio', 301],
+			['https://peckhamr.com/media/', 'GET', '/studio/', 301],
+			['https://peckhamr.com/media/?cosmo=fil_1&folder=fld_2', 'GET', '/studio/?cosmo=fil_1&folder=fld_2', 301],
+			['https://peckhamr.com/media/x/y', 'POST', '/studio/x/y', 308]
+		];
+		for (const [url, method, location, status] of cases) {
+			const res = await handle({
+				event: makeEvent(url, method),
+				resolve: async () => new Response('should not resolve')
+			});
+			assert.equal(res.status, status, url);
+			assert.equal(res.headers.get('location'), location, url);
+		}
+	});
+
+	it('leaves look-alike paths alone', async () => {
+		for (const url of ['https://peckhamr.com/mediafoo', 'https://peckhamr.com/studio/', 'https://peckhamr.com/notes/media']) {
+			const res = await handle({
+				event: makeEvent(url, 'GET'),
+				resolve: async () => new Response('resolved')
+			});
+			assert.equal(await res.text(), 'resolved', url);
+		}
+	});
+});
+
 describe('legacy subdomain -> path redirects', () => {
 	it('redirects legacy <app>.peckhamr.com GET/HEAD to https://peckhamr.com/<app> with 301', async () => {
 		for (const app of APPS) {

@@ -1,5 +1,5 @@
 import type { Handle } from '@sveltejs/kit/hooks';
-import { getAppFromHost, stripPort } from './lib/apps.ts';
+import { RENAMED_APPS, getAppFromHost, stripPort } from './lib/apps.ts';
 import {
 	getAuthenticatedUser,
 	getEnvVar,
@@ -27,6 +27,22 @@ const HOP_BY_HOP_HEADERS = new Set([
  * to path-based `peckhamr.com/<app>...` / `localhost/<app>...`, while allowing
  * path-based routes on the apex/localhost to resolve natively.
  */
+/**
+ * Permanent redirect for apps that moved paths (e.g. `/media/...` -> `/studio/...`),
+ * keeping the rest of the path and the query string.
+ */
+export function buildRenamedAppRedirect(url: URL, method: string): Response | null {
+	const [, first = '', ...rest] = url.pathname.split('/');
+	const target = Object.hasOwn(RENAMED_APPS, first) ? RENAMED_APPS[first] : null;
+	if (!target) return null;
+	const tail = rest.length ? `/${rest.join('/')}` : '';
+	const upper = method.toUpperCase();
+	return new Response(null, {
+		status: upper === 'GET' || upper === 'HEAD' ? 301 : 308,
+		headers: { Location: `/${target}${tail}${url.search}` }
+	});
+}
+
 export function buildAppSubdomainRedirect(url: URL, method: string): Response | null {
 	const app = getAppFromHost(url.host);
 	if (!app) {
@@ -319,6 +335,11 @@ export function createHandle(proxyOptions: ProxyOptions = {}): Handle {
 		const redirectResponse = buildAppSubdomainRedirect(event.url, event.request.method);
 		if (redirectResponse) {
 			return redirectResponse;
+		}
+
+		const renamedRedirect = buildRenamedAppRedirect(event.url, event.request.method);
+		if (renamedRedirect) {
+			return renamedRedirect;
 		}
 
 		if (event.route.id && HOMELAB_MAGIC_ROUTES.has(event.route.id)) {

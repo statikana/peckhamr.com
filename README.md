@@ -19,7 +19,7 @@ Configured on `peckhamr.com` in [`wrangler.toml`](wrangler.toml) and [`src/lib/a
 | `peckhamr.com/magic` | `/magic` | Multiplayer Magic: The Gathering Commander app & TypeScript rules engine ([`src/lib/magic/docs/README.md`](src/lib/magic/docs/README.md)) |
 | `peckhamr.com/cosmo` | `/cosmo` | Cosmo app backed by D1 |
 | `peckhamr.com/notes` | `/notes` | Notes app & sync API |
-| `peckhamr.com/media` | `/media` | Media utilities |
+| `peckhamr.com/studio` | `/studio` | Studio: media conversion, OCR, transcription (`/media` redirects here) |
 | `peckhamr.com/convert` | `/convert` | Conversion utilities |
 | `peckhamr.com/terminal` | `/terminal` | Full-screen interactive terminal (`src/Terminal.svelte`, sanitized with DOMPurify) |
 | `peckhamr.com/courses` | `/courses` | Interactive UMich multi-major & custom course plan Mermaid flowchart builder (`umflow`) |

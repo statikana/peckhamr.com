@@ -56,13 +56,13 @@
 			href: appUrl('notes', '/')
 		},
 		{
-			id: 'media',
-			label: 'Media Studio',
-			path: '/media',
+			id: 'studio',
+			label: 'Studio',
+			path: '/studio',
 			hint: 'Browser & GPU audio/video/PDF converter',
 			category: 'Tools',
-			keywords: 'media convert ffmpeg pdf audio video transcribe guitar tab',
-			href: appUrl('media', '/')
+			keywords: 'studio media convert ffmpeg pdf audio video transcribe ocr guitar tab',
+			href: appUrl('studio', '/')
 		},
 		{
 			id: 'magic',

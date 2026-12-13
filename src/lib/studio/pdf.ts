@@ -1,5 +1,5 @@
 /**
- * pdf.ts: minimal image-to-PDF writer (one JPEG per page, DCTDecode). Shared by /media and Cosmo's Convert.
+ * pdf.ts: minimal image-to-PDF writer (one JPEG per page, DCTDecode). Shared by Studio and Cosmo's Convert.
  */
 
 export type PdfPageLayout = 'fit' | 'letter' | 'a4';

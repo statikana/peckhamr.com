@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner } from '../../../lib/server/auth.ts';
+import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
 import {
 	API_CORS_HEADERS,
 	getDriveBucket,
@@ -228,10 +229,10 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
 	}
 
-	const action = url.searchParams.get('action') || 'list';
+	const action = canonicalAction(url.searchParams.get('action') || 'list');
 	const now = Date.now();
 
-	// ---- Public non-sensitive PC availability check (used by /media status pill) ----
+	// ---- Public non-sensitive PC availability check (used by /studio status pill) ----
 	if (action === 'device_status' || action === 'state') {
 		const dev = await getDeviceState(db);
 		return jsonResponse({
@@ -348,20 +349,20 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
 	}
 
-	// ---- Public /media GPU job poll & download (scoped by unguessable job ID) ----
-	if (action === 'media_job') {
+	// ---- Public Studio GPU job poll & download (scoped by unguessable job ID) ----
+	if (action === 'studio_job') {
 		const id = (url.searchParams.get('id') || '').trim();
 		const job = await db
 			.prepare(
-				'SELECT id, filename, mime_type, output_filename, output_mime, status, summary_json, created_at, updated_at FROM media_jobs WHERE id = ?'
+				'SELECT id, filename, mime_type, output_filename, output_mime, status, summary_json, created_at, updated_at FROM studio_jobs WHERE id = ?'
 			)
 			.bind(id)
 			.first<Record<string, unknown>>();
-		if (!job) return jsonResponse({ ok: false, error: 'Media job not found' }, 404);
+		if (!job) return jsonResponse({ ok: false, error: 'Studio job not found' }, 404);
 		return jsonResponse({ ok: true, job });
 	}
 
-	if (action === 'media_download') {
+	if (action === 'studio_download') {
 		const bucket = getDriveBucket(platform);
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const id = (url.searchParams.get('id') || '').trim();
@@ -371,7 +372,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			if (!guard.ok) return guard.response;
 		}
 		const job = await db
-			.prepare('SELECT filename, mime_type, input_r2_key, output_r2_key, output_filename, output_mime FROM media_jobs WHERE id = ?')
+			.prepare('SELECT filename, mime_type, input_r2_key, output_r2_key, output_filename, output_mime FROM studio_jobs WHERE id = ?')
 			.bind(id)
 			.first<{
 				filename: string;
@@ -381,11 +382,11 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				output_filename: string;
 				output_mime: string;
 			}>();
-		if (!job) return jsonResponse({ ok: false, error: 'Media job not found' }, 404);
+		if (!job) return jsonResponse({ ok: false, error: 'Studio job not found' }, 404);
 		const key = part === 'input' ? job.input_r2_key : job.output_r2_key;
 		const fname = part === 'input' ? job.filename : job.output_filename || `converted_${job.filename}`;
 		const mime = part === 'input' ? job.mime_type : job.output_mime || 'application/octet-stream';
-		if (!key) return jsonResponse({ ok: false, error: 'Media output not ready' }, 404);
+		if (!key) return jsonResponse({ ok: false, error: 'Studio output not ready' }, 404);
 		return await streamR2File(bucket, key, fname, mime, request, url.searchParams.get('download') === '1');
 	}
 
@@ -415,9 +416,23 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return jsonResponse({ ok: true, shares: res.results || [] });
 	}
 
-	if (action === 'media_pending') {
+	// Files with no extracted text yet; the client decides which ones it can index.
+	if (action === 'unindexed') {
 		const res = await db
-			.prepare("SELECT * FROM media_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10")
+			.prepare(
+				`SELECT f.id, f.name, f.mime_type, f.size_bytes, f.folder_id
+				 FROM drive_files f LEFT JOIN drive_file_text t ON t.file_id = f.id
+				 WHERE f.owner_id = ? AND f.trashed_at = 0 AND t.file_id IS NULL
+				 ORDER BY f.updated_at DESC LIMIT 2000`
+			)
+			.bind(ownerId)
+			.all<Record<string, unknown>>();
+		return jsonResponse({ ok: true, files: res.results || [] });
+	}
+
+	if (action === 'studio_pending') {
+		const res = await db
+			.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10")
 			.all();
 		return jsonResponse({ ok: true, jobs: res.results || [] });
 	}
@@ -441,6 +456,13 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 
 	if (q) {
 		const like = `%${q.toLowerCase()}%`;
+		// Same order as orderSql, qualified: drive_file_text also has updated_at.
+		const searchOrderSql =
+			sort === 'name'
+				? 'LOWER(f.name) ASC'
+				: sort === 'size'
+					? 'f.size_bytes DESC, f.updated_at DESC'
+					: 'f.updated_at DESC';
 		const [fRes, fiRes] = await Promise.all([
 			db
 				.prepare(
@@ -448,11 +470,19 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				)
 				.bind(ownerId, like)
 				.all<Record<string, unknown>>(),
+			// Also matches text extracted in the browser (OCR / PDF / transcripts), with a snippet around the hit.
 			db
 				.prepare(
-					`SELECT * FROM drive_files WHERE owner_id = ? AND trashed_at = 0 AND (LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(mime_type) LIKE ?) ORDER BY ${orderSql} LIMIT 120`
+					`SELECT f.*,
+					   CASE WHEN t.text IS NOT NULL AND instr(LOWER(t.text), ?) > 0
+					        THEN substr(t.text, max(1, instr(LOWER(t.text), ?) - 60), 180) ELSE '' END AS match_snippet,
+					   COALESCE(t.source, '') AS text_source
+					 FROM drive_files f LEFT JOIN drive_file_text t ON t.file_id = f.id
+					 WHERE f.owner_id = ? AND f.trashed_at = 0
+					   AND (LOWER(f.name) LIKE ? OR LOWER(f.description) LIKE ? OR LOWER(f.mime_type) LIKE ? OR LOWER(t.text) LIKE ?)
+					 ORDER BY ${searchOrderSql} LIMIT 120`
 				)
-				.bind(ownerId, like, like, like)
+				.bind(q.toLowerCase(), q.toLowerCase(), ownerId, like, like, like, like)
 				.all<Record<string, unknown>>()
 		]);
 		folders = fRes.results || [];
@@ -587,20 +617,21 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const now = Date.now();
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 
-	// Allow /media PC-GPU queue uploads when PC is online (keeps /media GPU toggle working cleanly)
-	if (request.headers.get('x-media-job') === '1') {
+	// Allow /studio PC-GPU queue uploads when PC is online (keeps the Studio GPU toggle working)
+	if (studioHeader(request.headers, 'job') === '1') {
 		const bucket = getDriveBucket(platform);
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
-		const fname = sanitizeName(decodeURIComponent(request.headers.get('x-filename') || `media_${now}.bin`));
+		const fname = sanitizeName(decodeURIComponent(request.headers.get('x-filename') || `studio_${now}.bin`));
 		const mime = contentType.split(';')[0].trim() || 'application/octet-stream';
-		const optionsJson = decodeURIComponent(request.headers.get('x-media-options') || '{}');
-		const id = `mjob_${now.toString(36)}_${randomHex(5)}`;
-		const r2Key = `media-jobs/${id}/in`;
+		const optionsJson = decodeURIComponent(studioHeader(request.headers, 'options') || '{}');
+		const id = `sjob_${now.toString(36)}_${randomHex(5)}`;
+		// New jobs use studio-jobs/; older rows keep their stored media-jobs/ keys.
+		const r2Key = `studio-jobs/${id}/in`;
 		const buf = await request.arrayBuffer();
 		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mime } });
 		await db
 			.prepare(
-				`INSERT INTO media_jobs (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at)
+				`INSERT INTO studio_jobs (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`
 			)
 			.bind(id, fname, mime, optionsJson, r2Key, now, now)
@@ -619,21 +650,21 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const form = await request.formData();
 
-		// Media job output upload from ryan-nixos daemon
-		if (String(form.get('action') || '') === 'media_upload_output') {
+		// Studio job output upload from the ryan-nixos daemon
+		if (canonicalAction(String(form.get('action') || '')) === 'studio_upload_output') {
 			const jobId = String(form.get('job_id') || '').trim();
 			const outFile = form.get('file');
 			const summaryJson = String(form.get('summary_json') || '{}');
 			if (!jobId || !(outFile instanceof File)) {
 				return jsonResponse({ ok: false, error: 'job_id and file required' }, 400);
 			}
-			const outKey = `media-jobs/${jobId}/out`;
+			const outKey = `studio-jobs/${jobId}/out`;
 			await bucket.put(outKey, await outFile.arrayBuffer(), {
 				httpMetadata: { contentType: outFile.type || 'application/octet-stream' }
 			});
 			await db
 				.prepare(
-					`UPDATE media_jobs
+					`UPDATE studio_jobs
 					 SET output_r2_key = ?, output_filename = ?, output_mime = ?, status = 'converted', summary_json = ?, updated_at = ?
 					 WHERE id = ?`
 				)
@@ -711,7 +742,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	const body = (await request.json()) as Record<string, any>;
-	const action = String(body.action || '');
+	const action = canonicalAction(String(body.action || ''));
 
 	// ---- Laptop heartbeat + shared clipboard ----
 	if (action === 'heartbeat') {
@@ -726,14 +757,16 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 		await setDeviceKey(db, 'last_heartbeat', String(now), now);
 
-		const [dev, pendingMedia] = await Promise.all([
+		const [dev, pendingStudio] = await Promise.all([
 			getDeviceState(db),
-			db.prepare("SELECT * FROM media_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()
+			db.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()
 		]);
 		return jsonResponse({
 			ok: true,
 			now,
-			pending_media_jobs: pendingMedia.results || [],
+			pending_studio_jobs: pendingStudio.results || [],
+			// Legacy key for the ryan-nixos poller.
+			pending_media_jobs: pendingStudio.results || [],
 			shared_clipboard: dev.shared_clipboard || '',
 			clipboard_source: dev.clipboard_source || '',
 			clipboard_updated_at: Number(dev.shared_clipboard_updated_at || 0)
@@ -748,18 +781,38 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return jsonResponse({ ok: true, shared_clipboard: text, clipboard_source: source, updated_at: now });
 	}
 
-	if (action === 'media_ack') {
+	if (action === 'studio_ack') {
 		const id = String(body.id || '').trim();
 		const status = String(body.status || 'error');
 		const summaryJson = typeof body.summary === 'string' ? body.summary : JSON.stringify(body.summary || {});
 		await db
-			.prepare('UPDATE media_jobs SET status = ?, summary_json = ?, updated_at = ? WHERE id = ?')
+			.prepare('UPDATE studio_jobs SET status = ?, summary_json = ?, updated_at = ? WHERE id = ?')
 			.bind(status, summaryJson, now, id)
 			.run();
 		return jsonResponse({ ok: true, id, status });
 	}
 
 	// ---- Folder & File Operations ----
+	if (action === 'set_file_text') {
+		const id = String(body.id || '').trim();
+		const source = ['ocr', 'pdf', 'transcript', 'none'].includes(body.source) ? String(body.source) : 'none';
+		// Keep rows bounded: a long lecture transcript is ~100k chars.
+		const text = String(body.text ?? '').slice(0, 400_000);
+		const owns = await db
+			.prepare('SELECT id FROM drive_files WHERE id = ? AND owner_id = ?')
+			.bind(id, ownerId)
+			.first();
+		if (!owns) return jsonResponse({ ok: false, error: 'File not found' }, 404);
+		await db
+			.prepare(
+				`INSERT INTO drive_file_text (file_id, owner_id, source, text, updated_at) VALUES (?, ?, ?, ?, ?)
+				 ON CONFLICT(file_id) DO UPDATE SET source = excluded.source, text = excluded.text, updated_at = excluded.updated_at`
+			)
+			.bind(id, ownerId, text.trim() ? source : 'none', text, now)
+			.run();
+		return jsonResponse({ ok: true, id, chars: text.length });
+	}
+
 	if (action === 'create_folder') {
 		const name = sanitizeName(String(body.name || ''), 'New Folder');
 		const parentId = String(body.parent_id || '').trim();
@@ -892,7 +945,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				await db.batch([
 					db.prepare('DELETE FROM drive_files WHERE folder_id = ? AND owner_id = ?').bind(fid, ownerId),
 					db.prepare("DELETE FROM drive_shares WHERE target_type = 'folder' AND target_id = ?").bind(fid),
-					db.prepare('DELETE FROM drive_folders WHERE id = ? AND owner_id = ?').bind(fid, ownerId)
+					db.prepare('DELETE FROM drive_folders WHERE id = ? AND owner_id = ?').bind(fid, ownerId),
+					db.prepare('DELETE FROM drive_file_text WHERE owner_id = ? AND file_id NOT IN (SELECT id FROM drive_files WHERE owner_id = ?)').bind(ownerId, ownerId)
 				]);
 			}
 		} else {
@@ -903,7 +957,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			if (bucket && row?.r2_key) await bucket.delete(row.r2_key).catch(() => {});
 			await db.batch([
 				db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(id),
-				db.prepare('DELETE FROM drive_files WHERE id = ? AND owner_id = ?').bind(id, ownerId)
+				db.prepare('DELETE FROM drive_files WHERE id = ? AND owner_id = ?').bind(id, ownerId),
+				db.prepare('DELETE FROM drive_file_text WHERE file_id = ? AND owner_id = ?').bind(id, ownerId)
 			]);
 		}
 		return jsonResponse({ ok: true, deleted: id });
@@ -921,7 +976,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 		await db.batch([
 			db.prepare('DELETE FROM drive_files WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
-			db.prepare('DELETE FROM drive_folders WHERE owner_id = ? AND trashed_at > 0').bind(ownerId)
+			db.prepare('DELETE FROM drive_folders WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
+			db.prepare('DELETE FROM drive_file_text WHERE owner_id = ? AND file_id NOT IN (SELECT id FROM drive_files WHERE owner_id = ?)').bind(ownerId, ownerId)
 		]);
 		return jsonResponse({ ok: true, emptied: (trashedFiles.results || []).length });
 	}

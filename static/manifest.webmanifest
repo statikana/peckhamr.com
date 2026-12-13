@@ -43,9 +43,9 @@
 			"icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
 		},
 		{
-			"name": "Media Studio",
-			"short_name": "Media",
-			"url": "/media",
+			"name": "Studio",
+			"short_name": "Studio",
+			"url": "/studio",
 			"icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
 		},
 		{

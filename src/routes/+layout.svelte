@@ -12,7 +12,7 @@
 	let { children } = $props();
 
 	// Working apps get a still background; content pages get the animated one.
-	const CALM_PREFIXES = ['/notes', '/cosmo', '/media', '/convert', '/courses', '/magic', '/stats-'];
+	const CALM_PREFIXES = ['/notes', '/cosmo', '/studio', '/convert', '/courses', '/magic', '/stats-'];
 	const calm = $derived(CALM_PREFIXES.some((p) => page.url.pathname.startsWith(p)));
 	let launcherOpen = $state(false);
 	let theme = $state<'light' | 'dark'>('light');

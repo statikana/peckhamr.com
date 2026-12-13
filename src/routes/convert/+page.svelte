@@ -1,5 +1,5 @@
 <script lang="ts">
-	import MediaPage from '../media/+page.svelte';
+	import StudioPage from '../studio/+page.svelte';
 </script>
 
-<MediaPage />
+<StudioPage />

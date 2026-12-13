@@ -16,8 +16,8 @@
 		runBrowserPhotoOcr,
 		runBrowserWhisperTranscribe,
 		wrapPngAsIco
-	} from '../../lib/media/browserEngine';
-	import { buildPdfFromCanvases } from '../../lib/media/pdf';
+	} from '../../lib/studio/browserEngine';
+	import { buildPdfFromCanvases } from '../../lib/studio/pdf';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
 	type EngineMode = 'local' | 'gpu';
@@ -102,7 +102,7 @@
 	function setEngineMode(next: EngineMode) {
 		engineMode = next;
 		try {
-			localStorage.setItem('peckhamr-media-engine', next);
+			localStorage.setItem('peckhamr-studio-engine', next);
 		} catch {}
 	}
 
@@ -279,7 +279,8 @@
 			applyTheme('light');
 		}
 		try {
-			const savedEng = localStorage.getItem('peckhamr-media-engine');
+			const savedEng =
+				localStorage.getItem('peckhamr-studio-engine') ?? localStorage.getItem('peckhamr-media-engine');
 			if (savedEng === 'local' || savedEng === 'gpu') {
 				engineMode = savedEng;
 			}
@@ -387,8 +388,8 @@
 	}
 
 	// ---- Cosmo handoff ----
-	// /media/?cosmo=<file id>&folder=<folder id> opens a Drive file here (from Cosmo's "Edit in Media"),
-	// and results can be saved back: into the source's folder, or a "Media" folder for local files.
+	// /studio/?cosmo=<file id>&folder=<folder id> opens a Drive file here (from Cosmo's "Edit in Studio"),
+	// and results can be saved back: into the source's folder, or a "Studio" folder for local files.
 	let cosmoOwner = $state(false);
 	let cosmoSource = $state<{ id: string; folderId: string; name: string } | null>(null);
 	let cosmoSaved = $state<Record<string, string>>({});
@@ -451,9 +452,9 @@
 			if (cosmoSource) {
 				if (cosmoSource.folderId) form.append('folder_id', cosmoSource.folderId);
 			} else {
-				form.append('folder_name', 'Media');
+				form.append('folder_name', 'Studio');
 			}
-			form.append('source_device', 'media');
+			form.append('source_device', 'studio');
 			form.append('description', description.slice(0, 500));
 			const res = await fetch(appUrl('cosmo', '/api'), { method: 'POST', body: form });
 			const data = (await res.json().catch(() => ({}))) as {
@@ -474,7 +475,7 @@
 	async function saveResultToCosmo(r: JobResult) {
 		try {
 			const blob = await (await fetch(r.downloadUrl)).blob();
-			await saveToCosmo(r.id, blob, r.outputName, `Made in Media from ${r.inputName}`);
+			await saveToCosmo(r.id, blob, r.outputName, `Made in Studio from ${r.inputName}`);
 		} catch (e: any) {
 			statusMsg = e?.message || 'could not read the result';
 		}
@@ -1484,7 +1485,7 @@
 			} catch {}
 		}
 
-		// 2. Fallback: Queue via R2-backed /cosmo/api media_jobs bridge and wait for ryan-nixos poller
+		// 2. Fallback: queue via the R2-backed /cosmo/api studio_jobs bridge and wait for the ryan-nixos poller
 		if (device.online) {
 			statusMsg = 'queuing for PC GPU...';
 			const buf = await file.arrayBuffer();
@@ -1492,9 +1493,9 @@
 				method: 'POST',
 				headers: {
 					'Content-Type': file.type || 'application/octet-stream',
-					'X-Media-Job': '1',
+					'X-Studio-Job': '1',
 					'X-Filename': encodeURIComponent(file.name),
-					'X-Media-Options': encodeURIComponent(JSON.stringify(options))
+					'X-Studio-Options': encodeURIComponent(JSON.stringify(options))
 				},
 				body: buf
 			});
@@ -1505,7 +1506,7 @@
 			for (let attempt = 0; attempt < 45; attempt++) {
 				await new Promise((r) => setTimeout(r, 2000));
 				const stRes = await fetch(
-					appUrl('cosmo', `/api?action=media_job&id=${encodeURIComponent(jobId)}`),
+					appUrl('cosmo', `/api?action=studio_job&id=${encodeURIComponent(jobId)}`),
 					{ cache: 'no-store' }
 				);
 				const stData = (await stRes.json()) as { ok?: boolean; job?: any };
@@ -1527,7 +1528,7 @@
 						origSize: file.size,
 						outSize: meta.output_size_bytes || 0,
 						dimensions: meta.output_dimensions,
-						downloadUrl: appUrl('cosmo', `/api?action=media_download&id=${encodeURIComponent(jobId)}&part=output`),
+						downloadUrl: appUrl('cosmo', `/api?action=studio_download&id=${encodeURIComponent(jobId)}&part=output`),
 						transcript: meta.transcript,
 						srt: meta.srt,
 						vtt: meta.vtt,
@@ -1650,7 +1651,7 @@
 </script>
 
 <svelte:head>
-	<title>media</title>
+	<title>studio</title>
 </svelte:head>
 
 <SiteBar title="Media" accent="studio">
@@ -2459,7 +2460,7 @@
 									class="btn-xs"
 									disabled={cosmoSaving[r.id]}
 									onclick={() => saveResultToCosmo(r)}
-									title={cosmoSource ? `Save next to ${cosmoSource.name} in Cosmo` : 'Save to the Media folder in Cosmo'}
+									title={cosmoSource ? `Save next to ${cosmoSource.name} in Cosmo` : 'Save to the Studio folder in Cosmo'}
 								>
 									{cosmoSaving[r.id] ? 'saving…' : '→ cosmo'}
 								</button>

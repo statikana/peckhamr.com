@@ -2,7 +2,7 @@
  * convertFile.ts: one-shot, client-side format conversion for a single file.
  * Used by Cosmo's "Convert" action. Images go through Canvas (plus the pure
  * BMP/TIFF/ICO encoders); video and audio go through lazy-loaded ffmpeg.wasm.
- * Text targets reuse /media's engines: Tesseract OCR for images, Whisper for speech.
+ * Text targets reuse Studio's engines: Tesseract OCR for images, Whisper for speech.
  * Nothing leaves the browser except the final upload back to Drive.
  */
 import {
@@ -160,7 +160,8 @@ async function decodeImage(file: File): Promise<ImageBitmap> {
 	}
 }
 
-async function ocrImage(file: File, onProgress?: ProgressCallback): Promise<Blob> {
+/** OCR an image; '' when nothing readable. */
+export async function ocrText(file: File, onProgress?: ProgressCallback): Promise<string> {
 	onProgress?.(5, 'decoding image...');
 	const bitmap = await decodeImage(file);
 	const canvas = document.createElement('canvas');
@@ -171,19 +172,22 @@ async function ocrImage(file: File, onProgress?: ProgressCallback): Promise<Blob
 	ctx.fillRect(0, 0, canvas.width, canvas.height);
 	ctx.drawImage(bitmap, 0, 0);
 	bitmap.close();
-	const text = await runBrowserPhotoOcr(canvas, onProgress);
+	return (await runBrowserPhotoOcr(canvas, onProgress)).trim();
+}
+
+async function ocrImage(file: File, onProgress?: ProgressCallback): Promise<Blob> {
+	const text = await ocrText(file, onProgress);
 	if (!text) throw new Error('No text found in this image.');
 	return new Blob([text + '\n'], { type: 'text/plain' });
 }
 
-async function transcribe(
+/** Whisper transcript (plain + SRT + VTT) for anything with an audio track. */
+export async function transcribeMedia(
 	file: File,
-	target: string,
 	onProgress?: ProgressCallback
-): Promise<Blob> {
-	let res: Awaited<ReturnType<typeof runBrowserWhisperTranscribe>>;
+): Promise<{ transcript: string; srt: string; vtt: string }> {
 	try {
-		res = await runBrowserWhisperTranscribe(file, onProgress);
+		return await runBrowserWhisperTranscribe(file, onProgress);
 	} catch {
 		// WebAudio can't demux every container (mkv, mov, ...): pull a WAV out with ffmpeg first.
 		onProgress?.(3, 'extracting audio track...');
@@ -193,8 +197,12 @@ async function transcribe(
 			(i, o) => ['-y', '-i', i, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', o],
 			onProgress
 		);
-		res = await runBrowserWhisperTranscribe(new File([blob], 'audio.wav', { type: 'audio/wav' }), onProgress);
+		return await runBrowserWhisperTranscribe(new File([blob], 'audio.wav', { type: 'audio/wav' }), onProgress);
 	}
+}
+
+async function transcribe(file: File, target: string, onProgress?: ProgressCallback): Promise<Blob> {
+	const res = await transcribeMedia(file, onProgress);
 	const body = target === 'srt' ? res.srt : target === 'vtt' ? res.vtt : res.transcript;
 	if (!body.trim()) throw new Error('No speech detected.');
 	return new Blob([body.trimEnd() + '\n'], { type: mimeForTarget(target) });

@@ -1,5 +1,5 @@
 /**
- * browserEngine.ts — 100% client-side media processing engine for /media.
+ * browserEngine.ts — 100% client-side media processing engine for Studio (/studio).
  *
  * Covers:
  * - Pure binary encoders (BMP, TIFF, ICO) + Canvas Unsharp Mask & Document Scan enhancer

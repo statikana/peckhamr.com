@@ -6,7 +6,8 @@
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import AccountDevicesModal from '../../lib/cosmo/AccountDevicesModal.svelte';
 	import ConvertModal from '../../lib/cosmo/ConvertModal.svelte';
-	import { mediaKindOf } from '../../lib/media/convertFile';
+	import { mediaKindOf } from '../../lib/studio/convertFile';
+	import { extractSearchText, indexSourceFor, isSlowSource, type TextSource } from '../../lib/studio/extractText';
 
 	interface DriveFolder {
 		id: string;
@@ -33,6 +34,9 @@
 		created_at: number;
 		updated_at: number;
 		share_token?: string;
+		/** Search results only: text around the hit inside OCR / PDF / transcript text. */
+		match_snippet?: string;
+		text_source?: string;
 	}
 
 	interface ShareRow {
@@ -145,11 +149,147 @@
 
 	let convertTarget = $state<DriveFile | null>(null);
 	const canConvert = (f: DriveFile) => mediaKindOf(f.mime_type, f.name) !== null;
-	// /media also handles PDFs (split, render to images, OCR).
+	// Studio also handles PDFs (split, render to images, OCR).
 	const canEditInMedia = (f: DriveFile) =>
 		canConvert(f) || f.mime_type === 'application/pdf' || /\.pdf$/i.test(f.name);
+	// ---- Search inside media: text is extracted in the browser and stored per file ----
+	interface IndexItem {
+		id: string;
+		name: string;
+		mime_type: string;
+		size_bytes: number;
+		source: TextSource;
+	}
+	let unindexed = $state<IndexItem[]>([]);
+	let indexIncludeAv = $state(false);
+	let indexQueue = $state<IndexItem[]>([]);
+	let indexRunning = $state(false);
+	let indexStop = false;
+	let indexDone = $state(0);
+	let indexFailed = $state(0);
+	let indexCurrent = $state('');
+	let indexLabel = $state('');
+	// Files that failed this session (e.g. HEIC outside Safari) aren't retried until reload.
+	const indexSkip = new Set<string>();
+
+	const unindexedFast = $derived(unindexed.filter((u) => !isSlowSource(u.source) && !indexSkip.has(u.id)));
+	const unindexedSlow = $derived(unindexed.filter((u) => isSlowSource(u.source) && !indexSkip.has(u.id)));
+	// With only recordings left, the button transcribes them instead of sitting at "0".
+	const indexBatch = $derived(
+		unindexedFast.length ? (indexIncludeAv ? [...unindexedFast, ...unindexedSlow] : unindexedFast) : unindexedSlow
+	);
+	const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+	const indexButtonLabel = $derived(
+		unindexedFast.length ? `Index ${plural(indexBatch.length, 'file')}` : `Transcribe ${plural(indexBatch.length, 'recording')}`
+	);
+	const unindexedSummary = $derived(
+		[
+			unindexedFast.length ? plural(unindexedFast.length, 'image/PDF', 'images/PDFs') : '',
+			unindexedSlow.length ? plural(unindexedSlow.length, 'recording') : ''
+		]
+			.filter(Boolean)
+			.join(' and ')
+	);
+
+	function toIndexItem(f: { id: string; name: string; mime_type: string; size_bytes: number }): IndexItem | null {
+		const source = indexSourceFor(f.mime_type, f.name);
+		return source ? { id: f.id, name: f.name, mime_type: f.mime_type, size_bytes: f.size_bytes, source } : null;
+	}
+
+	async function loadUnindexed() {
+		if (!isOwner) return;
+		try {
+			const res = await fetch('/cosmo/api?action=unindexed', { cache: 'no-store' });
+			const data = (await res.json()) as { ok?: boolean; files?: DriveFile[] };
+			if (data.ok) {
+				unindexed = (data.files || []).map(toIndexItem).filter((x): x is IndexItem => x !== null);
+			}
+		} catch {}
+	}
+
+	async function saveFileText(id: string, source: TextSource, text: string) {
+		const res = await fetch('/cosmo/api', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'set_file_text', id, source, text })
+		});
+		const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+		if (!data.ok) throw new Error(data.error || 'Could not save text');
+	}
+
+	function enqueueIndex(items: IndexItem[]) {
+		const queued = new Set(indexQueue.map((q) => q.id));
+		for (const it of items) if (!queued.has(it.id) && it.id !== indexCurrent) indexQueue.push(it);
+		if (!indexRunning) void runIndexQueue();
+	}
+
+	function indexAllPending() {
+		enqueueIndex(indexBatch);
+	}
+
+	async function runIndexQueue() {
+		indexRunning = true;
+		indexStop = false;
+		indexDone = 0;
+		indexFailed = 0;
+		try {
+			while (indexQueue.length && !indexStop) {
+				const it = indexQueue.shift()!;
+				indexCurrent = it.id;
+				indexLabel = `${it.name}: downloading...`;
+				try {
+					const res = await fetch(`/cosmo/api?action=download&id=${encodeURIComponent(it.id)}`);
+					if (!res.ok) throw new Error(`download failed (${res.status})`);
+					const file = new File([await res.blob()], it.name, { type: it.mime_type });
+					const text = await extractSearchText(file, it.source, (pct, label) => {
+						indexLabel = `${it.name}: ${label}`;
+					});
+					await saveFileText(it.id, it.source, text);
+					unindexed = unindexed.filter((u) => u.id !== it.id);
+					indexDone++;
+				} catch {
+					indexSkip.add(it.id);
+					indexFailed++;
+				}
+			}
+		} finally {
+			indexQueue = [];
+			indexRunning = false;
+			indexCurrent = '';
+			indexLabel = '';
+		}
+		if (indexDone || indexFailed) {
+			showToast(
+				`Made ${plural(indexDone, 'file')} searchable${indexFailed ? `; ${indexFailed} could not be read` : ''}`,
+				indexFailed && !indexDone ? 'err' : 'ok'
+			);
+			if (searchQuery.trim()) void loadDrive(true);
+		}
+	}
+
+	/** Splits a snippet into plain / highlighted runs for the current query. */
+	function highlightParts(raw: string, q: string): Array<{ t: string; hit: boolean }> {
+		const needle = q.trim().toLowerCase();
+		// The server cuts a fixed window, so drop the partial words at either end (never the hit itself).
+		let snippet = raw;
+		const at = raw.toLowerCase().indexOf(needle);
+		if (raw.length >= 150 && at > 20) snippet = snippet.replace(/^\S*\s+/, '');
+		if (raw.length >= 150 && at >= 0 && at + needle.length < raw.length - 20) snippet = snippet.replace(/\s+\S*$/, '');
+		if (!needle) return [{ t: snippet, hit: false }];
+		const parts: Array<{ t: string; hit: boolean }> = [];
+		const lower = snippet.toLowerCase();
+		let i = 0;
+		for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, i)) {
+			if (at > i) parts.push({ t: snippet.slice(i, at), hit: false });
+			parts.push({ t: snippet.slice(at, at + needle.length), hit: true });
+			i = at + needle.length;
+		}
+		if (i < snippet.length) parts.push({ t: snippet.slice(i), hit: false });
+		return parts;
+	}
+
 	const mediaHref = (f: DriveFile) =>
-		`/media/?cosmo=${encodeURIComponent(f.id)}${f.folder_id ? `&folder=${encodeURIComponent(f.folder_id)}` : ''}`;
+		`/studio/?cosmo=${encodeURIComponent(f.id)}${f.folder_id ? `&folder=${encodeURIComponent(f.folder_id)}` : ''}`;
 
 	function openConvert(file: DriveFile) {
 		previewFile = null;
@@ -159,6 +299,7 @@
 	async function onConverted(name: string) {
 		showToast(`Saved "${name}"`, 'ok');
 		await loadDrive(true);
+		void loadUnindexed();
 	}
 
 	let newFolderModalOpen = $state(false);
@@ -269,7 +410,10 @@
 			await checkAuth();
 			const urlFolder = page.url.searchParams.get('folder');
 			if (urlFolder) currentFolderId = urlFolder;
-			if (isOwner) await loadDrive();
+			if (isOwner) {
+				await loadDrive();
+				void loadUnindexed();
+			}
 		})();
 
 		const mq = window.matchMedia('(max-width: 820px)');
@@ -383,6 +527,7 @@
 		const list = Array.from(fileList);
 		uploading = true;
 		let uploadedCount = 0;
+		const newItems: IndexItem[] = [];
 		try {
 			for (let i = 0; i < list.length; i++) {
 				const f = list[i];
@@ -394,13 +539,21 @@
 				}
 				form.append('source_device', 'web');
 				const res = await fetch('/cosmo/api', { method: 'POST', body: form });
-				const data = (await res.json()) as { ok?: boolean; error?: string };
+				const data = (await res.json()) as { ok?: boolean; error?: string; files?: DriveFile[] };
 				if (!data.ok) throw new Error(data.error || `Failed to upload ${f.name}`);
 				uploadedCount++;
+				for (const up of data.files || []) {
+					const item = toIndexItem(up);
+					if (item) newItems.push(item);
+				}
 			}
 			showToast(`Uploaded ${uploadedCount} file(s)`, 'ok');
 			if (view !== 'drive') view = 'drive';
 			await loadDrive();
+			// Make new images / PDFs searchable in the background (desktop only: OCR is heavy on phones).
+			const quick = newItems.filter((it) => !isSlowSource(it.source));
+			unindexed = [...newItems, ...unindexed];
+			if (!isMobile && quick.length) enqueueIndex(quick);
 		} catch (e: any) {
 			showToast(e?.message || 'Upload failed', 'err');
 		} finally {
@@ -869,6 +1022,17 @@
 					{/if}
 				</div>
 
+				{#if searchQuery.trim() && (indexRunning || unindexedFast.length + unindexedSlow.length > 0)}
+					<div class="index-hint">
+						{#if indexRunning}
+							<span>Indexing text for search: {indexLabel || 'starting…'}</span>
+						{:else}
+							<span>Text inside {unindexedSummary} isn't searchable yet.</span>
+							<button type="button" class="sm-btn" onclick={indexAllPending}>{indexButtonLabel}</button>
+						{/if}
+					</div>
+				{/if}
+
 				{#if loading}
 					<div class="empty-box">Loading…</div>
 				{:else if view === 'shares'}
@@ -1026,6 +1190,9 @@
 												{#if f.starred}<span class="star-dot" title="Starred">★</span>{/if}
 												{#if f.share_token}<span title="Shared link active">· 🔗</span>{/if}
 											</div>
+											{#if f.match_snippet}
+												{@render matchSnippet(f)}
+											{/if}
 										</div>
 										<div class="card-acts">
 											{#if view === 'trash'}
@@ -1103,6 +1270,9 @@
 											<span class="lr-text">
 												<strong>{f.name}</strong>
 												<span class="lr-sub">{fmtBytes(f.size_bytes)} · {fmtTime(f.updated_at)}</span>
+												{#if f.match_snippet}
+													{@render matchSnippet(f)}
+												{/if}
 											</span>
 											{#if f.starred}<span class="star-dot" title="Starred">★</span>{/if}
 											{#if f.share_token}<span title="Shared">🔗</span>{/if}
@@ -1228,6 +1398,7 @@
 		siblingNames={files.filter((x) => x.folder_id === convertTarget?.folder_id).map((x) => x.name)}
 		onClose={() => (convertTarget = null)}
 		onSaved={onConverted}
+		onIndexed={(id) => (unindexed = unindexed.filter((u) => u.id !== id))}
 	/>
 {/if}
 
@@ -1413,6 +1584,37 @@
 		</div>
 	</div>
 
+	<!-- Search inside media -->
+	{#if indexRunning || unindexedFast.length || unindexedSlow.length}
+		<div class="side-card">
+			<div class="side-card-head">
+				<span>Search inside files</span>
+				{#if indexRunning}<span>{indexDone} done</span>{/if}
+			</div>
+			{#if indexRunning}
+				<p class="index-status">{indexLabel || 'Starting…'}</p>
+				<div class="clip-btns">
+					<button type="button" class="sm-btn" onclick={() => (indexStop = true)}>Stop after this file</button>
+				</div>
+			{:else}
+				<p class="index-status">
+					{unindexedSummary} not searchable yet. Text is read in this browser{unindexedFast.length
+						? '.'
+						: '; transcription runs at roughly real time.'}
+				</p>
+				{#if unindexedSlow.length && unindexedFast.length}
+					<label class="index-av">
+						<input type="checkbox" bind:checked={indexIncludeAv} />
+						<span>Include recordings (slow, roughly real time)</span>
+					</label>
+				{/if}
+				<div class="clip-btns">
+					<button type="button" class="sm-btn primary" onclick={indexAllPending}>{indexButtonLabel}</button>
+				</div>
+			{/if}
+		</div>
+	{/if}
+
 	<!-- Cross-Device Shared Clipboard & Laptop Status -->
 	<div class="side-card">
 		<div class="side-card-head">
@@ -1434,6 +1636,12 @@
 			<button type="button" class="sm-btn" onclick={copyClipboard}>Copy</button>
 		</div>
 	</div>
+{/snippet}
+
+{#snippet matchSnippet(f: DriveFile)}
+	<span class="match-snip" title={f.text_source === 'transcript' ? 'Found in transcript' : f.text_source === 'pdf' ? 'Found in PDF text' : 'Found in image text'}>
+		…{#each highlightParts(f.match_snippet || '', searchQuery) as part}{#if part.hit}<mark>{part.t}</mark>{:else}{part.t}{/if}{/each}…
+	</span>
 {/snippet}
 
 {#snippet icon(name: 'download' | 'share' | 'convert' | 'star' | 'star-on' | 'more')}
@@ -1472,7 +1680,11 @@
 			tabindex="-1"
 		>
 			{#if m.type === 'file' && canEditInMedia(m.item)}
-				<a role="menuitem" href={mediaHref(m.item)} onclick={() => (menuItem = null)}>Edit in Media</a>
+				<a role="menuitem" href={mediaHref(m.item)} onclick={() => (menuItem = null)}>Edit in Studio</a>
+			{/if}
+			{#if m.type === 'file' && toIndexItem(m.item)}
+				{@const ii = toIndexItem(m.item)!}
+				<button type="button" role="menuitem" onclick={() => fromMenu(() => enqueueIndex([ii]))}>Make text searchable</button>
 			{/if}
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => openRename(m.type, m.item.id, m.item.name))}>
 				Rename
@@ -1525,7 +1737,11 @@
 						<button type="button" onclick={() => fromMenu(() => openConvert(cf))}>Convert</button>
 					{/if}
 					{#if canEditInMedia(m.item)}
-						<a href={mediaHref(m.item)} onclick={() => (menuItem = null)}>Edit in Media</a>
+						<a href={mediaHref(m.item)} onclick={() => (menuItem = null)}>Edit in Studio</a>
+					{/if}
+					{#if toIndexItem(m.item)}
+						{@const ii = toIndexItem(m.item)!}
+						<button type="button" onclick={() => fromMenu(() => enqueueIndex([ii]))}>Make text searchable</button>
 					{/if}
 				{/if}
 				<button type="button" onclick={() => fromMenu(() => toggleStar(m.type, m.item.id, m.item.starred))}>
@@ -2081,6 +2297,61 @@
 	.icon-btn:focus-visible {
 		outline: 2px solid var(--mp-accent);
 		outline-offset: 1px;
+	}
+	.match-snip {
+		display: block;
+		margin-top: 0.2rem;
+		font-family: var(--ui-font);
+		font-size: 0.72rem;
+		font-weight: 400;
+		line-height: 1.35;
+		color: var(--mp-text-muted);
+		overflow: hidden;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		white-space: normal;
+		word-break: break-word;
+	}
+	.match-snip mark {
+		background: color-mix(in srgb, var(--mp-yellow) 38%, transparent);
+		color: inherit;
+		border-radius: 2px;
+		padding: 0 1px;
+	}
+	.file-info .match-snip {
+		padding: 0 0.1rem;
+	}
+	.index-hint {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+		padding: 0.5rem 0.75rem;
+		border-radius: var(--r-sm);
+		border: 1px dashed var(--mp-border-strong);
+		font-family: var(--ui-font);
+		font-size: 0.78rem;
+		color: var(--mp-text-muted);
+	}
+	.index-status {
+		margin: 0.35rem 0 0.5rem;
+		font-family: var(--ui-font);
+		font-size: 0.74rem;
+		line-height: 1.4;
+		color: var(--mp-text-muted);
+		overflow-wrap: anywhere;
+	}
+	.index-av {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		margin-bottom: 0.5rem;
+		font-family: var(--ui-font);
+		font-size: 0.74rem;
+		color: var(--mp-text-muted);
 	}
 	.icon-btn.starred {
 		color: var(--mp-yellow);
