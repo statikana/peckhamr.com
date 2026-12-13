@@ -726,7 +726,15 @@ export async function runBrowserWhisperTranscribe(
 		if (transformers.env) {
 			transformers.env.allowLocalModels = false;
 		}
-		const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+		// `navigator.gpu` exists on browsers that then hand back no adapter (Linux Chrome without the
+		// flag, headless); picking WebGPU there poisons the ORT session, so require a real adapter.
+		let hasWebGpu = false;
+		try {
+			const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+			hasWebGpu = Boolean(gpu && (await gpu.requestAdapter()));
+		} catch {
+			hasWebGpu = false;
+		}
 		const loadOpts = {
 			dtype: 'q8',
 			device: hasWebGpu ? 'webgpu' : 'wasm',
