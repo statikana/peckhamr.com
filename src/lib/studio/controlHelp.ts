@@ -90,7 +90,9 @@ In PC GPU mode a vision model writes LaTeX instead; the hint box steers it.`
 } as const;
 
 export const PDF_HELP = {
-	pages: `Which pages of the PDF become images. "Stitch" stacks every page into one tall image. Each page then goes through the photo adjustments.`,
+	pages: `Which pages of the PDF become images. "Stitch vertically" stacks every page into one tall image; "stitch side by side" lines them up into one wide image. Pages of different sizes are centered on a white background.
+
+The stitched image then goes through the photo adjustments as one picture, so a crop or rotation applies to the whole strip.`,
 
 	dpi: `Resolution each page is rendered at, before any adjustments. Higher is sharper and bigger; 300 is best for OCR. Max edge and downscale % then apply to the rendered page.`,
 

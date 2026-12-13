@@ -19,6 +19,7 @@
 	} from '../../lib/studio/browserEngine';
 	import { buildPdfFromCanvases } from '../../lib/studio/pdf';
 	import { rotationLayout } from '../../lib/studio/rotate';
+	import { stitchLayout } from '../../lib/studio/stitch';
 	import { cropRectToPixels, fitToRatio, initialCropRect, normRatio, type CropRect } from '../../lib/studio/crop';
 	import CropOverlay from '../../lib/studio/CropOverlay.svelte';
 	import { defaultOutputFormat } from '../../lib/studio/defaultFormat';
@@ -172,7 +173,7 @@
 	// PDF Input & Output options
 	let pdfTotalPages = $state(0);
 	let pdfPreviewPage = $state(1);
-	let pdfPageMode = $state<'all' | 'current' | 'stitch' | 'range'>('all');
+	let pdfPageMode = $state<'all' | 'current' | 'stitch' | 'stitch-h' | 'range'>('all');
 	let pdfPageRange = $state('');
 	let pdfDpi = $state(200);
 	let pdfPageLayout = $state<'fit' | 'letter' | 'a4'>('fit');
@@ -1262,28 +1263,26 @@
 			rawPageCanvases.push({ pageNum: pNum, canvas: c });
 		}
 
-		// Stitch all selected pages vertically into 1 image
-		if (pdfPageMode === 'stitch' && rawPageCanvases.length > 1) {
-			const maxW = Math.max(...rawPageCanvases.map((p) => p.canvas.width));
-			const totalH = rawPageCanvases.reduce((acc, p) => acc + p.canvas.height, 0);
+		// Stitch all selected pages into 1 image: stacked (tall) or side by side (wide)
+		if ((pdfPageMode === 'stitch' || pdfPageMode === 'stitch-h') && rawPageCanvases.length > 1) {
+			const horizontal = pdfPageMode === 'stitch-h';
+			const layout = stitchLayout(
+				rawPageCanvases.map((p) => ({ w: p.canvas.width, h: p.canvas.height })),
+				horizontal ? 'horizontal' : 'vertical'
+			);
 			const stitched = document.createElement('canvas');
-			stitched.width = maxW;
-			stitched.height = totalH;
+			stitched.width = layout.width;
+			stitched.height = layout.height;
 			const sctx = stitched.getContext('2d')!;
 			sctx.fillStyle = '#ffffff';
-			sctx.fillRect(0, 0, maxW, totalH);
-			let yOff = 0;
-			for (const p of rawPageCanvases) {
-				const xOff = Math.floor((maxW - p.canvas.width) / 2);
-				sctx.drawImage(p.canvas, xOff, yOff);
-				yOff += p.canvas.height;
-			}
+			sctx.fillRect(0, 0, layout.width, layout.height);
+			rawPageCanvases.forEach((p, i) => sctx.drawImage(p.canvas, layout.positions[i].x, layout.positions[i].y));
 			const adjusted = applyPhotoAdjustmentsToCanvas(stitched, false);
 			const job = await canvasToJobResult(
 				adjusted,
 				file.name,
 				file.size,
-				`_stitched_${rawPageCanvases.length}p`,
+				`_stitched${horizontal ? '_h' : ''}_${rawPageCanvases.length}p`,
 				t0,
 				'browser-pdf.js'
 			);
@@ -2373,6 +2372,7 @@
 								<option value="all">all pages ({pdfTotalPages || 'all'} images)</option>
 								<option value="current">current page only (p.{pdfPreviewPage})</option>
 								<option value="stitch">stitch vertically (1 tall image)</option>
+								<option value="stitch-h">stitch side by side (1 wide image)</option>
 								<option value="range">custom range (e.g. 1-3, 5)</option>
 							</select>
 						</label>
