@@ -647,6 +647,7 @@
 	function loadFiles(list: FileList | File[] | null) {
 		if (!list || list.length === 0) return;
 		cosmoSource = null;
+		editHistory = [];
 		const arr = Array.from(list);
 		filesQueue = arr;
 		selectedIdx = 0;
@@ -751,13 +752,18 @@
 		photoQuality = 88;
 		photoLockAspect = true;
 		photoStripExif = true;
-		photoTranscribe = false;
-		photoTranscribeHint = '';
 		pdfPageMode = 'all';
 		pdfPageRange = '';
 		pdfDpi = 200;
 		pdfPageLayout = 'fit';
 		pdfMergeQueue = true;
+		resetPhotoEdits();
+	}
+
+	/** Edits that "Apply" bakes into the file (output format / quality are kept). */
+	function resetPhotoEdits() {
+		photoTranscribe = false;
+		photoTranscribeHint = '';
 		photoScalePct = 100;
 		photoMaxDim = 0;
 		photoCustomW = mediaWidth;
@@ -782,11 +788,15 @@
 	function resetVideoSettings() {
 		videoFormat = 'mp4';
 		videoCodec = 'h264';
+		videoCrf = 23;
+		resetVideoEdits();
+	}
+
+	function resetVideoEdits() {
 		videoResolution = 'original';
 		videoCustomW = 0;
 		videoCustomH = 0;
 		videoFps = 0;
-		videoCrf = 23;
 		videoTargetMb = 0;
 		videoRotateDeg = 0;
 		videoFlipH = false;
@@ -807,6 +817,10 @@
 		audioBitrate = '192k';
 		audioSampleRate = 0;
 		audioChannels = 0;
+		resetAudioEdits();
+	}
+
+	function resetAudioEdits() {
 		audioTrimStart = '';
 		audioTrimEnd = '';
 		audioSpeed = 1.0;
@@ -1753,8 +1767,8 @@
 		throw new Error('ryan-nixos offline for server-only codec/transcription');
 	}
 
-	async function runConversion() {
-		if (filesQueue.length === 0) {
+	async function runConversion(files: File[] = filesQueue) {
+		if (files.length === 0) {
 			statusMsg = 'select or drop a file first';
 			return;
 		}
@@ -1774,14 +1788,14 @@
 		if (
 			activeTab === 'photo' &&
 			photoFormat === 'pdf' &&
-			filesQueue.length > 1 &&
+			files.length > 1 &&
 			pdfMergeQueue &&
 			(!photoTranscribe || !useGpuServer)
 		) {
 			try {
-				const mergedJob = await convertQueueToMergedPdfInBrowser(filesQueue);
+				const mergedJob = await convertQueueToMergedPdfInBrowser(files);
 				results = [mergedJob, ...results];
-				statusMsg = `merged ${filesQueue.length} files into 1 PDF`;
+				statusMsg = `merged ${files.length} files into 1 PDF`;
 			} catch (err: any) {
 				statusMsg = `error: ${err?.message || err}`;
 			} finally {
@@ -1806,9 +1820,9 @@
 		}
 
 		try {
-			for (let i = 0; i < filesQueue.length; i++) {
-				const f = filesQueue[i];
-				statusMsg = `${useGpuServer ? 'PC GPU' : 'Local'} converting ${i + 1}/${filesQueue.length}: ${f.name}`;
+			for (let i = 0; i < files.length; i++) {
+				const f = files[i];
+				statusMsg = `${useGpuServer ? 'PC GPU' : 'Local'} converting ${i + 1}/${files.length}: ${f.name}`;
 
 				if (useGpuServer) {
 					try {
@@ -1824,7 +1838,7 @@
 					results = [...localJobs.reverse(), ...results];
 				}
 			}
-			statusMsg = `done (${filesQueue.length} file${filesQueue.length > 1 ? 's' : ''}${fellBackFromOfflinePc ? ' · ran locally' : ''})`;
+			statusMsg = `done (${files.length} file${files.length > 1 ? 's' : ''}${fellBackFromOfflinePc ? ' · ran locally' : ''})`;
 		} catch (err: any) {
 			statusMsg = `error: ${err?.message || err}`;
 		} finally {
@@ -1832,6 +1846,63 @@
 			progressPct = 0;
 			progressLabel = '';
 		}
+	}
+
+	// ---- Apply: export, then load that export back in as the input for further edits ----
+	let editHistory = $state<File[]>([]);
+
+	function stemOf(name: string): string {
+		return name.replace(/\.[^./]+$/, '') || 'edited';
+	}
+
+	function extOf(name: string): string {
+		const m = /\.([^./]+)$/.exec(name);
+		return m ? m[1] : 'bin';
+	}
+
+	function swapCurrentFile(next: File) {
+		const keepCosmo = cosmoSource;
+		const q = [...filesQueue];
+		q[selectedIdx] = next;
+		filesQueue = q;
+		selectFile(selectedIdx);
+		cosmoSource = keepCosmo;
+	}
+
+	async function applyAndContinue() {
+		const src = currentFile;
+		if (!src || processing) return;
+		const before = results.length;
+		await runConversion([src]);
+		const added = results.length - before;
+		if (added !== 1) {
+			if (added > 1) statusMsg = 'exported; Apply only reloads single-file results (not multi-page PDFs)';
+			return;
+		}
+		try {
+			const r = results[0];
+			const blob = await (await fetch(r.downloadUrl)).blob();
+			// Keep the original name so repeated applies don't pile up suffixes.
+			const next = new File([blob], `${stemOf(src.name)}.${extOf(r.outputName)}`, {
+				type: blob.type || src.type
+			});
+			editHistory = [...editHistory, src];
+			swapCurrentFile(next);
+			if (activeTab === 'photo') resetPhotoEdits();
+			else if (activeTab === 'video') resetVideoEdits();
+			else resetAudioEdits();
+			statusMsg = `applied: editing ${next.name} (${formatBytes(next.size)})`;
+		} catch (e: any) {
+			statusMsg = `exported, but could not reload it: ${e?.message || e}`;
+		}
+	}
+
+	function undoApply() {
+		const prev = editHistory.at(-1);
+		if (!prev || processing) return;
+		editHistory = editHistory.slice(0, -1);
+		swapCurrentFile(prev);
+		statusMsg = `undid apply: back to ${prev.name}`;
 	}
 
 	function downloadAllResults() {
@@ -1855,6 +1926,21 @@
 		setTimeout(() => URL.revokeObjectURL(u), 2000);
 	}
 </script>
+
+{#snippet sliderReset(changed: boolean, reset: () => void, name: string)}
+	{#if changed}
+		<button
+			type="button"
+			class="slider-reset"
+			title="Reset {name}"
+			aria-label="Reset {name}"
+			onclick={(e) => {
+				e.preventDefault();
+				reset();
+			}}>↺</button
+		>
+	{/if}
+{/snippet}
 
 <svelte:head>
 	<title>studio</title>
@@ -1955,7 +2041,21 @@
 				{isRecordingAudio ? `Stop mic (${recSeconds}s)` : 'Record mic'}
 			</button>
 			<button type="button" class="btn" onclick={() => fileInputEl?.click()}>Select files</button>
-			<button type="button" class="btn accent" disabled={processing || !currentFile} onclick={runConversion}>
+			{#if editHistory.length}
+				<button type="button" class="btn" disabled={processing} onclick={undoApply} title="Go back to the file before the last Apply">
+					Undo apply
+				</button>
+			{/if}
+			<button
+				type="button"
+				class="btn"
+				disabled={processing || !currentFile}
+				onclick={applyAndContinue}
+				title="Export with these settings, then keep editing the exported file"
+			>
+				Apply
+			</button>
+			<button type="button" class="btn accent" disabled={processing || !currentFile} onclick={() => runConversion()}>
 				{processing ? 'Working…' : `Convert${filesQueue.length > 1 ? ` (${filesQueue.length})` : ''}`}
 			</button>
 		</div>
@@ -2155,7 +2255,7 @@
 
 					<label class="field">
 						<span class="q-label">
-							quality ({photoQuality}%)
+							<span class="s-label">quality ({photoQuality}%){@render sliderReset(photoQuality != 88, () => (photoQuality = 88), 'quality')}</span>
 							{#if photoEstimate}
 								<b class="q-est" class:dim={photoEstimating} title={photoEstimate.exact ? 'Exact output size' : 'Estimated from a downscaled sample'}>
 									{formatEstimate(photoEstimate, currentFile?.size ?? 0)}
@@ -2311,32 +2411,32 @@
 					</div>
 
 					<label class="field">
-						<span>fine angle ({photoFineAngle}°)</span>
+						<span class="s-label">fine angle ({photoFineAngle}°){@render sliderReset(photoFineAngle != 0, () => (photoFineAngle = 0), 'fine angle')}</span>
 						<input type="range" min="-45" max="45" step="0.5" bind:value={photoFineAngle} />
 					</label>
 
 					<label class="field">
-						<span>brightness ({photoBrightness})</span>
+						<span class="s-label">brightness ({photoBrightness}){@render sliderReset(photoBrightness != 1, () => (photoBrightness = 1), 'brightness')}</span>
 						<input type="range" min="0.2" max="2.0" step="0.05" bind:value={photoBrightness} />
 					</label>
 
 					<label class="field">
-						<span>contrast ({photoContrast})</span>
+						<span class="s-label">contrast ({photoContrast}){@render sliderReset(photoContrast != 1, () => (photoContrast = 1), 'contrast')}</span>
 						<input type="range" min="0.2" max="2.5" step="0.05" bind:value={photoContrast} />
 					</label>
 
 					<label class="field">
-						<span>saturation ({photoSaturation})</span>
+						<span class="s-label">saturation ({photoSaturation}){@render sliderReset(photoSaturation != 1, () => (photoSaturation = 1), 'saturation')}</span>
 						<input type="range" min="0.0" max="2.5" step="0.05" bind:value={photoSaturation} />
 					</label>
 
 					<label class="field">
-						<span>sharpness ({photoSharpness})</span>
+						<span class="s-label">sharpness ({photoSharpness}){@render sliderReset(photoSharpness != 1, () => (photoSharpness = 1), 'sharpness')}</span>
 						<input type="range" min="0.0" max="3.0" step="0.1" bind:value={photoSharpness} />
 					</label>
 
 					<label class="field">
-						<span>blur ({photoBlurPx}px)</span>
+						<span class="s-label">blur ({photoBlurPx}px){@render sliderReset(photoBlurPx != 0, () => (photoBlurPx = 0), 'blur')}</span>
 						<input type="range" min="0" max="20" step="0.5" bind:value={photoBlurPx} />
 					</label>
 				</div>
@@ -2425,7 +2525,7 @@
 					</label>
 
 					<label class="field">
-						<span>crf quality ({videoCrf})</span>
+						<span class="s-label">crf quality ({videoCrf}){@render sliderReset(videoCrf != 23, () => (videoCrf = 23), 'crf quality')}</span>
 						<input type="range" min="14" max="36" bind:value={videoCrf} />
 					</label>
 
@@ -2445,12 +2545,12 @@
 					</label>
 
 					<label class="field">
-						<span>speed ({videoSpeed}x)</span>
+						<span class="s-label">speed ({videoSpeed}x){@render sliderReset(videoSpeed != 1, () => (videoSpeed = 1), 'speed')}</span>
 						<input type="range" min="0.25" max="4.0" step="0.05" bind:value={videoSpeed} />
 					</label>
 
 					<label class="field">
-						<span>audio gain ({videoGainDb} dB)</span>
+						<span class="s-label">audio gain ({videoGainDb} dB){@render sliderReset(videoGainDb != 0, () => (videoGainDb = 0), 'audio gain')}</span>
 						<input type="range" min="-20" max="20" step="1" bind:value={videoGainDb} />
 					</label>
 
@@ -2542,17 +2642,17 @@
 					</label>
 
 					<label class="field">
-						<span>speed / tempo ({audioSpeed}x)</span>
+						<span class="s-label">speed / tempo ({audioSpeed}x){@render sliderReset(audioSpeed != 1, () => (audioSpeed = 1), 'speed')}</span>
 						<input type="range" min="0.5" max="2.0" step="0.05" bind:value={audioSpeed} />
 					</label>
 
 					<label class="field">
-						<span>pitch ({audioPitchSemitones > 0 ? `+${audioPitchSemitones}` : audioPitchSemitones} st)</span>
+						<span class="s-label">pitch ({audioPitchSemitones > 0 ? `+${audioPitchSemitones}` : audioPitchSemitones} st){@render sliderReset(audioPitchSemitones != 0, () => (audioPitchSemitones = 0), 'pitch')}</span>
 						<input type="range" min="-12" max="12" step="1" bind:value={audioPitchSemitones} />
 					</label>
 
 					<label class="field">
-						<span>gain ({audioGainDb} dB)</span>
+						<span class="s-label">gain ({audioGainDb} dB){@render sliderReset(audioGainDb != 0, () => (audioGainDb = 0), 'gain')}</span>
 						<input type="range" min="-20" max="20" step="1" bind:value={audioGainDb} />
 					</label>
 
@@ -2719,6 +2819,31 @@
 		color: var(--mp-text);
 		white-space: nowrap;
 		transition: opacity 0.15s;
+	}
+	.s-label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		min-height: 1.15rem;
+	}
+	.slider-reset {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.15rem;
+		height: 1.15rem;
+		padding: 0;
+		border: 1px solid var(--mp-border);
+		border-radius: 999px;
+		background: var(--mp-bg);
+		color: var(--mp-text-muted);
+		font-size: 0.72rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+	.slider-reset:hover {
+		border-color: var(--mp-accent);
+		color: var(--mp-accent);
 	}
 	.q-slider {
 		display: flex;
