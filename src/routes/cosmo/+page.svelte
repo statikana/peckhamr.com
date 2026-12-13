@@ -118,9 +118,17 @@
 		menuItem = item;
 	}
 
+	/**
+	 * Runs a menu action, then closes the menu. The action must start first: the menu's
+	 * `{@const m = menuItem}` is derived, so clearing menuItem before the callback reads
+	 * `m.type` / `m.item` makes it throw and the action silently never happens.
+	 */
 	function fromMenu(fn: () => unknown) {
-		menuItem = null;
-		void fn();
+		try {
+			void Promise.resolve(fn()).catch((err) => showToast(`Failed: ${err instanceof Error ? err.message : err}`, 'err'));
+		} finally {
+			menuItem = null;
+		}
 	}
 
 	// Clipboard
@@ -596,45 +604,41 @@
 		await loadDrive(true);
 	}
 
-	async function trashItem(type: 'file' | 'folder', id: string, name: string) {
-		await fetch('/cosmo/api', {
+	/** POSTs an action to the drive API and throws with the server's message if it fails. */
+	async function driveAction(body: Record<string, unknown>) {
+		const res = await fetch('/cosmo/api', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'trash', target_type: type, id })
+			body: JSON.stringify(body)
 		});
+		const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+		if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+		return data;
+	}
+
+	async function trashItem(type: 'file' | 'folder', id: string, name: string) {
+		await driveAction({ action: 'trash', target_type: type, id });
 		if (previewFile?.id === id) previewFile = null;
 		showToast(`Moved "${name}" to Trash`, 'info');
 		await loadDrive();
 	}
 
 	async function restoreItem(type: 'file' | 'folder', id: string) {
-		await fetch('/cosmo/api', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'restore', target_type: type, id })
-		});
+		await driveAction({ action: 'restore', target_type: type, id });
 		showToast('Restored from Trash', 'ok');
 		await loadDrive();
 	}
 
 	async function deleteForever(type: 'file' | 'folder', id: string, name: string) {
 		if (!confirm(`Permanently delete "${name}"? This cannot be undone.`)) return;
-		await fetch('/cosmo/api', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'delete_forever', target_type: type, id })
-		});
+		await driveAction({ action: 'delete_forever', target_type: type, id });
 		showToast(`Deleted "${name}"`, 'ok');
 		await loadDrive();
 	}
 
 	async function emptyTrash() {
 		if (!confirm('Permanently delete all items in Trash?')) return;
-		await fetch('/cosmo/api', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'empty_trash' })
-		});
+		await driveAction({ action: 'empty_trash' });
 		showToast('Trash emptied', 'ok');
 		await loadDrive();
 	}
