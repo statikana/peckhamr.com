@@ -6,6 +6,7 @@
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import AccountDevicesModal from '../../lib/cosmo/AccountDevicesModal.svelte';
 	import ConvertModal from '../../lib/cosmo/ConvertModal.svelte';
+	import UploadLinkModal from '../../lib/cosmo/UploadLinkModal.svelte';
 	import { mediaKindOf } from '../../lib/studio/convertFile';
 	import { extractSearchText, indexSourceFor, isSlowSource, type TextSource } from '../../lib/studio/extractText';
 
@@ -49,6 +50,20 @@
 		created_at: number;
 	}
 
+	interface UploadLinkRow {
+		token: string;
+		folder_id: string;
+		folder_name: string;
+		label: string;
+		max_files: number;
+		max_file_bytes: number;
+		expires_at: number;
+		files_used: number;
+		in_progress: number;
+		bytes_uploaded: number;
+		status: 'active' | 'expired' | 'full';
+	}
+
 	interface DeviceInfo {
 		online: boolean;
 		last_heartbeat: number;
@@ -72,6 +87,9 @@
 	let files = $state<DriveFile[]>([]);
 	let allFolders = $state<Array<{ id: string; parent_id: string; name: string }>>([]);
 	let sharesList = $state<ShareRow[]>([]);
+	let uploadLinks = $state<UploadLinkRow[]>([]);
+	/** Folder for the upload-link dialog ('' = My Drive), or null when closed. */
+	let uploadLinkFolder = $state<string | null>(null);
 	let storage = $state({ used_bytes: 0, file_count: 0, folder_count: 0, trash_count: 0, quota_bytes: 10 * 1024 ** 3 });
 	let device = $state<DeviceInfo>({
 		online: false,
@@ -360,8 +378,11 @@
 		try {
 			if (view === 'shares') {
 				const res = await fetch('/cosmo/api?action=shares', { cache: 'no-store' });
-				const data = (await res.json()) as { ok?: boolean; shares?: ShareRow[] };
-				if (data.ok) sharesList = data.shares || [];
+				const data = (await res.json()) as { ok?: boolean; shares?: ShareRow[]; upload_links?: UploadLinkRow[] };
+				if (data.ok) {
+					sharesList = data.shares || [];
+					uploadLinks = data.upload_links || [];
+				}
 				return;
 			}
 			const params = new URLSearchParams({
@@ -755,6 +776,22 @@
 		await loadDrive();
 	}
 
+	async function revokeUploadLink(token: string) {
+		try {
+			await driveAction({ action: 'revoke_upload_link', token });
+			showToast('Upload link removed. Files already sent stay in your drive.', 'info');
+		} catch (err) {
+			showToast(`Failed: ${err instanceof Error ? err.message : err}`, 'err');
+		}
+		await loadDrive(true);
+	}
+
+	function uploadLinkSummary(l: UploadLinkRow): string {
+		const files = l.max_files ? `${l.files_used}/${l.max_files} files` : `${l.files_used} file${l.files_used === 1 ? '' : 's'}`;
+		const cap = l.max_file_bytes >= 1024 ** 3 ? `${l.max_file_bytes / 1024 ** 3} GB` : `${Math.round(l.max_file_bytes / 1024 ** 2)} MB`;
+		return `${files} · ≤ ${cap} each`;
+	}
+
 	function isTextLike(mime: string, name: string): boolean {
 		return (
 			mime.startsWith('text/') ||
@@ -918,6 +955,14 @@
 						+ Folder
 					</button>
 				</div>
+				<button
+					type="button"
+					class="btn-request"
+					title="Make a link people can use to send files into this folder"
+					onclick={() => (uploadLinkFolder = view === 'drive' ? currentFolderId : '')}
+				>
+					+ Upload link
+				</button>
 				<input
 					bind:this={fileInputEl}
 					type="file"
@@ -998,7 +1043,10 @@
 						{:else if view === 'starred'}
 							<span class="crumb-title">Starred</span>
 						{:else if view === 'shares'}
-							<span class="crumb-title">Active Share Links</span>
+							<span class="crumb-title">Shared</span>
+							<button type="button" class="sm-btn" onclick={() => (uploadLinkFolder = '')}>
+								+ Upload link
+							</button>
 						{:else if view === 'trash'}
 							<span class="crumb-title">Trash</span>
 							{#if folders.length > 0 || files.length > 0}
@@ -1040,12 +1088,58 @@
 				{#if loading}
 					<div class="empty-box">Loading…</div>
 				{:else if view === 'shares'}
-					{#if sharesList.length === 0}
+					{#if uploadLinks.length > 0}
+						<div class="section-label keep">Upload links</div>
+						<div class="table-list shares-rows ul-list">
+							{#each uploadLinks as l (l.token)}
+								<div class="list-row" class:dim={l.status !== 'active'}>
+									<div class="lr-main">
+										<span class="type-tag up">IN</span>
+										<strong>{l.label || 'Upload link'}</strong>
+										<span class="lr-folder">→ {l.folder_id ? l.folder_name || 'deleted folder' : 'My Drive'}</span>
+									</div>
+									<div class="lr-meta">
+										<span>{uploadLinkSummary(l)}</span>
+										<span>
+											{#if l.status === 'expired'}
+												closed {fmtTime(l.expires_at)}
+											{:else if l.status === 'full'}
+												full
+											{:else}
+												open until {new Date(l.expires_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+											{/if}
+										</span>
+										{#if l.in_progress > 0}<span>{l.in_progress} uploading</span>{/if}
+										{#if l.status === 'active'}
+											<button
+												type="button"
+												class="sm-btn"
+												onclick={async () => {
+													await navigator.clipboard.writeText(`${window.location.origin}/cosmo/u/${l.token}`);
+													showToast('Copied upload link', 'ok');
+												}}
+											>
+												Copy
+											</button>
+										{/if}
+										<button type="button" class="sm-btn danger" onclick={() => revokeUploadLink(l.token)}>
+											{l.status === 'active' ? 'Revoke' : 'Remove'}
+										</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+						{#if sharesList.length > 0}<div class="section-label keep">Share links</div>{/if}
+					{/if}
+					{#if sharesList.length === 0 && uploadLinks.length > 0}
+						<!-- upload links only -->
+					{:else if sharesList.length === 0}
 						<div class="empty-box">
-							No active share links. Click <strong>Share</strong> on any file or folder to generate a link.
+							No links yet. <strong>Share</strong> a file or folder to let people download it, or make an
+							<strong>upload link</strong> to let people send you files.
 						</div>
 					{:else}
-						<div class="table-list">
+						<div class="table-list shares-rows">
 							{#each sharesList as s}
 								<div class="list-row">
 									<div class="lr-main">
@@ -1396,6 +1490,16 @@
 	onSignedOut={afterAuthChange}
 />
 
+{#if uploadLinkFolder !== null}
+	<UploadLinkModal
+		folders={allFolders}
+		folderId={uploadLinkFolder}
+		onClose={() => (uploadLinkFolder = null)}
+		onCreated={() => view === 'shares' && loadDrive(true)}
+		toast={showToast}
+	/>
+{/if}
+
 {#if convertTarget}
 	<ConvertModal
 		file={convertTarget}
@@ -1690,6 +1794,10 @@
 				{@const ii = toIndexItem(m.item)!}
 				<button type="button" role="menuitem" onclick={() => fromMenu(() => enqueueIndex([ii]))}>Make text searchable</button>
 			{/if}
+			{#if m.type === 'folder'}
+				{@const fid = m.item.id}
+				<button type="button" role="menuitem" onclick={() => fromMenu(() => (uploadLinkFolder = fid))}>Upload link…</button>
+			{/if}
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => openRename(m.type, m.item.id, m.item.name))}>
 				Rename
 			</button>
@@ -1757,6 +1865,10 @@
 				>
 					Share link
 				</button>
+				{#if m.type === 'folder'}
+					{@const fid = m.item.id}
+					<button type="button" onclick={() => fromMenu(() => (uploadLinkFolder = fid))}>Upload link</button>
+				{/if}
 				<button type="button" onclick={() => fromMenu(() => openRename(m.type, m.item.id, m.item.name))}>
 					Rename
 				</button>
@@ -1815,6 +1927,15 @@
 					}}
 				>
 					New folder
+				</button>
+				<button
+					type="button"
+					onclick={() => {
+						sheet = '';
+						uploadLinkFolder = view === 'drive' ? currentFolderId : '';
+					}}
+				>
+					Upload link (let others send files)
 				</button>
 			{:else}
 				{@render sideCards()}
@@ -1923,6 +2044,20 @@
 		font-size: 0.78rem;
 		font-weight: 600;
 		cursor: pointer;
+	}
+	.btn-request {
+		margin-top: -0.35rem;
+		padding: 0.35rem 0.2rem;
+		border: none;
+		background: transparent;
+		color: var(--mp-text-muted);
+		font-family: var(--ui-font);
+		font-size: 0.76rem;
+		text-align: left;
+		cursor: pointer;
+	}
+	.btn-request:hover {
+		color: var(--mp-accent);
 	}
 	.btn-new-folder:hover {
 		border-color: var(--mp-accent);
@@ -2493,7 +2628,29 @@
 		color: var(--mp-cyan);
 		flex-shrink: 0;
 	}
+	.type-tag.up {
+		color: var(--mp-green, #2a8a4a);
+	}
+	.lr-folder {
+		flex-shrink: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.78rem;
+		color: var(--mp-text-muted);
+	}
+	.list-row.dim {
+		opacity: 0.6;
+	}
+	.ul-list {
+		margin-bottom: 1.1rem;
+	}
 	.share-url {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		font-family: var(--mono-font);
 		font-size: 0.75rem;
 		color: var(--mp-cyan);
@@ -2940,12 +3097,24 @@
 		.more-btn:active {
 			background: var(--t2, var(--mp-bg-hover));
 		}
-		/* Shares view rows keep their Copy / Revoke buttons. */
-		.table-list .list-row:has(.share-url) {
+		/* Shared view rows stack: name on top, details and Copy / Revoke below. */
+		.shares-rows .list-row {
 			flex-wrap: wrap;
+			row-gap: 0.3rem;
+			padding: 0.55rem 0.6rem 0.55rem 0.75rem;
 		}
-		.table-list .list-row:has(.share-url) .lr-meta {
+		.shares-rows .lr-main {
+			flex-basis: 100%;
+		}
+		.shares-rows .lr-meta {
 			display: flex;
+			flex: 1;
+		}
+		.shares-rows .lr-meta .sm-btn:first-of-type {
+			margin-left: auto;
+		}
+		.section-label.keep {
+			display: block;
 		}
 		.toast {
 			position: fixed;

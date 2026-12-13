@@ -2,6 +2,14 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
 import {
+	UploadLinkError,
+	createUploadLink,
+	listUploadLinks,
+	parseLinkOptions,
+	revokeUploadLink,
+	type MultipartBucket
+} from '../../../lib/server/uploadLinks.ts';
+import {
 	API_CORS_HEADERS,
 	getDriveBucket,
 	getDriveDb,
@@ -413,7 +421,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			.prepare('SELECT * FROM drive_shares WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100')
 			.bind(ownerId)
 			.all();
-		return jsonResponse({ ok: true, shares: res.results || [] });
+		const uploadLinks = await listUploadLinks(db, ownerId, now);
+		return jsonResponse({ ok: true, shares: res.results || [], upload_links: uploadLinks });
 	}
 
 	// Files with no extracted text yet; the client decides which ones it can index.
@@ -1018,6 +1027,23 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (action === 'revoke_share') {
 		const token = String(body.token || '').trim();
 		await db.prepare('DELETE FROM drive_shares WHERE token = ? AND owner_id = ?').bind(token, ownerId).run();
+		return jsonResponse({ ok: true, revoked: token });
+	}
+
+	// ---- Public upload links (/cosmo/u/<token>; uploads go through /cosmo/api/drop) ----
+	if (action === 'create_upload_link') {
+		try {
+			const link = await createUploadLink(db, ownerId, parseLinkOptions(body), now);
+			return jsonResponse({ ok: true, ...link });
+		} catch (err) {
+			if (err instanceof UploadLinkError) return jsonResponse({ ok: false, error: err.message }, err.status);
+			throw err;
+		}
+	}
+
+	if (action === 'revoke_upload_link') {
+		const token = String(body.token || '').trim();
+		await revokeUploadLink(db, getDriveBucket(platform) as unknown as MultipartBucket | undefined, ownerId, token);
 		return jsonResponse({ ok: true, revoked: token });
 	}
 
