@@ -11,6 +11,7 @@
 		textTargetsFor
 	} from '../studio/convertFile';
 	import { AUDIO_ONLY_FORMATS } from '../studio/browserEngine';
+	import { estimateEncodedSize, formatEstimate, type SizeEstimate } from '../studio/estimateSize';
 
 	interface SourceFile {
 		id: string;
@@ -85,6 +86,59 @@
 				: ''
 	);
 
+	// The source is downloaded once and shared by the size estimate and the conversion.
+	let sourcePromise: Promise<File> | null = null;
+	function getSource(): Promise<File> {
+		sourcePromise ??= (async () => {
+			const res = await fetch(`/cosmo/api?action=download&id=${encodeURIComponent(file.id)}`);
+			if (!res.ok) throw new Error(`Could not read ${file.name} (${res.status})`);
+			return new File([await res.blob()], file.name, { type: file.mime_type });
+		})();
+		sourcePromise.catch(() => (sourcePromise = null));
+		return sourcePromise;
+	}
+
+	let bitmapPromise: Promise<ImageBitmap | null> | null = null;
+	function getBitmap(): Promise<ImageBitmap | null> {
+		bitmapPromise ??= getSource()
+			.then((f) => createImageBitmap(f, { imageOrientation: 'from-image' }))
+			.catch(() => null);
+		return bitmapPromise;
+	}
+
+	let estimate = $state<SizeEstimate | null>(null);
+	let estimating = $state(false);
+	let estimateGen = 0;
+
+	// Re-estimate when the lossy target, quality or size changes (debounced; stale runs dropped).
+	$effect(() => {
+		const t = target;
+		const q = quality;
+		const edge = maxEdge;
+		if (!showQuality) {
+			estimate = null;
+			return;
+		}
+		const gen = ++estimateGen;
+		estimating = true;
+		const timer = setTimeout(async () => {
+			const bmp = await getBitmap();
+			if (gen !== estimateGen) return;
+			let w = bmp?.width ?? 0;
+			let h = bmp?.height ?? 0;
+			if (bmp && edge > 0 && Math.max(w, h) > edge) {
+				const k = edge / Math.max(w, h);
+				w = Math.max(1, Math.round(w * k));
+				h = Math.max(1, Math.round(h * k));
+			}
+			const est = bmp ? await estimateEncodedSize(bmp, bmp.width, bmp.height, w, h, t, q).catch(() => null) : null;
+			if (gen !== estimateGen) return;
+			estimate = est;
+			estimating = false;
+		}, 220);
+		return () => clearTimeout(timer);
+	});
+
 	function fmtBytes(b: number): string {
 		if (!b || b <= 0) return '0 B';
 		if (b < 1024) return `${b} B`;
@@ -113,9 +167,7 @@
 		progressPct = 2;
 		progressLabel = 'downloading from Drive...';
 		try {
-			const res = await fetch(`/cosmo/api?action=download&id=${encodeURIComponent(file.id)}`);
-			if (!res.ok) throw new Error(`Could not read ${file.name} (${res.status})`);
-			const src = new File([await res.blob()], file.name, { type: file.mime_type });
+			const src = await getSource();
 			const blob = await convertMediaFile(
 				src,
 				{ target, quality, maxEdge, resolution, bitrate, pageLayout },
@@ -193,7 +245,10 @@
 		onClose();
 	}
 
-	onDestroy(clearResult);
+	onDestroy(() => {
+		clearResult();
+		void bitmapPromise?.then((b) => b?.close());
+	});
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -245,6 +300,13 @@
 					<span>Quality <b>{quality}%</b></span>
 					<input type="range" min="40" max="100" step="1" bind:value={quality} disabled={busy} oninput={clearResult} />
 				</label>
+				<div class="cv-estimate" aria-live="polite">
+					{#if estimate}
+						Estimated size <b class:dim={estimating}>{formatEstimate(estimate, file.size_bytes)}</b>
+					{:else if estimating}
+						Estimating size…
+					{/if}
+				</div>
 			{/if}
 			{#if showMaxEdge}
 				<label class="cv-row">
@@ -441,6 +503,21 @@
 		color: var(--mp-text);
 		font-family: var(--ui-font);
 		font-size: 0.84rem;
+	}
+	.cv-estimate {
+		min-height: 1.1em;
+		margin-top: -0.45rem;
+		text-align: right;
+		font-size: 0.74rem;
+		color: var(--mp-text-muted);
+	}
+	.cv-estimate b {
+		color: var(--mp-text);
+		font-weight: 600;
+		transition: opacity 0.15s;
+	}
+	.cv-estimate b.dim {
+		opacity: 0.5;
 	}
 	.cv-desc {
 		margin: 0;

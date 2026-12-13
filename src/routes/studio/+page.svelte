@@ -18,6 +18,7 @@
 		wrapPngAsIco
 	} from '../../lib/studio/browserEngine';
 	import { buildPdfFromCanvases } from '../../lib/studio/pdf';
+	import { estimateEncodedSize, formatEstimate, type SizeEstimate } from '../../lib/studio/estimateSize';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
 	type EngineMode = 'local' | 'gpu';
@@ -492,6 +493,57 @@
 	const textSaveKey = $derived.by(() => {
 		const text = activeGuitarTab || activeTranscript;
 		return `${activeGuitarTab ? 'tab' : 'tx'}:${text.length}:${text.slice(0, 48)}`;
+	});
+
+	// ---- Live output-size estimate for the photo quality slider ----
+	let photoEstimate = $state<SizeEstimate | null>(null);
+	let photoEstimating = $state(false);
+	let estimateGen = 0;
+	let estBitmap: { file: File; bmp: Promise<ImageBitmap | null> } | null = null;
+	// The adjusted canvas only depends on the non-quality settings; dragging quality just re-encodes.
+	let estCanvas: { key: string; canvas: HTMLCanvasElement } | null = null;
+
+	$effect(() => {
+		const file = currentFile;
+		const fmt = photoFormat;
+		const q = photoQuality;
+		const key = JSON.stringify([
+			file?.name, file?.size, file?.lastModified, photoScalePct, photoMaxDim, photoCustomW, photoCustomH,
+			photoLockAspect, photoRotateDeg, photoFineAngle, photoFlipH, photoFlipV, photoCropAspect,
+			photoBrightness, photoContrast, photoSaturation, photoSharpness, photoBlurPx, photoGrayscale,
+			photoInvert, photoSepia, photoAutocontrast, photoDocScan
+		]);
+		const lossy = fmt === 'jpg' || fmt === 'webp' || fmt === 'avif' || fmt === 'pdf';
+		if (!file || isPdfInput || activeTab !== 'photo' || !lossy) {
+			photoEstimate = null;
+			photoEstimating = false;
+			return;
+		}
+		const gen = ++estimateGen;
+		photoEstimating = true;
+		const timer = setTimeout(async () => {
+			try {
+				if (estBitmap?.file !== file) {
+					estCanvas = null;
+					estBitmap = { file, bmp: createImageBitmap(file).catch(() => null) };
+				}
+				const bmp = await estBitmap.bmp;
+				if (gen !== estimateGen) return;
+				if (!bmp) {
+					photoEstimate = null;
+					return;
+				}
+				if (estCanvas?.key !== key) estCanvas = { key, canvas: applyPhotoAdjustmentsToCanvas(bmp, true) };
+				const c = estCanvas.canvas;
+				const est = await estimateEncodedSize(c, c.width, c.height, c.width, c.height, fmt, q);
+				if (gen === estimateGen) photoEstimate = est;
+			} catch {
+				if (gen === estimateGen) photoEstimate = null;
+			} finally {
+				if (gen === estimateGen) photoEstimating = false;
+			}
+		}, 300);
+		return () => clearTimeout(timer);
 	});
 
 	function loadFiles(list: FileList | File[] | null) {
@@ -1654,7 +1706,7 @@
 	<title>studio</title>
 </svelte:head>
 
-<SiteBar title="Media" accent="studio">
+<SiteBar title="Studio">
 			{#if statusMsg}
 		<span class="msg">{statusMsg}</span>
 	{/if}
@@ -1929,7 +1981,16 @@
 					</label>
 
 					<label class="field">
-						<span>quality ({photoQuality}%)</span>
+						<span class="q-label">
+							quality ({photoQuality}%)
+							{#if photoEstimate}
+								<b class="q-est" class:dim={photoEstimating} title={photoEstimate.exact ? 'Exact output size' : 'Estimated from a downscaled sample'}>
+									{formatEstimate(photoEstimate, currentFile?.size ?? 0)}
+								</b>
+							{:else if photoEstimating}
+								<b class="q-est dim">estimating…</b>
+							{/if}
+						</span>
 						<input type="range" min="5" max="100" bind:value={photoQuality} />
 					</label>
 
@@ -2484,6 +2545,20 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.75rem;
+	}
+	.q-label {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	.q-est {
+		font-weight: 600;
+		color: var(--mp-text);
+		white-space: nowrap;
+		transition: opacity 0.15s;
+	}
+	.q-est.dim {
+		opacity: 0.5;
 	}
 	.sep {
 		color: var(--mp-text-faint);
