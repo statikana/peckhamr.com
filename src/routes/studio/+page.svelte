@@ -503,8 +503,12 @@
 	// The adjusted canvas only depends on the non-quality settings; dragging quality just re-encodes.
 	let estCanvas: { key: string; canvas: HTMLCanvasElement } | null = null;
 
+	/** Formats with no alpha channel: transparent areas are filled white on export. */
+	const flattensAlpha = (fmt: string) => fmt === 'jpg' || fmt === 'bmp' || fmt === 'pdf' || fmt === 'tiff';
+
 	function photoSettingsKey(file: File | null): string {
 		return JSON.stringify([
+			flattensAlpha(photoFormat),
 			file?.name, file?.size, file?.lastModified, photoScalePct, photoMaxDim, photoCustomW, photoCustomH,
 			photoLockAspect, photoRotateDeg, photoFineAngle, photoFlipH, photoFlipV, photoCropAspect,
 			photoBrightness, photoContrast, photoSaturation, photoSharpness, photoBlurPx, photoGrayscale,
@@ -523,6 +527,59 @@
 		if (estCanvas?.key !== key) estCanvas = { key, canvas: applyPhotoAdjustmentsToCanvas(bmp, true) };
 		return estCanvas.canvas;
 	}
+
+	// ---- Export preview: the real pipeline output, scaled for display ----
+	const PREVIEW_MAX_EDGE = 1600;
+	let exportPreviewUrl = $state('');
+	let exportPreviewSize = $state<{ w: number; h: number } | null>(null);
+	let exportPreviewBusy = $state(false);
+	let previewGen = 0;
+
+	function clearExportPreview() {
+		if (exportPreviewUrl) URL.revokeObjectURL(exportPreviewUrl);
+		exportPreviewUrl = '';
+		exportPreviewSize = null;
+	}
+
+	$effect(() => {
+		const file = currentFile;
+		const key = photoSettingsKey(file);
+		if (!file || isPdfInput || activeTab !== 'photo') {
+			previewGen++;
+			exportPreviewBusy = false;
+			clearExportPreview();
+			return;
+		}
+		const gen = ++previewGen;
+		exportPreviewBusy = true;
+		const timer = setTimeout(async () => {
+			try {
+				const out = await getAdjustedCanvas(file, key);
+				if (gen !== previewGen) return;
+				if (!out) {
+					clearExportPreview();
+					return;
+				}
+				const k = Math.min(1, PREVIEW_MAX_EDGE / Math.max(out.width, out.height));
+				const view = document.createElement('canvas');
+				view.width = Math.max(1, Math.round(out.width * k));
+				view.height = Math.max(1, Math.round(out.height * k));
+				const vctx = view.getContext('2d')!;
+				vctx.imageSmoothingQuality = 'high';
+				vctx.drawImage(out, 0, 0, view.width, view.height);
+				const blob = await new Promise<Blob | null>((r) => view.toBlob(r, 'image/png'));
+				if (gen !== previewGen || !blob) return;
+				if (exportPreviewUrl) URL.revokeObjectURL(exportPreviewUrl);
+				exportPreviewUrl = URL.createObjectURL(blob);
+				exportPreviewSize = { w: out.width, h: out.height };
+			} catch {
+				if (gen === previewGen) clearExportPreview();
+			} finally {
+				if (gen === previewGen) exportPreviewBusy = false;
+			}
+		}, 250);
+		return () => clearTimeout(timer);
+	});
 
 	let matchingSize = $state(false);
 
@@ -918,7 +975,8 @@
 		canvas.height = canvasH;
 		const ctx = canvas.getContext('2d')!;
 
-		if (photoFormat === 'jpg' || photoFormat === 'bmp' || photoFormat === 'pdf') {
+		// TIFF is written as RGB too, so without this its transparent areas came out black.
+		if (flattensAlpha(photoFormat)) {
 			ctx.fillStyle = '#ffffff';
 			ctx.fillRect(0, 0, canvasW, canvasH);
 		}
@@ -1956,13 +2014,33 @@
 					{#if activeTab === 'photo'}
 						{#if pdfLoadingPreview && !previewUrl}
 							<span class="muted">rendering pdf preview...</span>
+						{:else if exportPreviewUrl}
+							<!-- The actual export (crop, rotation, filters, white fill for JPG/BMP/PDF/TIFF);
+							     the checkerboard is whatever stays transparent. -->
+							<img
+								src={exportPreviewUrl}
+								alt="export preview"
+								class="stage-img checker"
+								class:dim={exportPreviewBusy}
+							/>
 						{:else if previewUrl}
 							<img
 								src={previewUrl}
 								alt="preview"
-								class="stage-img"
+								class="stage-img checker"
+								class:dim={exportPreviewBusy}
 								style="filter: {cssFilterPreview}; transform: {cssTransformPreview};"
 							/>
+						{/if}
+						{#if exportPreviewSize && !isPdfInput}
+							<div class="stage-bar">
+								<span class="muted">
+									export {exportPreviewSize.w}×{exportPreviewSize.h} ·
+									{flattensAlpha(photoFormat)
+										? `${photoFormat} has no transparency, so empty areas export white`
+										: 'checkerboard = transparent in the export'}
+								</span>
+							</div>
 						{/if}
 						{#if isPdfInput && pdfTotalPages > 0}
 							<div class="stage-bar">
@@ -2890,6 +2968,7 @@
 		background: var(--mp-bg-subtle);
 	}
 
+	/* Sizes itself to the content: no fixed box, just a cap so tall images still fit on screen. */
 	.stage {
 		background: var(--mp-bg);
 		border: 1px solid var(--mp-border);
@@ -2899,16 +2978,39 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		min-height: 210px;
+		min-height: 6rem;
 		overflow: hidden;
 		gap: 0.45rem;
 	}
 	.stage-img,
 	.stage-video {
+		display: block;
 		max-width: 100%;
-		max-height: 260px;
+		max-height: min(75vh, 900px);
+		height: auto;
 		object-fit: contain;
-		transition: transform 0.15s ease;
+		transition:
+			transform 0.15s ease,
+			opacity 0.15s ease;
+	}
+	.stage-img.dim {
+		opacity: 0.6;
+	}
+	/* Grey/white checkerboard behind the export area only, so transparency is visible. */
+	.checker {
+		background-color: #fff;
+		background-image:
+			linear-gradient(45deg, #d4d4d4 25%, transparent 25%),
+			linear-gradient(-45deg, #d4d4d4 25%, transparent 25%),
+			linear-gradient(45deg, transparent 75%, #d4d4d4 75%),
+			linear-gradient(-45deg, transparent 75%, #d4d4d4 75%);
+		background-size: 16px 16px;
+		background-position:
+			0 0,
+			0 8px,
+			8px -8px,
+			-8px 0;
+		box-shadow: 0 0 0 1px var(--mp-border-strong);
 	}
 	.audio-stage {
 		width: 100%;
