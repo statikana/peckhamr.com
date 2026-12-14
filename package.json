@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "wrangler types --check && vite build",
+    "build": "wrangler types --check && vite build && node scripts/add-scheduled-handler.mjs",
     "build:magic-backend": "node scripts/build-magic-backend.mjs",
     "preview": "wrangler dev .svelte-kit/cloudflare/_worker.js --port 4173",
     "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",

@@ -240,6 +240,16 @@ async function releaseStale(db: D1Database, bucket: MultipartBucket, token: stri
 	for (const p of stale.results || []) await releasePending(db, bucket, p);
 }
 
+/** Nightly sweep: release every abandoned upload, on any link. Returns how many were released. */
+export async function releaseAllStale(db: D1Database, bucket: MultipartBucket, now: number): Promise<number> {
+	const stale = await db
+		.prepare('SELECT * FROM drive_upload_pending WHERE created_at < ?')
+		.bind(now - STALE_PENDING_MS)
+		.all<PendingRow>();
+	for (const p of stale.results || []) await releasePending(db, bucket, p);
+	return (stale.results || []).length;
+}
+
 export interface StartInput {
 	name: string;
 	size: number;

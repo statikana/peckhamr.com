@@ -17,6 +17,11 @@ routes = [
 
 main = ".svelte-kit/cloudflare/_worker.js"
 
+# Nightly maintenance (src/lib/server/maintenance.ts): D1 backups to R2, trash purge, expired rows.
+# 09:17 UTC = early morning US time.
+[triggers]
+crons = ["17 9 * * *"]
+
 [assets]
 binding = "ASSETS"
 directory = ".svelte-kit/cloudflare"
