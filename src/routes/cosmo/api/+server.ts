@@ -4,6 +4,7 @@ import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
 import { saveJobResult } from '../../../lib/server/studioApi.ts';
+import { claimJob, cleanRunnerName, completeJob, failJob } from '../../../lib/server/runnerQueue.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	KeyError,
@@ -274,7 +275,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 
 	if (action === 'studio_pending') {
 		const res = await db
-			.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10")
+			// Signed jobs (tex) belong to the rig runner, not this poller.
+			.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' AND ticket = '' ORDER BY created_at ASC LIMIT 10")
 			.all();
 		return jsonResponse({ ok: true, jobs: res.results || [] });
 	}
@@ -487,6 +489,32 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const form = await request.formData();
 
+		// Rig runner finished a job (see lib/server/runnerQueue.ts)
+		if (String(form.get('action') || '') === 'runner_complete') {
+			const outFile = form.get('file');
+			if (!(outFile instanceof File)) return jsonResponse({ ok: false, error: 'file required' }, 400);
+			let summary: Record<string, unknown> = {};
+			try {
+				summary = JSON.parse(String(form.get('summary_json') || '{}'));
+			} catch {
+				summary = {};
+			}
+			try {
+				const saved = await completeJob(
+					db,
+					bucket,
+					String(form.get('job_id') || ''),
+					cleanRunnerName(form.get('runner')),
+					{ bytes: await outFile.arrayBuffer(), name: outFile.name, mime: outFile.type },
+					summary,
+					now
+				);
+				return jsonResponse({ ok: true, saved_file_id: saved?.savedFileId || '', save_error: saved?.error || '' });
+			} catch (err) {
+				return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'complete failed' }, 409);
+			}
+		}
+
 		// Studio job output upload from the ryan-nixos daemon
 		if (canonicalAction(String(form.get('action') || '')) === 'studio_upload_output') {
 			const jobId = String(form.get('job_id') || '').trim();
@@ -622,6 +650,27 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await setDeviceKey(db, 'shared_clipboard', text, now);
 		await setDeviceKey(db, 'clipboard_source', source, now);
 		return jsonResponse({ ok: true, shared_clipboard: text, clipboard_source: source, updated_at: now });
+	}
+
+	// ---- Rig runner (separate repo): claim a signed job / report a failure ----
+	if (action === 'runner_claim') {
+		const types = Array.isArray(body.types) ? body.types.map((t: unknown) => String(t)) : [];
+		const claimed = await claimJob(db, cleanRunnerName(body.runner), types, now);
+		if (!claimed) return jsonResponse({ ok: true, job: null });
+		return jsonResponse({
+			ok: true,
+			...claimed,
+			input_url: `/cosmo/api?action=studio_download&id=${encodeURIComponent(claimed.job.id)}&part=input`
+		});
+	}
+
+	if (action === 'runner_fail') {
+		try {
+			await failJob(db, String(body.id || ''), cleanRunnerName(body.runner), String(body.error || 'failed'), String(body.log || ''), now);
+			return jsonResponse({ ok: true });
+		} catch (err) {
+			return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'fail failed' }, 409);
+		}
 	}
 
 	if (action === 'studio_ack') {

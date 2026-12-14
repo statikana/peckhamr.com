@@ -2,6 +2,7 @@
  * Studio API: see lib/server/studioApi.ts.
  *
  *   POST ?op=convert|transcribe|ocr&name=&format=[&options=<json>][&save=1][&folder_id=]   raw file body
+ *   POST ?op=tex&name=paper.zip[&main=paper.tex][&engine=pdflatex|xelatex|lualatex][&save=1]  (.tex or .zip)
  *        auth: Authorization: Bearer pk_… (owner) or ?key=<access key with Studio permission>
  *   GET  ?job=<id>                 status; transcribe/OCR text comes inline when done
  *   GET  ?job=<id>&download=1      the converted file
@@ -9,13 +10,16 @@
  */
 import type { RequestHandler } from '@sveltejs/kit';
 import { resolveAuth } from '../../../lib/server/auth.ts';
-import { getDriveBucket, getDriveDb, jsonResponse } from '../../../lib/server/cf.ts';
+import { getDriveBucket, getDriveDb, getEnvVar, jsonResponse } from '../../../lib/server/cf.ts';
 import { KeyError, assertOpen, getKey, type KeyRow } from '../../../lib/server/driveKeys.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import {
+	MEDIA_OPS,
 	OWNER_MAX_BYTES,
 	STUDIO_OPS,
+	TEX_MAX_BYTES,
 	buildJobOptions,
+	buildTexOptions,
 	getJob,
 	jobView,
 	queueJob,
@@ -45,13 +49,19 @@ async function caller(request: Request, url: URL, platform: App.Platform | undef
 	const token = (url.searchParams.get('key') || request.headers.get('x-key') || '').trim();
 	if (token) {
 		const key = await getKey(db, token);
-		if (!key.can_convert) throw new KeyError('This key can’t use Studio', 403);
+		if (!key.can_convert && !key.can_tex) throw new KeyError('This key can’t use Studio', 403);
 		assertOpen(key, now);
 		return { ownerId: key.owner_id, key, maxBytes: key.max_file_bytes };
 	}
 	const auth = await resolveAuth(request, platform).catch(() => null);
 	if (!auth?.isOwner) throw new KeyError('Sign in, send an API token (Authorization: Bearer pk_…), or add ?key=', 401);
 	return { ownerId: auth.user.id, key: null, maxBytes: OWNER_MAX_BYTES };
+}
+
+/** The rig runner checks in every time it asks for work (every few seconds while idle). */
+async function runnerOnline(db: D1Database, now: number): Promise<boolean> {
+	const row = await db.prepare("SELECT updated_at FROM device_state WHERE key = 'runner_last_seen'").first<{ updated_at: number }>();
+	return now - Number(row?.updated_at || 0) < 60_000;
 }
 
 async function pcOnline(db: D1Database, now: number): Promise<boolean> {
@@ -75,13 +85,14 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				{
 					ok: true,
 					pc_online: await pcOnline(db, now),
-					ops: STUDIO_OPS,
+					ops: who.key ? STUDIO_OPS.filter((o) => (o === 'tex' ? who.key!.can_tex : who.key!.can_convert)) : STUDIO_OPS,
 					max_file_bytes: who.maxBytes,
 					can_save: who.key ? !!who.key.can_add && who.key.target_type === 'folder' : true,
 					usage: {
 						submit: `POST ${base}?op=convert&name=clip.mov&format=mp4${keyParam} with the file as the body`,
 						transcribe: `POST ${base}?op=transcribe&name=lecture.m4a${keyParam}`,
 						ocr: `POST ${base}?op=ocr&name=scan.jpg${keyParam}`,
+						tex: `POST ${base}?op=tex&name=paper.zip&main=paper.tex${keyParam} (a .tex file or a .zip project; engine=pdflatex|xelatex|lualatex)`,
 						options: 'Optional &options=<URL-encoded JSON> with Studio settings, e.g. {"trim_start":5,"crf":28}',
 						save: 'Add &save=1 to put the result in Drive (text for transcribe/OCR)',
 						status: `GET ${base}?job=<id>${keyParam}`
@@ -97,7 +108,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			if (job.status !== 'converted' || !job.output_r2_key) throw new KeyError('Not ready yet', 409);
 			return await streamR2File(bucket, job.output_r2_key, job.output_filename || `converted_${job.filename}`, job.output_mime, request, true);
 		}
-		return jsonResponse({ ok: true, job: jobView(job, base, keyParam), pc_online: await pcOnline(db, now) }, 200, NO_STORE);
+		const online = job.op === 'tex' ? await runnerOnline(db, now) : await pcOnline(db, now);
+		return jsonResponse({ ok: true, job: jobView(job, base, keyParam), pc_online: online }, 200, NO_STORE);
 	} catch (err) {
 		return fail(err);
 	}
@@ -116,6 +128,10 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 		if (length > who.maxBytes) throw new KeyError(`Too big: up to ${Math.round(who.maxBytes / (1024 * 1024))} MB`, 413);
 
 		const op = (url.searchParams.get('op') || 'convert') as StudioOp;
+		if (!STUDIO_OPS.includes(op)) throw new KeyError('op must be convert, transcribe, ocr or tex', 400);
+		if (who.key && op === 'tex' && !who.key.can_tex) throw new KeyError('This key can’t compile TeX', 403);
+		if (who.key && MEDIA_OPS.includes(op) && !who.key.can_convert) throw new KeyError('This key can only compile TeX', 403);
+		if (op === 'tex' && length > TEX_MAX_BYTES) throw new KeyError(`TeX projects can be up to ${TEX_MAX_BYTES / (1024 * 1024)} MB`, 413);
 		const name = (url.searchParams.get('name') || decodeURIComponent(request.headers.get('x-filename') || '') || 'upload').slice(0, 180);
 		const mime = (request.headers.get('content-type') || '').split(';')[0].trim();
 		let extra: Record<string, unknown> = {};
@@ -128,21 +144,34 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 				throw new KeyError('options must be JSON', 400);
 			}
 		}
-		const options = buildJobOptions(op, mime, name, url.searchParams.get('format') || '', extra);
+		const options =
+			op === 'tex'
+				? buildTexOptions(name, url.searchParams.get('main') || '', url.searchParams.get('engine') || '')
+				: buildJobOptions(op, mime, name, url.searchParams.get('format') || '', extra);
 		const save = url.searchParams.get('save') === '1' || url.searchParams.get('save') === 'true';
 		const saveFolderId = await saveTarget(db, who.ownerId, who.key, save, (url.searchParams.get('folder_id') || '').trim());
 
-		const body = typeof FixedLengthStream === 'function' ? request.body.pipeThrough(new FixedLengthStream(length)) : await request.arrayBuffer();
-		const id = await queueJob(db, bucket, { ownerId: who.ownerId, key: who.key, op, name, mime, options, saveFolderId }, body, now);
+		// TeX inputs are hashed into the job's signed ticket, so they're read whole (they're small).
+		let body: ReadableStream | ArrayBuffer;
+		if (op === 'tex') {
+			body = await request.arrayBuffer();
+			if (body.byteLength !== length) throw new KeyError('Body length didn’t match Content-Length', 400);
+		} else {
+			body = typeof FixedLengthStream === 'function' ? request.body.pipeThrough(new FixedLengthStream(length)) : await request.arrayBuffer();
+		}
+		const runnerSecret = getEnvVar(platform, 'RUNNER_SECRET');
+		const id = await queueJob(db, bucket, { ownerId: who.ownerId, key: who.key, op, name, mime, options, saveFolderId, runnerSecret }, body, now);
 		const keyParam = who.key ? `&key=${who.key.token}` : '';
-		const online = await pcOnline(db, now);
+		const online = op === 'tex' ? await runnerOnline(db, now) : await pcOnline(db, now);
 		return jsonResponse(
 			{
 				ok: true,
 				job: { id, status: 'queued', op, save_requested: saveFolderId !== null },
 				status_url: `${url.origin}/studio/api?job=${id}${keyParam}`,
 				pc_online: online,
-				note: online ? 'Queued on the PC. Poll status_url every few seconds.' : 'The PC is offline; the job runs when it comes back.'
+				note: online
+					? `Queued on the ${op === 'tex' ? 'rig' : 'PC'}. Poll status_url every few seconds.`
+					: `The ${op === 'tex' ? 'rig runner' : 'PC'} is offline; the job runs when it comes back.`
 			},
 			202,
 			NO_STORE

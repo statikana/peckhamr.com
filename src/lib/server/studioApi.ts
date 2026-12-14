@@ -9,10 +9,16 @@
  */
 import { randomHex } from './cf.ts';
 import { KeyError, MB, type KeyRow } from './driveKeys.ts';
+import { RUNNER_TYPES, TICKET_TTL_MS, TICKET_VERSION, sha256Hex, signTicket } from './runnerTicket.ts';
 import { notifyUpload } from './webPush.ts';
 
-export type StudioOp = 'convert' | 'transcribe' | 'ocr';
-export const STUDIO_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];
+export type StudioOp = 'convert' | 'transcribe' | 'ocr' | 'tex';
+export const STUDIO_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr', 'tex'];
+/** Ops the PC poller runs (Studio permission); 'tex' runs on the rig runner (TeX permission). */
+export const MEDIA_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];
+export const TEX_ENGINES = ['pdflatex', 'xelatex', 'lualatex'] as const;
+/** TeX sources are small; a .zip project with images stays well under this. */
+export const TEX_MAX_BYTES = 50 * MB;
 /** Cloudflare caps a request body at 100 MB on this plan; owner uploads go in one request. */
 export const OWNER_MAX_BYTES = 100 * MB;
 export const JOB_RETENTION_MS = 7 * 24 * 3600 * 1000;
@@ -63,9 +69,30 @@ function cleanValue(v: unknown): unknown {
 	return undefined;
 }
 
+/** A project-relative path to a .tex file: no absolute paths, no "..", plain characters. */
+export function cleanTexPath(raw: string): string {
+	const p = String(raw || '').trim().replace(/\\/g, '/');
+	if (!p) return '';
+	if (p.startsWith('/') || p.split('/').some((seg) => seg === '..' || seg === '' || seg === '.')) throw new KeyError('main must be a path inside the project', 400);
+	if (!/^[A-Za-z0-9._\- /]{1,200}$/.test(p) || !/\.tex$/i.test(p)) throw new KeyError('main must name a .tex file (letters, digits, . _ - / and spaces)', 400);
+	return p;
+}
+
+/** Options for a TeX job: which file to compile and with which engine. */
+export function buildTexOptions(name: string, main: string, engine: string) {
+	const lower = (name || '').toLowerCase();
+	const isZip = lower.endsWith('.zip');
+	if (!isZip && !lower.endsWith('.tex')) throw new KeyError('TeX takes a .tex file or a .zip project', 415);
+	const eng = (engine || 'pdflatex').toLowerCase();
+	if (!(TEX_ENGINES as readonly string[]).includes(eng)) throw new KeyError(`engine must be one of ${TEX_ENGINES.join(', ')}`, 400);
+	// A single .tex is written into the job folder under its own (cleaned) name.
+	const single = isZip ? '' : cleanTexPath((name.split('/').pop() || 'main.tex').replace(/[^A-Za-z0-9._\- ]/g, '_'));
+	return { main: isZip ? cleanTexPath(main) : single, engine: eng, project: isZip ? 'zip' : 'single' };
+}
+
 /** Options for the PC poller, in the same shape Studio's page sends. Throws KeyError(400). */
 export function buildJobOptions(op: StudioOp, mime: string, name: string, format: string, extra: Record<string, unknown>) {
-	if (!STUDIO_OPS.includes(op)) throw new KeyError('op must be convert, transcribe or ocr', 400);
+	if (!MEDIA_OPS.includes(op)) throw new KeyError('op must be convert, transcribe, ocr or tex', 400);
 	const media = mediaTypeOf(mime, name);
 	if (!media) throw new KeyError('Studio handles images, PDFs, video and audio', 415);
 	if (op === 'ocr' && media !== 'photo') throw new KeyError('OCR takes an image or a PDF', 400);
@@ -94,6 +121,8 @@ export interface QueueInput {
 	options: Record<string, unknown>;
 	/** null = don't save; '' = My Drive. */
 	saveFolderId: string | null;
+	/** Rig runner jobs (tex) are signed; needs RUNNER_SECRET and the buffered input. */
+	runnerSecret?: string;
 }
 
 /** Decides where a result may be saved. Throws when saving was asked for but isn't allowed. */
@@ -118,14 +147,35 @@ export async function saveTarget(db: D1Database, ownerId: string, key: KeyRow | 
 export async function queueJob(db: D1Database, bucket: R2Bucket, input: QueueInput, body: ReadableStream | ArrayBuffer, now: number) {
 	const id = `sjob_${now.toString(36)}_${randomHex(8)}`;
 	const r2Key = `studio-jobs/${id}/in`;
+	let ticket = '';
+	if (input.op in RUNNER_TYPES) {
+		if (!(body instanceof ArrayBuffer)) throw new Error('runner jobs need the input buffered');
+		if (!input.runnerSecret) throw new KeyError('TeX isn’t set up on this site yet', 503);
+		const ref = input.key ? (await sha256Hex(new TextEncoder().encode(input.key.token).buffer as ArrayBuffer)).slice(0, 8) : 'owner';
+		const signed = await signTicket(
+			{
+				v: TICKET_VERSION,
+				job: id,
+				type: input.op,
+				input: { r2_key: r2Key, bytes: body.byteLength, sha256: await sha256Hex(body), name: input.name },
+				options: input.options as Record<string, string>,
+				limits: RUNNER_TYPES[input.op],
+				caller: { kind: input.key ? 'key' : 'owner', ref },
+				issued_at: now,
+				expires_at: now + TICKET_TTL_MS
+			},
+			input.runnerSecret
+		);
+		ticket = JSON.stringify(signed);
+	}
 	await bucket.put(r2Key, body, { httpMetadata: { contentType: input.mime || 'application/octet-stream' } });
 	await db
 		.prepare(
 			`INSERT INTO studio_jobs
-			 (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id, key_token, op, save_folder_id)
-			 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`
+			 (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id, key_token, op, save_folder_id, ticket)
+			 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`
 		)
-		.bind(id, input.name, input.mime, JSON.stringify(input.options), r2Key, now, now, input.ownerId, input.key?.token || '', input.op, input.saveFolderId)
+		.bind(id, input.name, input.mime, JSON.stringify(input.options), r2Key, now, now, input.ownerId, input.key?.token || '', input.op, input.saveFolderId, ticket)
 		.run();
 	return id;
 }
@@ -180,6 +230,9 @@ export function jobView(job: JobRow, base: string, auth: string) {
 		output_size: done ? meta.output_size_bytes || 0 : 0,
 		download_url: done && job.output_r2_key ? `${base}?job=${job.id}&download=1${auth}` : '',
 		text: done ? meta.transcript || '' : '',
+		/** TeX: the compiler's log (on success and on failure). */
+		log: meta.log || '',
+		error: job.status === 'error' ? meta.error || 'The job failed' : '',
 		srt: done ? meta.srt || '' : '',
 		vtt: done ? meta.vtt || '' : '',
 		saved_file_id: job.saved_file_id || '',

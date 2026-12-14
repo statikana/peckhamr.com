@@ -14,6 +14,7 @@ export interface KeyRow {
 	can_edit: Scope;
 	can_delete: Scope;
 	can_convert: number;
+	can_tex: number;
 	max_files: number;
 	max_file_bytes: number;
 	expires_at: number;
@@ -74,7 +75,7 @@ function scopeWord(s: Scope, verb: string): string {
 
 /** "View all · Add 3 of 5, ≤ 100 MB · Edit own · Delete own" */
 export function permSummary(
-	k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete' | 'max_files' | 'max_file_bytes' | 'files_used'> & { can_convert?: number }
+	k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete' | 'max_files' | 'max_file_bytes' | 'files_used'> & { can_convert?: number; can_tex?: number }
 ): string {
 	const parts: string[] = [];
 	if (k.can_view !== 'none') parts.push(scopeWord(k.can_view, 'View'));
@@ -85,12 +86,14 @@ export function permSummary(
 	if (k.can_edit !== 'none') parts.push(scopeWord(k.can_edit, 'Edit'));
 	if (k.can_delete !== 'none') parts.push(scopeWord(k.can_delete, 'Delete'));
 	if (k.can_convert) parts.push('Studio');
+	if (k.can_tex) parts.push('TeX');
 	return parts.join(' · ');
 }
 
 /** Short tag for a list row. */
-export function keyKind(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete'> & { can_convert?: number }): 'VIEW' | 'IN' | 'KEY' {
-	if (k.can_add && k.can_view === 'none' && !k.can_convert) return 'IN';
-	if (k.can_view !== 'none' && !k.can_add && k.can_edit === 'none' && k.can_delete === 'none' && !k.can_convert) return 'VIEW';
+export function keyKind(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete'> & { can_convert?: number; can_tex?: number }): 'VIEW' | 'IN' | 'KEY' {
+	const tools = !!k.can_convert || !!k.can_tex;
+	if (k.can_add && k.can_view === 'none' && !tools) return 'IN';
+	if (k.can_view !== 'none' && !k.can_add && k.can_edit === 'none' && k.can_delete === 'none' && !tools) return 'VIEW';
 	return 'KEY';
 }

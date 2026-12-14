@@ -46,7 +46,7 @@
 	const isFile = target.type === 'file';
 	// svelte-ignore state_referenced_locally
 	const initial = startKey
-		? { view: startKey.can_view, add: !!startKey.can_add, edit: startKey.can_edit, del: startKey.can_delete, convert: !!startKey.can_convert }
+		? { view: startKey.can_view, add: !!startKey.can_add, edit: startKey.can_edit, del: startKey.can_delete, convert: !!startKey.can_convert, tex: !!startKey.can_tex }
 		: PRESETS[isFile && PRESETS[preset].perms.add ? 'view' : preset].perms;
 
 	let view = $state<Scope>(initial.view);
@@ -54,6 +54,7 @@
 	let edit = $state<Scope>(initial.edit);
 	let del = $state<Scope>(initial.del);
 	let convert = $state(initial.convert);
+	let tex = $state('tex' in initial ? !!(initial as { tex?: boolean }).tex : false);
 	let maxFiles = $state<number>(startKey ? startKey.max_files : 5);
 	let maxMb = $state<number>(startKey?.max_file_bytes ? Math.round(startKey.max_file_bytes / (1024 * 1024)) : 100);
 	// svelte-ignore state_referenced_locally
@@ -76,13 +77,13 @@
 	const mode = $derived(chosenMode ?? (autoList && targetKeys.length > 0 ? 'list' : 'form'));
 	let editingKey = $state<KeyRow | null>(startKey);
 
-	const activePreset = $derived(matchPreset({ view, add, edit, del, convert }, target.type));
-	const usesSize = $derived(add || edit !== 'none' || convert);
+	const activePreset = $derived(tex ? null : matchPreset({ view, add, edit, del, convert }, target.type));
+	const usesSize = $derived(add || edit !== 'none' || convert || tex);
 	const targetName = $derived(
 		isFile ? target.name : folderId ? folders.find((f) => f.id === folderId)?.name || target.name || 'Folder' : 'My Drive'
 	);
 	const summary = $derived(
-		permSummary({ can_view: view, can_add: add ? 1 : 0, can_edit: edit, can_delete: del, can_convert: convert ? 1 : 0, max_files: maxFiles, max_file_bytes: maxMb * 1024 * 1024, files_used: 0 })
+		permSummary({ can_view: view, can_add: add ? 1 : 0, can_edit: edit, can_delete: del, can_convert: convert ? 1 : 0, can_tex: tex ? 1 : 0, max_files: maxFiles, max_file_bytes: maxMb * 1024 * 1024, files_used: 0 })
 	);
 
 	/** "Parent / Child" names so nested folders are told apart. */
@@ -109,6 +110,7 @@
 		edit = d.edit;
 		del = d.del;
 		convert = d.convert;
+		tex = false;
 		if (!editingKey) windowHours = p === 'view' ? 0 : 24;
 	}
 
@@ -154,6 +156,7 @@
 				edit,
 				delete: del,
 				convert,
+				tex,
 				max_files: maxFiles,
 				max_file_mb: maxMb,
 				window_hours: windowHours,
@@ -214,6 +217,7 @@
 		edit = k.can_edit;
 		del = k.can_delete;
 		convert = !!k.can_convert;
+		tex = !!k.can_tex;
 		maxFiles = k.max_files;
 		maxMb = k.max_file_bytes ? Math.round(k.max_file_bytes / (1024 * 1024)) : 100;
 		keepExpiry = true;
@@ -351,6 +355,16 @@
 					<div class="km-seg" role="radiogroup" aria-label="Studio">
 						<button type="button" role="radio" aria-checked={!convert} class:on={!convert} onclick={() => (convert = false)}>No</button>
 						<button type="button" role="radio" aria-checked={convert} class:on={convert} onclick={() => (convert = true)}>Yes</button>
+					</div>
+				</div>
+				<div class="km-row">
+					<div class="km-row-label">
+						<span>TeX</span>
+						<em>compile .tex or .zip to PDF on the rig{add && !isFile ? '; can save PDFs here' : ''}</em>
+					</div>
+					<div class="km-seg" role="radiogroup" aria-label="TeX">
+						<button type="button" role="radio" aria-checked={!tex} class:on={!tex} onclick={() => (tex = false)}>No</button>
+						<button type="button" role="radio" aria-checked={tex} class:on={tex} onclick={() => (tex = true)}>Yes</button>
 					</div>
 				</div>
 			</div>

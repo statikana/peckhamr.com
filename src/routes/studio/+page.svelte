@@ -2091,7 +2091,8 @@
 				</p>
 				<pre><code>curl -T clip.mov -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=convert&name=clip.mov&format=mp4"
 curl -T lecture.m4a -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=transcribe&name=lecture.m4a&save=1"
-curl -T scan.jpg -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=ocr&name=scan.jpg"</code></pre>
+curl -T scan.jpg -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=ocr&name=scan.jpg"
+curl -T paper.zip -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=tex&name=paper.zip&main=paper.tex"</code></pre>
 				<p>
 					Each returns a <code>status_url</code>; poll it until <code>status</code> is <code>converted</code>. Text from
 					transcribe and OCR is in <code>job.text</code>, the converted file at <code>job.download_url</code>.

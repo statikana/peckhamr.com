@@ -9,7 +9,7 @@
 		target_type: 'folder' | 'file';
 		target_name: string;
 		target_ok: boolean;
-		permissions: { view: Scope; add: boolean; edit: Scope; delete: Scope; convert?: boolean };
+		permissions: { view: Scope; add: boolean; edit: Scope; delete: Scope; convert?: boolean; tex?: boolean };
 		status: 'active' | 'expired' | 'full';
 		max_files: number;
 		remaining: number | null;
@@ -405,6 +405,7 @@
 						{#if perms.edit !== 'none'}<span class="pill">{perms.edit === 'all' ? 'Replace or rename any file' : 'Replace or rename what you add'}</span>{/if}
 						{#if perms.delete !== 'none'}<span class="pill">{perms.delete === 'all' ? 'Delete any file' : 'Delete what you add'}</span>{/if}
 						{#if perms.convert}<span class="pill">Studio: convert, transcribe, OCR</span>{/if}
+						{#if perms.tex}<span class="pill">TeX to PDF</span>{/if}
 						<span class="pill" title={info.expires_at ? new Date(info.expires_at).toLocaleString() : ''}>
 							{info.expires_at ? `Open for ${timeLeft(info.expires_at - now)}` : 'No expiry'}
 						</span>
@@ -590,6 +591,15 @@
 							</p>
 							<pre><code>curl -T lecture.m4a "{studio}&op=transcribe&name=lecture.m4a{perms.add ? '&save=1' : ''}"</code></pre>
 							<p>What Studio accepts and whether the PC is on: <code>GET {studio}</code></p>
+						{/if}
+						{#if perms.tex}
+							{@const texApi = `${page.url.origin}/studio/api?key=${token}`}
+							<p>
+								TeX to PDF: send a <code>.tex</code> file, or a <code>.zip</code> project with <code>main=</code> naming the file to
+								compile (<code>engine=</code> pdflatex, xelatex or lualatex). The PDF comes back at <code>job.download_url</code>
+								and the compiler log as <code>job.log</code>.{#if perms.add} <code>&save=1</code> also puts the PDF in this folder.{/if}
+							</p>
+							<pre><code>curl -T paper.zip "{texApi}&op=tex&name=paper.zip&main=paper.tex"</code></pre>
 						{/if}
 						{#if (perms.add || perms.edit !== 'none') && info.max_file_bytes > info.part_bytes}
 							<p>
