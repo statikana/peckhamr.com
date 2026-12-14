@@ -4,6 +4,13 @@
  *   POST {action:'start'|'complete'|'abort', token, ...}
  *   PUT  ?token=&file_id=&part=N         one raw part of the file
  *   PUT  ?token=&name=[&from=]           a whole file (up to one part) in a single request
+ *
+ * Editing a file this link uploaded (needs its edit_key, returned when the upload finished;
+ * allowed until the link expires, with the link's size cap):
+ *   POST {action:'start', replace_file_id, edit_key, size, ...}   then parts + complete as above
+ *   PUT  ?token=&replace=<file id>[&name=]  + X-Edit-Key header   replace in one request
+ *   POST {action:'rename', file_id, edit_key, name} | {action:'delete', file_id, edit_key}
+ *   POST {action:'my_files', files:[{file_id, edit_key}]}         current state of those files
  */
 import type { RequestHandler } from '@sveltejs/kit';
 import { getDriveBucket, getDriveDb, jsonResponse } from '../../../../lib/server/cf.ts';
@@ -11,6 +18,10 @@ import {
 	UploadLinkError,
 	abortUpload,
 	completeUpload,
+	deleteUploadedFile,
+	renameUploadedFile,
+	startReplace,
+	uploadedFilesStatus,
 	startUpload,
 	uploadLinkInfo,
 	uploadPart,
@@ -30,8 +41,8 @@ function fail(err: unknown): Response {
 }
 
 /** Push to the owner's devices after the response is sent; a failed push never fails the upload. */
-function notifyLater(platform: App.Platform | undefined, db: D1Database, fileId: string) {
-	const work = notifyUpload(db, fileId).catch((err) => console.warn('upload notification failed', err));
+function notifyLater(platform: App.Platform | undefined, db: D1Database, fileId: string, updated = false) {
+	const work = notifyUpload(db, fileId, updated).catch((err) => console.warn('upload notification failed', err));
 	if (platform?.ctx?.waitUntil) platform.ctx.waitUntil(work);
 }
 
@@ -59,6 +70,18 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const token = String(body.token || '').trim();
 		const fileId = String(body.file_id || '').trim();
 		const now = Date.now();
+		const auth = { fileId: String(body.replace_file_id || body.file_id || '').trim(), editKey: String(body.edit_key || '') };
+		if (body.action === 'start' && body.replace_file_id) {
+			const started = await startReplace(
+				db,
+				bucket,
+				token,
+				auth,
+				{ name: body.name ? String(body.name) : undefined, size: Number(body.size), mime: String(body.mime || '') },
+				now
+			);
+			return jsonResponse({ ok: true, ...started }, 200, NO_STORE);
+		}
 		if (body.action === 'start') {
 			const started = await startUpload(
 				db,
@@ -72,9 +95,27 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (body.action === 'complete') {
 			const parts = Array.isArray(body.parts) ? (body.parts as Array<{ part_number: number; etag: string }>) : [];
 			const file = await completeUpload(db, bucket, token, fileId, parts, now);
-			notifyLater(platform, db, file.id);
+			notifyLater(platform, db, file.id, !!file.replaced);
 			const link = await uploadLinkInfo(db, token, now);
 			return jsonResponse({ ok: true, file, link }, 200, NO_STORE);
+		}
+		if (body.action === 'rename') {
+			const file = await renameUploadedFile(db, token, auth, String(body.name || ''), now);
+			return jsonResponse({ ok: true, file }, 200, NO_STORE);
+		}
+		if (body.action === 'delete') {
+			const file = await deleteUploadedFile(db, token, auth, now);
+			return jsonResponse({ ok: true, file, link: await uploadLinkInfo(db, token, now) }, 200, NO_STORE);
+		}
+		if (body.action === 'my_files') {
+			const list = Array.isArray(body.files) ? (body.files as Array<Record<string, unknown>>) : [];
+			const files = await uploadedFilesStatus(
+				db,
+				token,
+				list.map((f) => ({ fileId: String(f.file_id || ''), editKey: String(f.edit_key || '') })),
+				now
+			);
+			return jsonResponse({ ok: true, files }, 200, NO_STORE);
 		}
 		if (body.action === 'abort') {
 			await abortUpload(db, bucket, token, fileId);
@@ -100,8 +141,12 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 				? request.body!.pipeThrough(new FixedLengthStream(length))
 				: await request.arrayBuffer();
 
+		const replaceId = (url.searchParams.get('replace') || '').trim();
 		if (!fileId) {
 			const now = Date.now();
+			const replace = replaceId
+				? { fileId: replaceId, editKey: request.headers.get('x-edit-key') || url.searchParams.get('key') || '' }
+				: undefined;
 			const file = await uploadSmallFile(
 				db,
 				bucket,
@@ -113,9 +158,10 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 				},
 				length,
 				await body(),
-				now
+				now,
+				replace
 			);
-			notifyLater(platform, db, file.id);
+			notifyLater(platform, db, file.id, !!replace);
 			return jsonResponse({ ok: true, file, link: await uploadLinkInfo(db, token, now) }, 200, NO_STORE);
 		}
 

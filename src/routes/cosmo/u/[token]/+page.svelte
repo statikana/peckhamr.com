@@ -22,6 +22,17 @@
 		error: string;
 		xhr?: XMLHttpRequest;
 		fileId?: string;
+		/** Set when this upload replaces the contents of a file sent earlier. */
+		replaceOf?: string;
+	}
+
+	/** A file this browser sent through the link, with the key that lets it change the file. */
+	interface Mine {
+		file_id: string;
+		edit_key: string;
+		status: 'editable' | 'locked' | 'removed' | 'checking';
+		name: string;
+		size_bytes?: number;
 	}
 
 	let { data }: { data: { link: LinkInfo | null; error: string } } = $props();
@@ -41,6 +52,13 @@
 	let nextKey = 0;
 	let input = $state<HTMLInputElement | undefined>();
 	let now = $state(Date.now());
+	let mine = $state<Mine[]>([]);
+	let renaming = $state<string | null>(null);
+	let renameValue = $state('');
+	let confirmDelete = $state<string | null>(null);
+	let busyId = $state<string | null>(null);
+	let replaceInput = $state<HTMLInputElement | undefined>();
+	let replaceTarget: string | null = null;
 
 	const doneCount = $derived(items.filter((i) => i.state === 'done').length);
 	const active = $derived(link?.status === 'active');
@@ -48,8 +66,10 @@
 	const freeSlots = $derived(
 		link?.remaining == null
 			? Infinity
-			: link.remaining - items.filter((i) => i.state === 'queued').length
+			: link.remaining - items.filter((i) => i.state === 'queued' && !i.replaceOf).length
 	);
+	/** Finished uploads move to "Your files", so the queue only shows what's still going. */
+	const queueShown = $derived(items.filter((i) => i.state !== 'done'));
 
 	function fmtBytes(b: number): string {
 		if (b < 1024) return `${b} B`;
@@ -86,7 +106,114 @@
 		link = data.link;
 	}
 
+	// ---- Edit keys: kept in this browser only, per link ----
+	const storeKey = $derived(`cosmo-upload-edits:${token}`);
+
+	function readStored(): Array<{ file_id: string; edit_key: string; name: string }> {
+		try {
+			const v = JSON.parse(localStorage.getItem(storeKey) || '[]');
+			return Array.isArray(v) ? v.filter((x) => x && typeof x.file_id === 'string' && typeof x.edit_key === 'string') : [];
+		} catch {
+			return [];
+		}
+	}
+
+	function writeStored(list: Array<{ file_id: string; edit_key: string; name: string }>) {
+		try {
+			if (list.length) localStorage.setItem(storeKey, JSON.stringify(list));
+			else localStorage.removeItem(storeKey);
+		} catch {
+			// private mode: edits work until the page closes
+		}
+	}
+
+	function remember(file_id: string, edit_key: string, name: string) {
+		writeStored([...readStored().filter((x) => x.file_id !== file_id), { file_id, edit_key, name }]);
+		if (!mine.some((m) => m.file_id === file_id)) mine.push({ file_id, edit_key, name, status: 'checking' });
+	}
+
+	async function loadMine() {
+		const stored = readStored();
+		if (!stored.length) {
+			mine = mine.filter((m) => m.status !== 'checking');
+			return;
+		}
+		try {
+			const res = await api({ action: 'my_files', files: stored });
+			const byId = new Map((res.files as Array<Record<string, any>>).map((f) => [f.file_id, f]));
+			const keep = stored.filter((x) => byId.get(x.file_id)?.status !== 'gone');
+			if (keep.length !== stored.length) writeStored(keep);
+			mine = keep.map((x) => {
+				const f = byId.get(x.file_id) || {};
+				return { file_id: x.file_id, edit_key: x.edit_key, status: f.status || 'locked', name: f.name || x.name, size_bytes: f.size_bytes };
+			});
+		} catch {
+			// link revoked or offline: show nothing rather than stale controls
+		}
+	}
+
+	function keyFor(fileId: string): string {
+		return mine.find((m) => m.file_id === fileId)?.edit_key || readStored().find((x) => x.file_id === fileId)?.edit_key || '';
+	}
+
+	async function saveRename(m: Mine) {
+		const name = renameValue.trim();
+		if (!name || name === m.name) {
+			renaming = null;
+			return;
+		}
+		busyId = m.file_id;
+		try {
+			const res = await api({ action: 'rename', file_id: m.file_id, edit_key: m.edit_key, name });
+			m.name = res.file.name;
+			writeStored(readStored().map((x) => (x.file_id === m.file_id ? { ...x, name: m.name } : x)));
+			renaming = null;
+		} catch (e) {
+			editError = (e as Error).message;
+		} finally {
+			busyId = null;
+		}
+	}
+
+	async function doDelete(m: Mine) {
+		busyId = m.file_id;
+		try {
+			const res = await api({ action: 'delete', file_id: m.file_id, edit_key: m.edit_key });
+			link = res.link;
+			writeStored(readStored().filter((x) => x.file_id !== m.file_id));
+			mine = mine.filter((x) => x.file_id !== m.file_id);
+		} catch (e) {
+			editError = (e as Error).message;
+		} finally {
+			busyId = null;
+			confirmDelete = null;
+		}
+	}
+
+	function pickReplacement(m: Mine) {
+		replaceTarget = m.file_id;
+		editError = '';
+		replaceInput?.click();
+	}
+
+	function onReplacePicked(files: FileList | null) {
+		const file = files?.[0];
+		const target = replaceTarget;
+		replaceTarget = null;
+		if (replaceInput) replaceInput.value = '';
+		if (!file || !target || !link) return;
+		const item: Item = { key: nextKey++, file, state: 'queued', loaded: 0, error: '', replaceOf: target };
+		if (file.size === 0) Object.assign(item, { state: 'error', error: 'Empty file' });
+		else if (file.size > link.max_file_bytes) Object.assign(item, { state: 'error', error: `Over the ${fmtBytes(link.max_file_bytes)} limit` });
+		items.push(item);
+		void run();
+	}
+
+	let editError = $state('');
+	const canEdit = $derived(link != null && link.expires_at > now);
+
 	onMount(() => {
+		void loadMine();
 		const t = setInterval(() => (now = Date.now()), 30_000);
 		const stop = (e: Event) => e.preventDefault();
 		window.addEventListener('dragover', stop);
@@ -139,10 +266,13 @@
 	}
 
 	async function uploadOne(item: Item) {
-		const started = await api({ action: 'start', name: item.file.name, size: item.file.size, mime: item.file.type, uploader });
+		const fileInfo = { name: item.file.name, size: item.file.size, mime: item.file.type };
+		const started = item.replaceOf
+			? await api({ action: 'start', replace_file_id: item.replaceOf, edit_key: keyFor(item.replaceOf), ...fileInfo })
+			: await api({ action: 'start', ...fileInfo, uploader });
 		item.fileId = started.file_id;
 		// The server reserved a slot; reflect it until the next refresh.
-		if (link && link.remaining != null) link.remaining = Math.max(0, link.remaining - 1);
+		if (!item.replaceOf && link && link.remaining != null) link.remaining = Math.max(0, link.remaining - 1);
 		const partBytes = Number(started.part_bytes);
 		const parts: Array<{ part_number: number; etag: string }> = [];
 		for (let n = 1; n <= started.parts; n++) {
@@ -162,6 +292,8 @@
 		}
 		const done = await api({ action: 'complete', file_id: item.fileId, parts });
 		link = done.link;
+		if (!item.replaceOf && done.file?.edit_key) remember(done.file.id, done.file.edit_key, done.file.name);
+		await loadMine();
 	}
 
 	async function run() {
@@ -264,12 +396,12 @@
 					/>
 				{/if}
 
-				{#if items.length > 0}
+				{#if queueShown.length > 0}
 					<ul class="items">
-						{#each items as it (it.key)}
+						{#each queueShown as it (it.key)}
 							<li class="item {it.state}">
 								<div class="item-top">
-									<span class="item-name">{it.file.name}</span>
+									<span class="item-name">{it.replaceOf ? `Replacing with ${it.file.name}` : it.file.name}</span>
 									<span class="item-meta">
 										{#if it.state === 'uploading'}
 											{Math.floor((it.loaded / it.file.size) * 100)}%
@@ -294,9 +426,58 @@
 							</li>
 						{/each}
 					</ul>
-					{#if doneCount > 0}
-						<p class="sent-note">{doneCount} file{doneCount === 1 ? '' : 's'} sent.</p>
-					{/if}
+				{/if}
+				{#if doneCount > 0}
+					<p class="sent-note">{doneCount} upload{doneCount === 1 ? '' : 's'} finished.</p>
+				{/if}
+
+				{#if mine.length > 0}
+					<section class="mine">
+						<h2>Your files</h2>
+						<p class="mine-note">
+							{#if canEdit}
+								You can replace, rename or delete these until the link closes. Only this browser can.
+							{:else}
+								This link has closed, so these can’t be changed anymore.
+							{/if}
+						</p>
+						{#if editError}<p class="mine-err">{editError}</p>{/if}
+						<ul class="items">
+							{#each mine as m (m.file_id)}
+								<li class="item mine-row" class:dim={m.status !== 'editable'}>
+									{#if renaming === m.file_id}
+										<form class="rename" onsubmit={(e) => (e.preventDefault(), saveRename(m))}>
+											<!-- svelte-ignore a11y_autofocus -->
+											<input type="text" bind:value={renameValue} maxlength="180" autofocus aria-label="New name for {m.name}" />
+											<button type="submit" class="act primary" disabled={busyId === m.file_id}>Save</button>
+											<button type="button" class="act" onclick={() => (renaming = null)}>Cancel</button>
+										</form>
+									{:else}
+										<div class="item-top">
+											<span class="item-name">{m.name}</span>
+											<span class="item-meta">
+												{#if m.status === 'removed'}removed by the owner{:else if m.size_bytes != null}{fmtBytes(m.size_bytes)}{/if}
+											</span>
+										</div>
+										{#if m.status === 'editable' && canEdit}
+											<div class="acts">
+												{#if confirmDelete === m.file_id}
+													<span class="ask">Delete this file?</span>
+													<button type="button" class="act danger" disabled={busyId === m.file_id} onclick={() => doDelete(m)}>Delete</button>
+													<button type="button" class="act" onclick={() => (confirmDelete = null)}>Keep</button>
+												{:else}
+													<button type="button" class="act" onclick={() => pickReplacement(m)}>Replace</button>
+													<button type="button" class="act" onclick={() => ((renaming = m.file_id), (renameValue = m.name), (confirmDelete = null))}>Rename</button>
+													<button type="button" class="act" onclick={() => ((confirmDelete = m.file_id), (renaming = null))}>Delete</button>
+												{/if}
+											</div>
+										{/if}
+									{/if}
+								</li>
+							{/each}
+						</ul>
+						<input bind:this={replaceInput} type="file" hidden onchange={(e) => onReplacePicked((e.currentTarget as HTMLInputElement).files)} />
+					</section>
 				{/if}
 
 				{#if active}
@@ -320,6 +501,16 @@
 								with the etags the PUTs returned.
 							</p>
 						{/if}
+						<p>
+							Every finished upload returns <code>file.id</code> and <code>file.edit_key</code>. Keep them to change that
+							file until the link closes (same {fmtBytes(link.max_file_bytes)} limit):
+						</p>
+						<pre><code>curl -T new.jpg -H "X-Edit-Key: EDIT_KEY" "{apiUrl}&replace=FILE_ID&name=new.jpg"</code></pre>
+						<p>
+							Rename or delete: POST <code>{`{"action":"rename","token":"${token}","file_id":…,"edit_key":…,"name":…}`}</code> or
+							<code>{`{"action":"delete",…}`}</code> to <code>{page.url.origin}{API}</code>. Bigger replacements use the
+							start/part/complete flow with <code>"replace_file_id"</code> and <code>"edit_key"</code> added to start.
+						</p>
 						<p>Link status as JSON: <code>GET {apiUrl}</code></p>
 					</details>
 				{/if}
@@ -529,6 +720,76 @@
 		overflow-x: auto;
 		white-space: pre-wrap;
 		word-break: break-all;
+	}
+	.mine {
+		margin-top: 1.4rem;
+	}
+	.mine h2 {
+		margin: 0 0 0.2rem;
+		font: 600 0.95rem var(--ui-font);
+	}
+	.mine-note,
+	.mine-err {
+		margin: 0 0 0.4rem;
+		font: 400 0.78rem/1.4 var(--ui-font);
+		color: var(--mp-text-muted);
+	}
+	.mine-err {
+		color: var(--mp-red);
+	}
+	.mine-row.dim .item-name {
+		color: var(--mp-text-muted);
+	}
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem;
+		margin-top: 0.45rem;
+	}
+	.ask {
+		font: 500 0.78rem var(--ui-font);
+		margin-right: 0.2rem;
+	}
+	.act {
+		padding: 0.3rem 0.65rem;
+		border-radius: 8px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg-elevated, var(--mp-bg));
+		color: var(--mp-text);
+		font: 500 0.76rem var(--ui-font);
+		cursor: pointer;
+	}
+	.act:hover:not(:disabled) {
+		border-color: var(--mp-accent);
+	}
+	.act.primary {
+		background: var(--mp-btn-bg);
+		color: var(--mp-btn-fg);
+		border-color: var(--mp-btn-bg);
+	}
+	.act.danger {
+		color: var(--mp-red);
+		border-color: currentColor;
+	}
+	.act:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.rename {
+		display: flex;
+		gap: 0.35rem;
+		min-width: 0;
+	}
+	.rename input {
+		flex: 1;
+		min-width: 0;
+		padding: 0.35rem 0.5rem;
+		border-radius: 8px;
+		border: 1px solid var(--mp-border-strong);
+		background: var(--mp-bg);
+		color: var(--mp-text);
+		font: 400 0.85rem var(--ui-font);
 	}
 	.sent-note {
 		margin: 0.8rem 0 0;

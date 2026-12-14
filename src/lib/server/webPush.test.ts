@@ -129,7 +129,7 @@ test('upload notification reaches every device and forgets gone ones', async () 
 		bodies.set(url, init.body as Uint8Array);
 		return new Response(null, { status: url.includes('apple') ? 410 : 201 });
 	};
-	const res = await notifyUpload(db, 'f1', fetcher);
+	const res = await notifyUpload(db, 'f1', false, fetcher);
 	assert.deepEqual(res, { sent: 1, removed: 1 });
 	const msg = JSON.parse((await browserDecrypt(bodies.get('https://fcm.googleapis.com/a')!, a)).text);
 	assert.equal(msg.title, 'New file in Trip');

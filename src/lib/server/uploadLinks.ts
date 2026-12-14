@@ -8,9 +8,13 @@
  * sit in Worker memory: `start` reserves a slot and opens the upload, the client PUTs fixed-size
  * parts, `complete` checks the size and adds the file to the drive. A reservation that is never
  * completed is released after STALE_PENDING_MS so it doesn't eat the link's file count.
+ *
+ * Each finished upload gets an edit key (returned once, stored hashed). While the link is open,
+ * the token plus that key can replace the file's contents (same size cap, uploaded to a new R2
+ * key and swapped in only once complete), rename it, or delete it (to the owner's trash).
  */
 
-import { randomHex } from './cf.ts';
+import { randomHex, sha256Hex, timingSafeEqualStr } from './cf.ts';
 
 export const MB = 1024 * 1024;
 /** Part size for every upload. R2 needs equal parts (except the last), at least 5 MB. */
@@ -47,6 +51,8 @@ export interface PendingRow {
 	size_bytes: number;
 	uploader: string;
 	created_at: number;
+	/** Existing drive file this upload replaces ('' for a new file). */
+	replaces_file_id: string;
 }
 
 /** The slice of R2Bucket this module uses (so tests can pass a fake). */
@@ -193,6 +199,7 @@ export async function revokeUploadLink(db: D1Database, bucket: MultipartBucket |
 	}
 	await db.batch([
 		db.prepare('DELETE FROM drive_upload_pending WHERE token = ? AND owner_id = ?').bind(token, ownerId),
+		db.prepare('DELETE FROM drive_upload_files WHERE token = ? AND token IN (SELECT token FROM drive_upload_links WHERE owner_id = ?)').bind(token, ownerId),
 		db.prepare('DELETE FROM drive_upload_links WHERE token = ? AND owner_id = ?').bind(token, ownerId)
 	]);
 }
@@ -224,7 +231,8 @@ async function releasePending(db: D1Database, bucket: MultipartBucket, p: Pendin
 	await bucket.resumeMultipartUpload(p.r2_key, p.upload_id).abort().catch(() => {});
 	const del = await db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id).run();
 	// Only give the slot back if this call removed the row (no double release on races).
-	if (del.meta.changes > 0) {
+	// Replacements never took a slot.
+	if (del.meta.changes > 0 && !p.replaces_file_id) {
 		await db
 			.prepare('UPDATE drive_upload_links SET files_used = MAX(0, files_used - 1) WHERE token = ?')
 			.bind(p.token)
@@ -257,15 +265,33 @@ export interface StartInput {
 	uploader: string;
 }
 
+/** Refuses an upload that would take the drive (files plus uploads in progress) past the quota. */
+async function checkQuota(db: D1Database, ownerId: string, addBytes: number) {
+	const used = await db
+		.prepare(
+			`SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM drive_files WHERE owner_id = ?)
+			      + (SELECT COALESCE(SUM(size_bytes), 0) FROM drive_upload_pending WHERE owner_id = ?) AS bytes`
+		)
+		.bind(ownerId, ownerId)
+		.first<{ bytes: number }>();
+	if (Number(used?.bytes || 0) + addBytes > DRIVE_QUOTA_BYTES) {
+		throw new UploadLinkError('The drive behind this link is out of space', 507);
+	}
+}
+
+function checkSize(link: UploadLinkRow, size: number) {
+	if (!Number.isInteger(size) || size <= 0) throw new UploadLinkError('Empty files can’t be uploaded', 400);
+	if (size > link.max_file_bytes) {
+		throw new UploadLinkError(`Too big: this link takes files up to ${Math.round(link.max_file_bytes / MB)} MB`, 413);
+	}
+}
+
 export async function startUpload(db: D1Database, bucket: MultipartBucket, token: string, input: StartInput, now: number) {
 	const link = await getLink(db, token);
 	await releaseStale(db, bucket, token, now);
 
 	const size = Number(input.size);
-	if (!Number.isInteger(size) || size <= 0) throw new UploadLinkError('Empty files can’t be uploaded', 400);
-	if (size > link.max_file_bytes) {
-		throw new UploadLinkError(`Too big: this link takes files up to ${Math.round(link.max_file_bytes / MB)} MB`, 413);
-	}
+	checkSize(link, size);
 	if (link.expires_at <= now) throw new UploadLinkError('This upload link has expired', 410);
 
 	if (link.folder_id) {
@@ -276,16 +302,7 @@ export async function startUpload(db: D1Database, bucket: MultipartBucket, token
 		if (!folder) throw new UploadLinkError('This upload link’s folder no longer exists', 410);
 	}
 
-	const used = await db
-		.prepare(
-			`SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM drive_files WHERE owner_id = ?)
-			      + (SELECT COALESCE(SUM(size_bytes), 0) FROM drive_upload_pending WHERE owner_id = ?) AS bytes`
-		)
-		.bind(link.owner_id, link.owner_id)
-		.first<{ bytes: number }>();
-	if (Number(used?.bytes || 0) + size > DRIVE_QUOTA_BYTES) {
-		throw new UploadLinkError('The drive behind this link is out of space', 507);
-	}
+	await checkQuota(db, link.owner_id, size);
 
 	// Reserve a slot atomically so parallel uploads can't overshoot max_files.
 	const reserve = await db
@@ -346,6 +363,15 @@ export async function uploadPart(
 	return { part_number: part.partNumber, etag: part.etag };
 }
 
+/** A finished upload. edit_key is set for new files (shown once); replaced for replacements. */
+export interface CompletedFile {
+	id: string;
+	name: string;
+	size_bytes: number;
+	edit_key?: string;
+	replaced?: boolean;
+}
+
 export async function completeUpload(
 	db: D1Database,
 	bucket: MultipartBucket,
@@ -353,7 +379,7 @@ export async function completeUpload(
 	fileId: string,
 	parts: Array<{ part_number: number; etag: string }>,
 	now: number
-) {
+): Promise<CompletedFile> {
 	const p = await getPending(db, token, fileId);
 	const link = await db.prepare('SELECT * FROM drive_upload_links WHERE token = ?').bind(token).first<UploadLinkRow>();
 	if (!link) throw new UploadLinkError('Upload link not found', 404);
@@ -374,6 +400,8 @@ export async function completeUpload(
 		throw new UploadLinkError('Upload size didn’t match', 400);
 	}
 
+	if (p.replaces_file_id) return finishReplace(db, bucket, p, now);
+
 	// Keep the folder only if it still exists; otherwise land in My Drive rather than an orphan id.
 	let folderId = link.folder_id;
 	if (folderId) {
@@ -384,6 +412,7 @@ export async function completeUpload(
 		if (!folder) folderId = '';
 	}
 
+	const editKey = randomHex(16);
 	await db.batch([
 		db
 			.prepare(
@@ -393,9 +422,172 @@ export async function completeUpload(
 			)
 			.bind(p.file_id, folderId, p.owner_id, p.name, p.mime_type, p.size_bytes, p.r2_key, uploadDescription(link.label, p.uploader), now, now),
 		db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id),
-		db.prepare('UPDATE drive_upload_links SET bytes_uploaded = bytes_uploaded + ? WHERE token = ?').bind(p.size_bytes, token)
+		db.prepare('UPDATE drive_upload_links SET bytes_uploaded = bytes_uploaded + ? WHERE token = ?').bind(p.size_bytes, token),
+		db
+			.prepare('INSERT INTO drive_upload_files (file_id, token, edit_key_hash, created_at) VALUES (?, ?, ?, ?)')
+			.bind(p.file_id, token, await sha256Hex(editKey), now)
 	]);
-	return { id: p.file_id, name: p.name, size_bytes: p.size_bytes };
+	return { id: p.file_id, name: p.name, size_bytes: p.size_bytes, edit_key: editKey };
+}
+
+// ---------------------------------------------------------------- uploader edits
+
+/** Which file an uploader may change: the token, the file and its edit key must all match. */
+export interface EditAuth {
+	fileId: string;
+	editKey: string;
+}
+
+interface EditableFile {
+	id: string;
+	name: string;
+	mime_type: string;
+	size_bytes: number;
+	r2_key: string;
+	trashed_at: number;
+	updated_at: number;
+	edit_key_hash: string;
+}
+
+async function findUploaded(db: D1Database, link: UploadLinkRow, fileId: string, editKey: string): Promise<EditableFile | null> {
+	const row = await db
+		.prepare(
+			`SELECT f.id, f.name, f.mime_type, f.size_bytes, f.r2_key, f.trashed_at, f.updated_at, u.edit_key_hash
+			 FROM drive_upload_files u JOIN drive_files f ON f.id = u.file_id AND f.owner_id = ?
+			 WHERE u.file_id = ? AND u.token = ?`
+		)
+		.bind(link.owner_id, String(fileId || ''), link.token)
+		.first<EditableFile>();
+	if (!row) return null;
+	return timingSafeEqualStr(await sha256Hex(String(editKey || '')), row.edit_key_hash) ? row : null;
+}
+
+/** The link plus the file, if this uploader may still change it. */
+async function getEditable(db: D1Database, token: string, auth: EditAuth, now: number) {
+	const link = await getLink(db, token);
+	const file = await findUploaded(db, link, auth.fileId, auth.editKey);
+	if (!file) throw new UploadLinkError('File not found, or the edit key doesn’t match', 404);
+	if (file.trashed_at > 0) throw new UploadLinkError('The drive owner removed this file', 410);
+	if (link.expires_at <= now) throw new UploadLinkError('This upload link has expired, so its files can’t be changed', 410);
+	return { link, file };
+}
+
+/**
+ * Starts replacing a file's contents. Same per-file cap as new uploads, but no file slot is used.
+ * The new bytes go to a fresh R2 key; the drive keeps the old version until `complete` succeeds.
+ */
+export async function startReplace(
+	db: D1Database,
+	bucket: MultipartBucket,
+	token: string,
+	auth: EditAuth,
+	input: { name?: string; size: number; mime?: string },
+	now: number
+) {
+	const { link, file } = await getEditable(db, token, auth, now);
+	await releaseStale(db, bucket, token, now);
+	const size = Number(input.size);
+	checkSize(link, size);
+	await checkQuota(db, link.owner_id, size - file.size_bytes);
+
+	const uploadId = `rpl_${now.toString(36)}_${randomHex(5)}`;
+	const r2Key = `drive/${link.owner_id}/${file.id}.${now.toString(36)}${randomHex(2)}`;
+	const mime = String(input.mime || '').slice(0, 120) || file.mime_type || 'application/octet-stream';
+	const name = input.name ? cleanName(String(input.name), file.name) : file.name;
+	const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime } });
+	await db
+		.prepare(
+			`INSERT INTO drive_upload_pending
+			 (file_id, token, owner_id, r2_key, upload_id, name, mime_type, size_bytes, uploader, created_at, replaces_file_id)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`
+		)
+		.bind(uploadId, token, link.owner_id, r2Key, mp.uploadId, name, mime, size, now, file.id)
+		.run();
+	return { file_id: uploadId, part_bytes: UPLOAD_PART_BYTES, parts: partCount(size) };
+}
+
+/** Swaps the finished replacement in and deletes the old bytes. */
+async function finishReplace(db: D1Database, bucket: MultipartBucket, p: PendingRow, now: number): Promise<CompletedFile> {
+	const target = await db
+		.prepare(
+			`SELECT f.r2_key, f.trashed_at FROM drive_upload_files u JOIN drive_files f ON f.id = u.file_id AND f.owner_id = ?
+			 WHERE u.file_id = ? AND u.token = ?`
+		)
+		.bind(p.owner_id, p.replaces_file_id, p.token)
+		.first<{ r2_key: string; trashed_at: number }>();
+	if (!target || target.trashed_at > 0) {
+		await bucket.delete(p.r2_key).catch(() => {});
+		await db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id).run();
+		throw new UploadLinkError('This file was removed, so it can’t be replaced', 410);
+	}
+	await db.batch([
+		db
+			.prepare(
+				`UPDATE drive_files SET r2_key = ?, name = ?, mime_type = ?, size_bytes = ?, sha256 = '', updated_at = ?
+				 WHERE id = ? AND owner_id = ?`
+			)
+			.bind(p.r2_key, p.name, p.mime_type, p.size_bytes, now, p.replaces_file_id, p.owner_id),
+		// Text pulled from the old contents (OCR, PDF, transcript) no longer applies.
+		db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(p.replaces_file_id),
+		db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id),
+		db.prepare('UPDATE drive_upload_links SET bytes_uploaded = bytes_uploaded + ? WHERE token = ?').bind(p.size_bytes, p.token)
+	]);
+	if (target.r2_key && target.r2_key !== p.r2_key) await bucket.delete(target.r2_key).catch(() => {});
+	return { id: p.replaces_file_id, name: p.name, size_bytes: p.size_bytes, replaced: true };
+}
+
+export async function renameUploadedFile(db: D1Database, token: string, auth: EditAuth, name: string, now: number) {
+	const { file } = await getEditable(db, token, auth, now);
+	const clean = cleanName(String(name || ''), '');
+	if (!clean) throw new UploadLinkError('Name can’t be empty', 400);
+	await db.prepare('UPDATE drive_files SET name = ?, updated_at = ? WHERE id = ?').bind(clean, now, file.id).run();
+	return { id: file.id, name: clean };
+}
+
+/** Moves the file to the owner's trash (recoverable there) and gives the link's file slot back. */
+export async function deleteUploadedFile(db: D1Database, token: string, auth: EditAuth, now: number) {
+	const { file } = await getEditable(db, token, auth, now);
+	await db.batch([
+		db.prepare('UPDATE drive_files SET trashed_at = ?, updated_at = ? WHERE id = ?').bind(now, now, file.id),
+		db.prepare('DELETE FROM drive_upload_files WHERE file_id = ?').bind(file.id),
+		db.prepare('UPDATE drive_upload_links SET files_used = MAX(0, files_used - 1) WHERE token = ?').bind(token)
+	]);
+	return { id: file.id, deleted: true };
+}
+
+/** Current state of the files a browser remembers uploading (for the "Your files" list). */
+export async function uploadedFilesStatus(db: D1Database, token: string, auths: EditAuth[], now: number) {
+	const link = await getLink(db, token);
+	const open = link.expires_at > now;
+	const out = [];
+	for (const a of auths.slice(0, 200)) {
+		const f = await findUploaded(db, link, a.fileId, a.editKey);
+		if (!f) out.push({ file_id: a.fileId, status: 'gone' as const });
+		else if (f.trashed_at > 0) out.push({ file_id: f.id, status: 'removed' as const, name: f.name });
+		else
+			out.push({
+				file_id: f.id,
+				status: open ? ('editable' as const) : ('locked' as const),
+				name: f.name,
+				size_bytes: f.size_bytes,
+				mime_type: f.mime_type,
+				updated_at: f.updated_at
+			});
+	}
+	return out;
+}
+
+/** Nightly: forget edit keys whose link is gone or expired, or whose file was deleted for good. */
+export async function pruneUploadEdits(db: D1Database, now: number): Promise<number> {
+	const res = await db
+		.prepare(
+			`DELETE FROM drive_upload_files
+			 WHERE token NOT IN (SELECT token FROM drive_upload_links WHERE expires_at > ?)
+			    OR file_id NOT IN (SELECT id FROM drive_files)`
+		)
+		.bind(now)
+		.run();
+	return res.meta.changes ?? 0;
 }
 
 /**
@@ -410,7 +602,8 @@ export async function uploadSmallFile(
 	input: { name: string; mime: string; uploader: string },
 	contentLength: number,
 	body: ReadableStream | ArrayBuffer,
-	now: number
+	now: number,
+	replace?: EditAuth
 ) {
 	if (!Number.isInteger(contentLength) || contentLength <= 0) throw new UploadLinkError('Content-Length required', 411);
 	if (contentLength > UPLOAD_PART_BYTES) {
@@ -419,7 +612,9 @@ export async function uploadSmallFile(
 			413
 		);
 	}
-	const started = await startUpload(db, bucket, token, { ...input, size: contentLength }, now);
+	const started = replace
+		? await startReplace(db, bucket, token, replace, { name: input.name, mime: input.mime, size: contentLength }, now)
+		: await startUpload(db, bucket, token, { ...input, size: contentLength }, now);
 	try {
 		const part = await uploadPart(db, bucket, token, started.file_id, 1, contentLength, body);
 		return await completeUpload(db, bucket, token, started.file_id, [part], now);

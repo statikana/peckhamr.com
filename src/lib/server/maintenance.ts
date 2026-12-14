@@ -11,7 +11,7 @@
  *   gunzip b.sql.gz && sqlite3 restored.db < b.sql          (or: wrangler d1 execute <db> --file b.sql
  *                                                             against an empty database)
  */
-import { releaseAllStale, type MultipartBucket } from './uploadLinks.ts';
+import { pruneUploadEdits, releaseAllStale, type MultipartBucket } from './uploadLinks.ts';
 
 export const DAY_MS = 24 * 3600 * 1000;
 export const TRASH_RETENTION_MS = 30 * DAY_MS;
@@ -267,6 +267,7 @@ export async function runMaintenance(env: MaintenanceEnv, now = Date.now()): Pro
 	if (results[0].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'DRIVE_BUCKET'), now));
 	await step('purge_trash', () => purgeTrash(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('stale_uploads', () => releaseAllStale(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
+	await step('expired_edit_keys', () => pruneUploadEdits(need(env.DRIVE_DB, 'DRIVE_DB'), now));
 	await step('expired_auth', () => cleanupAuth(need(env.AUTH_DB, 'AUTH_DB'), now));
 
 	const summary = JSON.stringify({ ran_at: new Date(now).toISOString(), results }, null, 2);

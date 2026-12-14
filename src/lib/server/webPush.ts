@@ -209,7 +209,7 @@ export async function savePushSubscription(
 }
 
 /** Builds the notification for a file that just arrived through an upload link. */
-export async function notifyUpload(db: D1Database, fileId: string, fetcher: Fetcher = fetch, now = Date.now()) {
+export async function notifyUpload(db: D1Database, fileId: string, updated = false, fetcher: Fetcher = fetch, now = Date.now()) {
 	const f = await db
 		.prepare(
 			`SELECT f.owner_id, f.name, f.description, f.folder_id, COALESCE(d.name, '') AS folder_name
@@ -223,7 +223,7 @@ export async function notifyUpload(db: D1Database, fileId: string, fetcher: Fetc
 		db,
 		f.owner_id,
 		{
-			title: `New file in ${where}`,
+			title: `${updated ? 'File updated' : 'New file'} in ${where}`,
 			body: `${f.name}\n${f.description}`.trim(),
 			url: f.folder_id ? `/cosmo?folder=${encodeURIComponent(f.folder_id)}` : '/cosmo',
 			tag: `upload-${f.folder_id || 'root'}`

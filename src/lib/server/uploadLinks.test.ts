@@ -9,6 +9,11 @@ import {
 	abortUpload,
 	completeUpload,
 	createUploadLink,
+	deleteUploadedFile,
+	pruneUploadEdits,
+	renameUploadedFile,
+	startReplace,
+	uploadedFilesStatus,
 	expectedPartSize,
 	linkStatus,
 	listUploadLinks,
@@ -20,6 +25,7 @@ import {
 	uploadLinkInfo,
 	uploadPart,
 	uploadSmallFile,
+	type CompletedFile,
 	type MultipartBucket
 } from './uploadLinks.ts';
 
@@ -91,7 +97,7 @@ async function uploadWhole(db: D1Database, bucket: MultipartBucket, token: strin
 		const len = expectedPartSize(size, i);
 		parts.push(await uploadPart(db, bucket, token, s.file_id, i, len, new ArrayBuffer(len)));
 	}
-	return completeUpload(db, bucket, token, s.file_id, parts, now);
+	return (await completeUpload(db, bucket, token, s.file_id, parts, now)) as CompletedFile & { edit_key: string };
 }
 
 test('part math splits files into equal parts with a short last one', () => {
@@ -241,4 +247,120 @@ test('one-request uploads for scripts', async () => {
 	const done = await uploadSmallFile(db, bucket, token, opts, 7, new ArrayBuffer(7), now);
 	assert.equal(objects.get(`drive/owner/${done.id}`), 7);
 	assert.equal((await uploadLinkInfo(db, token, now)).status, 'full');
+});
+
+/** Replaces a file's contents through start (replace) / part / complete. */
+async function replaceWhole(db: D1Database, bucket: MultipartBucket, token: string, auth: { fileId: string; editKey: string }, size: number, now: number, name?: string) {
+	const s = await startReplace(db, bucket, token, auth, { name, size, mime: 'image/png' }, now);
+	const parts = [];
+	for (let i = 1; i <= s.parts; i++) {
+		const len = expectedPartSize(size, i);
+		parts.push(await uploadPart(db, bucket, token, s.file_id, i, len, new ArrayBuffer(len)));
+	}
+	return completeUpload(db, bucket, token, s.file_id, parts, now);
+}
+
+const fileRow = (db: D1Database, id: string) => db.prepare('SELECT * FROM drive_files WHERE id = ?').bind(id).first<Record<string, any>>();
+
+test('uploader can replace a file within the link size cap, without using a slot', async () => {
+	const { db, bucket, token, now, objects } = await setup();
+	const up = await uploadWhole(db, bucket, token, 2 * MB, now, 'draft.jpg');
+	assert.match(up.edit_key, /^[0-9a-f]{32}$/);
+	const auth = { fileId: up.id, editKey: up.edit_key };
+	const before = await fileRow(db, up.id);
+	await db.prepare("INSERT INTO drive_file_text (file_id, owner_id, source, text, updated_at) VALUES (?, 'owner', 'ocr', 'old text', 1)").bind(up.id).run();
+
+	await rejects(startReplace(db, bucket, token, { ...auth, editKey: 'nope' }, { size: MB }, now), 404);
+	await rejects(startReplace(db, bucket, 'f'.repeat(24), auth, { size: MB }, now), 404);
+	await rejects(startReplace(db, bucket, token, auth, { size: 10 * MB + 1 }, now), 413);
+
+	const done = await replaceWhole(db, bucket, token, auth, 3 * MB, now + 5, 'final.png');
+	assert.equal(done.id, up.id);
+	const after = await fileRow(db, up.id);
+	assert.equal(after?.size_bytes, 3 * MB);
+	assert.equal(after?.name, 'final.png');
+	assert.equal(after?.mime_type, 'image/png');
+	assert.equal(after?.folder_id, 'fld_a');
+	assert.equal(after?.description, before?.description, 'who sent it is kept');
+	assert.notEqual(after?.r2_key, before?.r2_key);
+	assert.ok(!objects.has(before!.r2_key), 'old bytes deleted');
+	assert.equal(objects.get(after!.r2_key), 3 * MB);
+	assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM drive_file_text WHERE file_id = ?').bind(up.id).first<{ n: number }>())?.n, 0);
+	assert.equal((await uploadLinkInfo(db, token, now)).remaining, 1, 'replacing used no slot');
+
+	// Same key keeps working; no name keeps the current one.
+	await replaceWhole(db, bucket, token, auth, MB, now + 6);
+	assert.equal((await fileRow(db, up.id))?.name, 'final.png');
+});
+
+test('a cancelled replacement leaves the original untouched', async () => {
+	const { db, bucket, token, now, objects } = await setup();
+	const up = await uploadWhole(db, bucket, token, 2 * MB, now);
+	const before = await fileRow(db, up.id);
+	const s = await startReplace(db, bucket, token, { fileId: up.id, editKey: up.edit_key }, { size: MB }, now);
+	await abortUpload(db, bucket, token, s.file_id);
+	assert.deepEqual(await fileRow(db, up.id), before);
+	assert.equal(objects.get(before!.r2_key), 2 * MB);
+	assert.equal((await uploadLinkInfo(db, token, now)).remaining, 1, 'abort of a replacement frees nothing extra');
+});
+
+test('replacing still works when the link is full, one-request too', async () => {
+	const { db, bucket, token, now } = await setup();
+	const a = await uploadWhole(db, bucket, token, MB, now);
+	await uploadWhole(db, bucket, token, MB, now);
+	assert.equal((await uploadLinkInfo(db, token, now)).status, 'full');
+	const done = await uploadSmallFile(db, bucket, token, { name: '', mime: '', uploader: '' }, 1234, new ArrayBuffer(1234), now, {
+		fileId: a.id,
+		editKey: a.edit_key
+	});
+	assert.equal(done.id, a.id);
+	assert.equal((await fileRow(db, a.id))?.size_bytes, 1234);
+});
+
+test('rename and delete; delete goes to the owner trash and frees the slot', async () => {
+	const { db, bucket, token, now } = await setup();
+	const up = await uploadWhole(db, bucket, token, MB, now, 'a.jpg');
+	const auth = { fileId: up.id, editKey: up.edit_key };
+	await renameUploadedFile(db, token, auth, '  holiday / pic.jpg ', now);
+	assert.equal((await fileRow(db, up.id))?.name, 'holiday pic.jpg');
+	await rejects(renameUploadedFile(db, token, auth, '   ', now), 400);
+
+	assert.equal((await uploadLinkInfo(db, token, now)).remaining, 1);
+	await deleteUploadedFile(db, token, auth, now + 1);
+	assert.equal((await fileRow(db, up.id))?.trashed_at, now + 1, 'in trash, recoverable');
+	assert.equal((await uploadLinkInfo(db, token, now)).remaining, 2);
+	await rejects(renameUploadedFile(db, token, auth, 'x', now), 404);
+});
+
+test('edits stop when the link expires, the owner trashes the file, or the link is revoked', async () => {
+	const { db, bucket, token, now } = await setup();
+	const a = await uploadWhole(db, bucket, token, MB, now, 'a.jpg');
+	const b = await uploadWhole(db, bucket, token, MB, now, 'b.jpg');
+	const authA = { fileId: a.id, editKey: a.edit_key };
+	const authB = { fileId: b.id, editKey: b.edit_key };
+	await rejects(renameUploadedFile(db, token, { fileId: a.id, editKey: b.edit_key }, 'x', now), 404);
+
+	await db.prepare('UPDATE drive_files SET trashed_at = 5 WHERE id = ?').bind(b.id).run();
+	await rejects(renameUploadedFile(db, token, authB, 'x', now), 410);
+
+	const later = now + 3600 * 1000 + 1;
+	await rejects(renameUploadedFile(db, token, authA, 'x', later), 410);
+	await rejects(startReplace(db, bucket, token, authA, { size: MB }, later), 410);
+	const st = await uploadedFilesStatus(db, token, [authA, authB, { fileId: 'fil_x', editKey: 'k' }], later);
+	assert.deepEqual(
+		st.map((x) => x.status),
+		['locked', 'removed', 'gone']
+	);
+	assert.equal((await uploadedFilesStatus(db, token, [authA], now))[0].status, 'editable');
+
+	assert.equal(await pruneUploadEdits(db, now), 0, 'open link keeps its keys');
+	await revokeUploadLink(db, bucket, 'owner', token);
+	await rejects(renameUploadedFile(db, token, authA, 'x', now), 404);
+	assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM drive_upload_files').first<{ n: number }>())?.n, 0);
+});
+
+test('nightly prune forgets keys of expired links', async () => {
+	const { db, bucket, token, now } = await setup();
+	await uploadWhole(db, bucket, token, MB, now);
+	assert.equal(await pruneUploadEdits(db, now + 3600 * 1000 + 1), 1);
 });
