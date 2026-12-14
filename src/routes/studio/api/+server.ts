@@ -11,7 +11,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { resolveAuth } from '../../../lib/server/auth.ts';
 import { getDriveBucket, getDriveDb, getEnvVar, jsonResponse } from '../../../lib/server/cf.ts';
-import { KeyError, assertOpen, getKey, type KeyRow } from '../../../lib/server/driveKeys.ts';
+import { KeyError, assertOpen, getKey, mimeFor, type KeyRow } from '../../../lib/server/driveKeys.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import {
 	MEDIA_OPS,
@@ -89,7 +89,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 					max_file_bytes: who.maxBytes,
 					can_save: who.key ? !!who.key.can_add && who.key.target_type === 'folder' : true,
 					usage: {
-						submit: `POST ${base}?op=convert&name=clip.mov&format=mp4${keyParam} with the file as the body`,
+						submit: `POST ${base}?op=convert&name=clip.mov&format=mp4${keyParam} with the file as the body and a Content-Type header (application/octet-stream is fine)`,
 						transcribe: `POST ${base}?op=transcribe&name=lecture.m4a${keyParam}`,
 						ocr: `POST ${base}?op=ocr&name=scan.jpg${keyParam}`,
 						tex: `POST ${base}?op=tex&name=paper.zip&main=paper.tex${keyParam} (a .tex file or a .zip project; engine=pdflatex|xelatex|lualatex)`,
@@ -133,7 +133,7 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 		if (who.key && MEDIA_OPS.includes(op) && !who.key.can_convert) throw new KeyError('This key can only compile TeX', 403);
 		if (op === 'tex' && length > TEX_MAX_BYTES) throw new KeyError(`TeX projects can be up to ${TEX_MAX_BYTES / (1024 * 1024)} MB`, 413);
 		const name = (url.searchParams.get('name') || decodeURIComponent(request.headers.get('x-filename') || '') || 'upload').slice(0, 180);
-		const mime = (request.headers.get('content-type') || '').split(';')[0].trim();
+		const mime = mimeFor(request.headers.get('content-type') || '', name);
 		let extra: Record<string, unknown> = {};
 		const rawOptions = url.searchParams.get('options');
 		if (rawOptions) {

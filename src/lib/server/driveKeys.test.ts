@@ -408,3 +408,11 @@ test('the old share and upload link tables are gone after migrations', async () 
 		.all<{ name: string }>();
 	assert.deepEqual(t.results.map((r) => r.name), ['drive_keys']);
 });
+
+test('mimeFor keeps a real type and guesses from the name for generic ones', async () => {
+	const { mimeFor } = await import('./driveKeys.ts');
+	assert.equal(mimeFor('image/png; charset=x', 'a.jpg'), 'image/png');
+	assert.equal(mimeFor('application/octet-stream', 'IMG_1.JPG'), 'image/jpeg');
+	assert.equal(mimeFor('', 'paper.zip'), 'application/zip');
+	assert.equal(mimeFor('', 'blob'), 'application/octet-stream');
+});

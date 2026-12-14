@@ -4,7 +4,7 @@ import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
 import { saveJobResult } from '../../../lib/server/studioApi.ts';
-import { claimJob, cleanRunnerName, completeJob, failJob } from '../../../lib/server/runnerQueue.ts';
+import { claimJob, cleanRunnerName, completeJob, failJob, storeOutput } from '../../../lib/server/runnerQueue.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	KeyError,
@@ -489,32 +489,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const form = await request.formData();
 
-		// Rig runner finished a job (see lib/server/runnerQueue.ts)
-		if (String(form.get('action') || '') === 'runner_complete') {
-			const outFile = form.get('file');
-			if (!(outFile instanceof File)) return jsonResponse({ ok: false, error: 'file required' }, 400);
-			let summary: Record<string, unknown> = {};
-			try {
-				summary = JSON.parse(String(form.get('summary_json') || '{}'));
-			} catch {
-				summary = {};
-			}
-			try {
-				const saved = await completeJob(
-					db,
-					bucket,
-					String(form.get('job_id') || ''),
-					cleanRunnerName(form.get('runner')),
-					{ bytes: await outFile.arrayBuffer(), name: outFile.name, mime: outFile.type },
-					summary,
-					now
-				);
-				return jsonResponse({ ok: true, saved_file_id: saved?.savedFileId || '', save_error: saved?.error || '' });
-			} catch (err) {
-				return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'complete failed' }, 409);
-			}
-		}
-
 		// Studio job output upload from the ryan-nixos daemon
 		if (canonicalAction(String(form.get('action') || '')) === 'studio_upload_output') {
 			const jobId = String(form.get('job_id') || '').trim();
@@ -662,6 +636,24 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			...claimed,
 			input_url: `/cosmo/api?action=studio_download&id=${encodeURIComponent(claimed.job.id)}&part=input`
 		});
+	}
+
+	if (action === 'runner_complete') {
+		try {
+			const summary = body.summary && typeof body.summary === 'object' ? (body.summary as Record<string, unknown>) : {};
+			const saved = await completeJob(
+				db,
+				getDriveBucket(platform)!,
+				String(body.id || ''),
+				cleanRunnerName(body.runner),
+				{ name: String(body.output_name || 'output'), mime: String(body.output_mime || 'application/octet-stream') },
+				summary,
+				now
+			);
+			return jsonResponse({ ok: true, saved_file_id: saved?.savedFileId || '', save_error: saved?.error || '' });
+		} catch (err) {
+			return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'complete failed' }, 409);
+		}
 	}
 
 	if (action === 'runner_fail') {
@@ -943,4 +935,24 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	return jsonResponse({ ok: false, error: `Unknown drive POST action: ${action}` }, 400);
+};
+
+/**
+ * Raw uploads from the rig runner (PUT ?action=runner_output&id=&runner=, body = the output file).
+ * A raw body with a real Content-Type passes SvelteKit's CSRF check without an Origin header.
+ */
+export const PUT: RequestHandler = async ({ url, request, platform }) => {
+	const db = getDriveDb(platform);
+	const bucket = getDriveBucket(platform);
+	if (!db || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
+	const guard = await requireOwner(request, platform);
+	if (!guard.ok) return guard.response;
+	if (url.searchParams.get('action') !== 'runner_output') return jsonResponse({ ok: false, error: 'Unknown PUT action' }, 400);
+	try {
+		const mime = (request.headers.get('content-type') || '').split(';')[0].trim();
+		const stored = await storeOutput(db, bucket, String(url.searchParams.get('id') || ''), cleanRunnerName(url.searchParams.get('runner')), await request.arrayBuffer(), mime);
+		return jsonResponse({ ok: true, ...stored });
+	} catch (err) {
+		return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'upload failed' }, 409);
+	}
 };

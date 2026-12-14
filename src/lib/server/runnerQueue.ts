@@ -2,8 +2,11 @@
  * The site's half of the rig runner protocol (runner: ~/statikana/rig-runner). The runner signs
  * in with the owner's API token and calls, through POST /cosmo/api:
  *   runner_claim    {runner, types:[...]}           -> the oldest queued job it can run, or null
- *   runner_complete multipart {job_id, runner, file, summary_json}
+ *   runner_output   PUT ?action=runner_output&id=&runner=   the output file as the raw body
+ *   runner_complete {id, runner, output_name, output_mime, summary}
  *   runner_fail     {id, runner, error, log}
+ * The output goes up as raw bytes with a real Content-Type (not multipart): scripts send no Origin
+ * header, and SvelteKit's CSRF check rejects form-type bodies without one.
  * A claim is one conditional UPDATE, so a job runs once even with several runners. A job left
  * 'running' past its time limit plus a grace period goes back to the queue, up to MAX_ATTEMPTS.
  */
@@ -88,21 +91,34 @@ async function claimedJob(db: D1Database, id: string, runner: string) {
 	return job;
 }
 
+const outKeyOf = (id: string) => `studio-jobs/${id}/out`;
+
+/** Step 1: the runner uploads the output file. Replaces any earlier upload for the job. */
+export async function storeOutput(db: D1Database, bucket: R2Bucket, id: string, runner: string, bytes: ArrayBuffer, mime: string) {
+	const job = await claimedJob(db, id, runner);
+	const limits = RUNNER_TYPES[job.op];
+	if (!bytes.byteLength) throw new Error('Output is empty');
+	if (limits && bytes.byteLength > limits.max_output_bytes) throw new Error('Output is over the job type’s size limit');
+	await bucket.put(outKeyOf(id), bytes, { httpMetadata: { contentType: mime || 'application/octet-stream' } });
+	return { bytes: bytes.byteLength };
+}
+
+/** Step 2: the runner finishes the job; the uploaded output is attached and saved if asked. */
 export async function completeJob(
 	db: D1Database,
 	bucket: R2Bucket,
 	id: string,
 	runner: string,
-	output: { bytes: ArrayBuffer; name: string; mime: string },
+	output: { name: string; mime: string },
 	summary: Record<string, unknown>,
 	now: number
 ) {
-	const job = await claimedJob(db, id, runner);
-	const limits = RUNNER_TYPES[job.op];
-	if (limits && output.bytes.byteLength > limits.max_output_bytes) throw new Error('Output is over the job type’s size limit');
-	const outKey = `studio-jobs/${id}/out`;
-	await bucket.put(outKey, output.bytes, { httpMetadata: { contentType: output.mime || 'application/octet-stream' } });
-	const meta = { ...summary, log: String(summary.log || '').slice(-LOG_KEEP), output_size_bytes: output.bytes.byteLength, runner };
+	await claimedJob(db, id, runner);
+	const outKey = outKeyOf(id);
+	const obj = await bucket.get(outKey);
+	if (!obj) throw new Error('Upload the output first (runner_output)');
+	const bytes = await obj.arrayBuffer();
+	const meta = { ...summary, log: String(summary.log || '').slice(-LOG_KEEP), output_size_bytes: bytes.byteLength, runner };
 	await db
 		.prepare(
 			`UPDATE studio_jobs SET output_r2_key = ?, output_filename = ?, output_mime = ?, status = 'converted', summary_json = ?, updated_at = ?
@@ -110,7 +126,7 @@ export async function completeJob(
 		)
 		.bind(outKey, output.name.slice(0, 180), output.mime || 'application/octet-stream', JSON.stringify(meta), now, id)
 		.run();
-	return saveJobResult(db, bucket, id, output, now);
+	return saveJobResult(db, bucket, id, { bytes, name: output.name, mime: output.mime }, now);
 }
 
 export async function failJob(db: D1Database, id: string, runner: string, error: string, log: string, now: number) {

@@ -25,6 +25,7 @@ import {
 	fileForDownload,
 	getKey,
 	keyInfo,
+	mimeFor,
 	listKeyFiles,
 	renameFile,
 	startReplace,
@@ -148,7 +149,7 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 				key,
 				{
 					name: url.searchParams.get('name') || decodeURIComponent(request.headers.get('x-filename') || ''),
-					mime: (request.headers.get('content-type') || '').split(';')[0].trim(),
+					mime: mimeFor(request.headers.get('content-type') || '', url.searchParams.get('name') || ''),
 					uploader: url.searchParams.get('from') || ''
 				},
 				length,

@@ -211,6 +211,24 @@ export function parseKeyOptions(body: Record<string, unknown>): KeyOptions {
 	};
 }
 
+const MIME_BY_EXT: Record<string, string> = {
+	jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
+	avif: 'image/avif', svg: 'image/svg+xml', pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv',
+	json: 'application/json', tex: 'application/x-tex', zip: 'application/zip', mp4: 'video/mp4', mov: 'video/quicktime',
+	webm: 'video/webm', mkv: 'video/x-matroska', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', flac: 'audio/flac',
+	ogg: 'audio/ogg', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+};
+
+/** The sent Content-Type, or a guess from the file name when it's missing or generic (scripts often send octet-stream). */
+export function mimeFor(sent: string, name: string): string {
+	const m = (sent || '').split(';')[0].trim().toLowerCase();
+	if (m && m !== 'application/octet-stream') return m;
+	const ext = /\.([a-z0-9]+)$/i.exec(name || '')?.[1]?.toLowerCase() || '';
+	return MIME_BY_EXT[ext] || m || 'application/octet-stream';
+}
+
 export function uploadDescription(label: string, uploader: string): string {
 	const via = label ? `link "${label}"` : 'a link';
 	return (uploader ? `Uploaded by ${uploader} via ${via}` : `Uploaded via ${via}`).slice(0, 500);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
 import { KeyError, createKey, getKey, parseKeyOptions } from './driveKeys.ts';
 import { RUNNER_TICKET_VECTOR, RUNNER_TYPES, canonicalJson, signTicket, verifyTicket, type Ticket } from './runnerTicket.ts';
-import { CLAIM_GRACE_MS, MAX_ATTEMPTS, claimJob, completeJob, failJob } from './runnerQueue.ts';
+import { CLAIM_GRACE_MS, MAX_ATTEMPTS, claimJob, completeJob, failJob, storeOutput } from './runnerQueue.ts';
 import { buildTexOptions, cleanTexPath, getJob, jobView, queueJob } from './studioApi.ts';
 
 const NOW = 9_000_000;
@@ -12,10 +12,16 @@ const SECRET = 'unit-test-secret';
 
 function fakeR2() {
 	const objects = new Map<string, number>();
+	const bodies = new Map<string, ArrayBuffer>();
 	const bucket = {
 		async put(key: string, value: ArrayBuffer | string) {
 			objects.set(key, typeof value === 'string' ? value.length : value.byteLength);
+			if (typeof value !== 'string') bodies.set(key, value);
 			return null;
+		},
+		async get(key: string) {
+			const b = bodies.get(key);
+			return b ? { arrayBuffer: async () => b } : null;
 		},
 		async delete(keys: string | string[]) {
 			for (const k of Array.isArray(keys) ? keys : [keys]) objects.delete(k);
@@ -128,7 +134,10 @@ test('only the claiming runner can complete or fail a job; results save like oth
 	assert.equal(t.caller.kind, 'key');
 	assert.equal(t.caller.ref.length, 8);
 	await claimJob(db, 'rig', ['tex'], NOW);
-	const pdf = { bytes: new ArrayBuffer(2048), name: 'paper.pdf', mime: 'application/pdf' };
+	const pdf = { name: 'paper.pdf', mime: 'application/pdf' };
+	await assert.rejects(storeOutput(db, bucket, id, 'laptop', new ArrayBuffer(2048), 'application/pdf'), /not running on this runner/);
+	await assert.rejects(completeJob(db, bucket, id, 'rig', pdf, {}, NOW), /Upload the output first/);
+	await storeOutput(db, bucket, id, 'rig', new ArrayBuffer(2048), 'application/pdf');
 	await assert.rejects(completeJob(db, bucket, id, 'laptop', pdf, {}, NOW), /not running on this runner/);
 	await assert.rejects(failJob(db, id, 'laptop', 'x', '', NOW), /not running on this runner/);
 	const saved = await completeJob(db, bucket, id, 'rig', pdf, { log: 'Output written on paper.pdf' }, NOW + 5);
@@ -143,7 +152,7 @@ test('only the claiming runner can complete or fail a job; results save like oth
 
 	const tooBig = await queueTex(db, bucket);
 	await claimJob(db, 'rig', ['tex'], NOW);
-	await assert.rejects(completeJob(db, bucket, tooBig, 'rig', { ...pdf, bytes: new ArrayBuffer(RUNNER_TYPES.tex.max_output_bytes + 1) }, {}, NOW), /size limit/);
+	await assert.rejects(storeOutput(db, bucket, tooBig, 'rig', new ArrayBuffer(RUNNER_TYPES.tex.max_output_bytes + 1), 'application/pdf'), /size limit/);
 	await failJob(db, tooBig, 'rig', 'LaTeX Error: File `x.sty` not found', 'full log…', NOW);
 	const failed = jobView(await getJob(db, tooBig, 'owner', null), '', '');
 	assert.equal(failed.status, 'error');

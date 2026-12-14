@@ -564,16 +564,17 @@
 					<details class="script">
 						<summary>Use from a script or AI agent</summary>
 						<p>Everything this link allows, as JSON: <code>GET {apiUrl}</code></p>
+						<p>Uploads need a <code>Content-Type</code> header (any real type, or <code>application/octet-stream</code>); requests without one are refused.</p>
 						{#if perms.view !== 'none'}
 							<p>Download a file: <code>GET {apiUrl}&file=FILE_ID&download=1</code></p>
 						{/if}
 						{#if perms.add}
 							<p>Send a file of up to {Math.min(info.part_bytes, info.max_file_bytes) / 1024 ** 2} MB in one request (raw bytes as the body):</p>
-							<pre><code>curl -T photo.jpg "{apiUrl}&name=photo.jpg&from=YourName"</code></pre>
+							<pre><code>curl -T photo.jpg -H "Content-Type: application/octet-stream" "{apiUrl}&name=photo.jpg&from=YourName"</code></pre>
 						{/if}
 						{#if perms.edit !== 'none'}
 							<p>Replace a file's contents (same limit):</p>
-							<pre><code>curl -T new.jpg "{apiUrl}&replace=FILE_ID&name=new.jpg"</code></pre>
+							<pre><code>curl -T new.jpg -H "Content-Type: application/octet-stream" "{apiUrl}&replace=FILE_ID&name=new.jpg"</code></pre>
 						{/if}
 						{#if perms.edit !== 'none' || perms.delete !== 'none'}
 							<p>
@@ -589,7 +590,7 @@
 								<code>status_url</code> it returns. Transcripts and OCR text come back as <code>job.text</code>.
 								{#if perms.add}Add <code>&save=1</code> to also put the result in this folder.{/if}
 							</p>
-							<pre><code>curl -T lecture.m4a "{studio}&op=transcribe&name=lecture.m4a{perms.add ? '&save=1' : ''}"</code></pre>
+							<pre><code>curl -T lecture.m4a -H "Content-Type: application/octet-stream" "{studio}&op=transcribe&name=lecture.m4a{perms.add ? '&save=1' : ''}"</code></pre>
 							<p>What Studio accepts and whether the PC is on: <code>GET {studio}</code></p>
 						{/if}
 						{#if perms.tex}
@@ -599,7 +600,7 @@
 								compile (<code>engine=</code> pdflatex, xelatex or lualatex). The PDF comes back at <code>job.download_url</code>
 								and the compiler log as <code>job.log</code>.{#if perms.add} <code>&save=1</code> also puts the PDF in this folder.{/if}
 							</p>
-							<pre><code>curl -T paper.zip "{texApi}&op=tex&name=paper.zip&main=paper.tex"</code></pre>
+							<pre><code>curl -T paper.zip -H "Content-Type: application/octet-stream" "{texApi}&op=tex&name=paper.zip&main=paper.tex"</code></pre>
 						{/if}
 						{#if (perms.add || perms.edit !== 'none') && info.max_file_bytes > info.part_bytes}
 							<p>
