@@ -506,7 +506,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				.prepare(
 					`UPDATE studio_jobs
 					 SET output_r2_key = ?, output_filename = ?, output_mime = ?, status = 'converted', summary_json = ?, updated_at = ?
-					 WHERE id = ?`
+					 WHERE id = ? AND ticket = ''`
 				)
 				.bind(outKey, outFile.name, outFile.type || 'application/octet-stream', summaryJson, now, jobId)
 				.run();
@@ -604,7 +604,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		const [dev, pendingStudio] = await Promise.all([
 			getDeviceState(db),
-			db.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()
+			// Signed jobs (tex) belong to the rig runner; the old poller must not see them.
+			db.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' AND ticket = '' ORDER BY created_at ASC LIMIT 10").all()
 		]);
 		return jsonResponse({
 			ok: true,
@@ -670,7 +671,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const status = String(body.status || 'error');
 		const summaryJson = typeof body.summary === 'string' ? body.summary : JSON.stringify(body.summary || {});
 		await db
-			.prepare('UPDATE studio_jobs SET status = ?, summary_json = ?, updated_at = ? WHERE id = ?')
+			// Only old-poller jobs; signed jobs are finished through runner_complete / runner_fail.
+			.prepare("UPDATE studio_jobs SET status = ?, summary_json = ?, updated_at = ? WHERE id = ? AND ticket = ''")
 			.bind(status, summaryJson, now, id)
 			.run();
 		return jsonResponse({ ok: true, id, status });
