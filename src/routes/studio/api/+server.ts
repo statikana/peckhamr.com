@@ -85,6 +85,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				{
 					ok: true,
 					pc_online: await pcOnline(db, now),
+					runner_online: await runnerOnline(db, now),
 					ops: who.key ? STUDIO_OPS.filter((o) => (o === 'tex' ? who.key!.can_tex : who.key!.can_convert)) : STUDIO_OPS,
 					max_file_bytes: who.maxBytes,
 					can_save: who.key ? !!who.key.can_add && who.key.target_type === 'folder' : true,

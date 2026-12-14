@@ -65,6 +65,15 @@
 			href: appUrl('studio', '/')
 		},
 		{
+			id: 'tex',
+			label: 'TeX',
+			path: '/tex',
+			hint: 'LaTeX editor with live preview and PDF builds on the rig',
+			category: 'Tools',
+			keywords: 'tex latex editor pdf compile katex math paper resume overleaf',
+			href: appUrl('tex', '/')
+		},
+		{
 			id: 'magic',
 			label: 'MTG Commander Arena',
 			path: '/magic',

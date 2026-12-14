@@ -16,7 +16,8 @@ Personal site and multi-app platform: SvelteKit 3 + Svelte 5 (runes) on Cloudfla
 When I say commit: commit, `git push`, then `npm run deploy`, without stopping to ask in between. Exception: stop and flag it first if the change adds a D1 migration that drops or rewrites data.
 
 ## Layout
-- `src/routes/`: one folder per app (`cosmo`, `magic`, `notes`, `studio` (was `media`; `/media` redirects), `courses`, `convert`, `terminal`, `resume`) plus `api/`
+- `src/routes/`: one folder per app (`cosmo`, `magic`, `notes`, `studio` (was `media`; `/media` redirects), `tex`, `courses`, `convert`, `terminal`, `resume`) plus `api/`
+- Rig runner: `~/statikana/rig-runner` (Rust, its own repo) runs signed jobs from the Studio queue (`op=tex` today) in a sandbox. Needs `RUNNER_SECRET` on the Worker and the runner.
 - `src/lib/<app>/`: app logic. `src/lib/apps.ts` is the app registry (path-based apps).
 - `src/lib/server/`: server-only code: auth/OAuth (`better-auth`), `sqliteD1.ts` (D1-compatible SQLite wrapper used off-Cloudflare), generated migrations
 - `migrations/<domain>/*.sql`: D1 migrations for the four DBs (`auth`, `drive`, `notes`, `magic`)
