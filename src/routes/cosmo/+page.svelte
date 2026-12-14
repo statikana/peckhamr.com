@@ -7,6 +7,7 @@
 	import AccountDevicesModal from '../../lib/cosmo/AccountDevicesModal.svelte';
 	import ConvertModal from '../../lib/cosmo/ConvertModal.svelte';
 	import UploadLinkModal from '../../lib/cosmo/UploadLinkModal.svelte';
+	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
 	import { mediaKindOf } from '../../lib/studio/convertFile';
 	import { extractSearchText, indexSourceFor, isSlowSource, type TextSource } from '../../lib/studio/extractText';
 
@@ -442,6 +443,10 @@
 			if (isOwner) {
 				await loadDrive();
 				void loadUnindexed();
+				// ?file=<id> (from Ctrl+K search): open that file's preview once its folder has loaded.
+				const urlFile = page.url.searchParams.get('file');
+				const hit = urlFile ? files.find((f) => f.id === urlFile) : undefined;
+				if (hit) void openPreview(hit);
 			}
 		})();
 
@@ -1088,6 +1093,7 @@
 				{#if loading}
 					<div class="empty-box">Loading…</div>
 				{:else if view === 'shares'}
+					<PushToggle toast={showToast} />
 					{#if uploadLinks.length > 0}
 						<div class="section-label keep">Upload links</div>
 						<div class="table-list shares-rows ul-list">

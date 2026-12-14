@@ -1,6 +1,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
+import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	UploadLinkError,
 	createUploadLink,
@@ -1045,6 +1046,44 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const token = String(body.token || '').trim();
 		await revokeUploadLink(db, getDriveBucket(platform) as unknown as MultipartBucket | undefined, ownerId, token);
 		return jsonResponse({ ok: true, revoked: token });
+	}
+
+	// ---- Web Push: notify the owner's devices when upload-link files arrive ----
+	if (action === 'push_status') {
+		const keys = await getVapidKeys(db, now);
+		const endpoint = String(body.endpoint || '');
+		const devices = await db
+			.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner_id = ?')
+			.bind(ownerId)
+			.first<{ n: number }>();
+		const mine = endpoint
+			? await db.prepare('SELECT 1 AS x FROM push_subscriptions WHERE endpoint = ? AND owner_id = ?').bind(endpoint, ownerId).first()
+			: null;
+		return jsonResponse({ ok: true, public_key: keys.publicKey, subscribed: !!mine, devices: devices?.n ?? 0 });
+	}
+
+	if (action === 'push_subscribe') {
+		try {
+			const sub = (body.subscription || {}) as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+			await savePushSubscription(db, ownerId, sub, String(body.device_label || ''), now);
+		} catch (err) {
+			return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'Could not save' }, 400);
+		}
+		const sent = await notifyOwner(db, ownerId, {
+			title: 'Notifications are on',
+			body: 'You’ll get one here when someone sends you files through an upload link.',
+			url: '/cosmo',
+			tag: 'push-test'
+		});
+		return jsonResponse({ ok: true, ...sent });
+	}
+
+	if (action === 'push_unsubscribe') {
+		await db
+			.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND owner_id = ?')
+			.bind(String(body.endpoint || ''), ownerId)
+			.run();
+		return jsonResponse({ ok: true });
 	}
 
 	return jsonResponse({ ok: false, error: `Unknown drive POST action: ${action}` }, 400);

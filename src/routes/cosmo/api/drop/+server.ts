@@ -17,6 +17,7 @@ import {
 	uploadSmallFile,
 	type MultipartBucket
 } from '../../../../lib/server/uploadLinks.ts';
+import { notifyUpload } from '../../../../lib/server/webPush.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -26,6 +27,12 @@ function fail(err: unknown): Response {
 	if (err instanceof UploadLinkError) return jsonResponse({ ok: false, error: err.message }, err.status, NO_STORE);
 	console.error('upload link error', err);
 	return jsonResponse({ ok: false, error: 'Upload failed on the server' }, 500, NO_STORE);
+}
+
+/** Push to the owner's devices after the response is sent; a failed push never fails the upload. */
+function notifyLater(platform: App.Platform | undefined, db: D1Database, fileId: string) {
+	const work = notifyUpload(db, fileId).catch((err) => console.warn('upload notification failed', err));
+	if (platform?.ctx?.waitUntil) platform.ctx.waitUntil(work);
 }
 
 function bindings(platform: App.Platform | undefined) {
@@ -65,6 +72,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (body.action === 'complete') {
 			const parts = Array.isArray(body.parts) ? (body.parts as Array<{ part_number: number; etag: string }>) : [];
 			const file = await completeUpload(db, bucket, token, fileId, parts, now);
+			notifyLater(platform, db, file.id);
 			const link = await uploadLinkInfo(db, token, now);
 			return jsonResponse({ ok: true, file, link }, 200, NO_STORE);
 		}
@@ -107,6 +115,7 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 				await body(),
 				now
 			);
+			notifyLater(platform, db, file.id);
 			return jsonResponse({ ok: true, file, link: await uploadLinkInfo(db, token, now) }, 200, NO_STORE);
 		}
 

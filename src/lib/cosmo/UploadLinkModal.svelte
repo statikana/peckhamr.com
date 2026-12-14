@@ -1,4 +1,6 @@
 <script lang="ts">
+	import QRCode from 'qrcode';
+
 	interface FolderRef {
 		id: string;
 		parent_id: string;
@@ -38,6 +40,18 @@
 	let error = $state('');
 	let url = $state('');
 	let expiresAt = $state(0);
+	let qr = $state('');
+
+	$effect(() => {
+		const target = url;
+		qr = '';
+		if (!target) return;
+		QRCode.toDataURL(target, { margin: 1, width: 360, errorCorrectionLevel: 'M' })
+			.then((d) => {
+				if (url === target) qr = d;
+			})
+			.catch(() => {});
+	});
 
 	/** "Parent / Child" names so nested folders are told apart. */
 	function folderPath(id: string): string {
@@ -121,6 +135,12 @@
 				<code>{url}</code>
 				<button type="button" class="ul-btn primary" onclick={copy}>Copy</button>
 			</div>
+			{#if qr}
+				<figure class="ul-qr">
+					<img src={qr} alt="QR code for the upload link" width="180" height="180" />
+					<figcaption>Scan to open the link on another phone</figcaption>
+				</figure>
+			{/if}
 			<p class="ul-note">
 				{maxFiles ? `${maxFiles} file${maxFiles === 1 ? '' : 's'}` : 'Any number of files'}, up to {sizeLabel(maxMb)} each, into
 				{folder ? folderPath(folder) : 'My Drive'}. Closes {new Date(expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.
@@ -286,6 +306,24 @@
 		white-space: nowrap;
 		font-size: 0.76rem;
 		user-select: all;
+	}
+	.ul-qr {
+		margin: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.35rem;
+	}
+	.ul-qr img {
+		width: 180px;
+		height: 180px;
+		border-radius: var(--r-sm);
+		background: #fff;
+		image-rendering: pixelated;
+	}
+	.ul-qr figcaption {
+		font-size: 0.74rem;
+		color: var(--mp-text-muted);
 	}
 	.ul-err {
 		margin: 0;
