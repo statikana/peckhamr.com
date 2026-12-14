@@ -13,6 +13,7 @@ export interface KeyRow {
 	can_add: number;
 	can_edit: Scope;
 	can_delete: Scope;
+	can_convert: number;
 	max_files: number;
 	max_file_bytes: number;
 	expires_at: number;
@@ -39,20 +40,21 @@ export interface PermState {
 	add: boolean;
 	edit: Scope;
 	del: Scope;
+	convert: boolean;
 }
 
 export const PRESETS: Record<Preset, { label: string; hint: string; perms: PermState }> = {
-	view: { label: 'View', hint: 'See and download', perms: { view: 'all', add: false, edit: 'none', del: 'none' } },
-	upload: { label: 'Upload', hint: 'Send files, fix their own', perms: { view: 'none', add: true, edit: 'own', del: 'own' } },
-	upload_view: { label: 'Upload + see own', hint: 'Send files and see what was sent', perms: { view: 'own', add: true, edit: 'own', del: 'own' } },
-	collab: { label: 'Full access', hint: 'View, add, edit and delete anything', perms: { view: 'all', add: true, edit: 'all', del: 'all' } }
+	view: { label: 'View', hint: 'See and download', perms: { view: 'all', add: false, edit: 'none', del: 'none', convert: false } },
+	upload: { label: 'Upload', hint: 'Send files, fix their own', perms: { view: 'none', add: true, edit: 'own', del: 'own', convert: false } },
+	upload_view: { label: 'Upload + see own', hint: 'Send files and see what was sent', perms: { view: 'own', add: true, edit: 'own', del: 'own', convert: false } },
+	collab: { label: 'Full access', hint: 'View, add, edit and delete anything', perms: { view: 'all', add: true, edit: 'all', del: 'all', convert: false } }
 };
 
 export function matchPreset(p: PermState, type: 'folder' | 'file'): Preset | null {
 	for (const [name, def] of Object.entries(PRESETS) as Array<[Preset, (typeof PRESETS)[Preset]]>) {
 		if (type === 'file' && def.perms.add) continue;
 		const d = def.perms;
-		if (d.view === p.view && d.add === p.add && d.edit === p.edit && d.del === p.del) return name;
+		if (d.view === p.view && d.add === p.add && d.edit === p.edit && d.del === p.del && d.convert === p.convert) return name;
 	}
 	return null;
 }
@@ -71,7 +73,9 @@ function scopeWord(s: Scope, verb: string): string {
 }
 
 /** "View all · Add 3 of 5, ≤ 100 MB · Edit own · Delete own" */
-export function permSummary(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete' | 'max_files' | 'max_file_bytes' | 'files_used'>): string {
+export function permSummary(
+	k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete' | 'max_files' | 'max_file_bytes' | 'files_used'> & { can_convert?: number }
+): string {
 	const parts: string[] = [];
 	if (k.can_view !== 'none') parts.push(scopeWord(k.can_view, 'View'));
 	if (k.can_add) {
@@ -80,12 +84,13 @@ export function permSummary(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' 
 	}
 	if (k.can_edit !== 'none') parts.push(scopeWord(k.can_edit, 'Edit'));
 	if (k.can_delete !== 'none') parts.push(scopeWord(k.can_delete, 'Delete'));
+	if (k.can_convert) parts.push('Studio');
 	return parts.join(' · ');
 }
 
 /** Short tag for a list row. */
-export function keyKind(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete'>): 'VIEW' | 'IN' | 'KEY' {
-	if (k.can_add && k.can_view === 'none') return 'IN';
-	if (!k.can_add && k.can_edit === 'none' && k.can_delete === 'none') return 'VIEW';
+export function keyKind(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete'> & { can_convert?: number }): 'VIEW' | 'IN' | 'KEY' {
+	if (k.can_add && k.can_view === 'none' && !k.can_convert) return 'IN';
+	if (k.can_view !== 'none' && !k.can_add && k.can_edit === 'none' && k.can_delete === 'none' && !k.can_convert) return 'VIEW';
 	return 'KEY';
 }

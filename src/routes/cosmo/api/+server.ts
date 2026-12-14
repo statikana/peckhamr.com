@@ -3,6 +3,7 @@ import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
+import { saveJobResult } from '../../../lib/server/studioApi.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	KeyError,
@@ -488,10 +489,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mime } });
 		await db
 			.prepare(
-				`INSERT INTO studio_jobs (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`
+				`INSERT INTO studio_jobs (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id)
+				 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
 			)
-			.bind(id, fname, mime, optionsJson, r2Key, now, now)
+			.bind(id, fname, mime, optionsJson, r2Key, now, now, ownerId)
 			.run();
 		return jsonResponse({ ok: true, id, status: 'queued' });
 	}
@@ -511,7 +512,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				return jsonResponse({ ok: false, error: 'job_id and file required' }, 400);
 			}
 			const outKey = `studio-jobs/${jobId}/out`;
-			await bucket.put(outKey, await outFile.arrayBuffer(), {
+			const outBytes = await outFile.arrayBuffer();
+			await bucket.put(outKey, outBytes, {
 				httpMetadata: { contentType: outFile.type || 'application/octet-stream' }
 			});
 			await db
@@ -522,7 +524,12 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				)
 				.bind(outKey, outFile.name, outFile.type || 'application/octet-stream', summaryJson, now, jobId)
 				.run();
-			return jsonResponse({ ok: true, id: jobId, status: 'converted' });
+			// Studio API jobs that asked to save their result into Drive.
+			const saved = await saveJobResult(db, bucket, jobId, { bytes: outBytes, name: outFile.name, mime: outFile.type }, now).catch((err) => {
+				console.error('studio save failed', err);
+				return null;
+			});
+			return jsonResponse({ ok: true, id: jobId, status: 'converted', saved_file_id: saved?.savedFileId || '' });
 		}
 
 		const files = form.getAll('file').filter((f): f is File => f instanceof File);

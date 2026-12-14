@@ -1,0 +1,282 @@
+/**
+ * Studio API (/studio/api): convert, transcribe or OCR a file on the owner's PC through the
+ * existing studio_jobs queue (the PC's poller picks up 'queued' jobs and uploads the output).
+ *
+ * Callers: the owner (session or an API token: Authorization: Bearer pk_…), or anyone holding an
+ * access key with the convert permission (?key=<token>), up to the key's per-file size cap.
+ * With save=1 the result also lands in Drive: the owner picks a folder; a key saves into its own
+ * folder, and only if it may add files there (it then counts as a file added with the key).
+ */
+import { randomHex } from './cf.ts';
+import { KeyError, MB, type KeyRow } from './driveKeys.ts';
+import { notifyUpload } from './webPush.ts';
+
+export type StudioOp = 'convert' | 'transcribe' | 'ocr';
+export const STUDIO_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];
+/** Cloudflare caps a request body at 100 MB on this plan; owner uploads go in one request. */
+export const OWNER_MAX_BYTES = 100 * MB;
+export const JOB_RETENTION_MS = 7 * 24 * 3600 * 1000;
+
+type Media = 'photo' | 'video' | 'audio';
+
+/** The option names Studio's own page sends for each kind of file (the PC poller reads these). */
+const ALLOWED: Record<Media, readonly string[]> = {
+	photo: [
+		'quality', 'scale_pct', 'max_dim', 'width', 'height', 'rotate_deg', 'flip_h', 'flip_v', 'crop_aspect', 'crop_rect',
+		'brightness', 'contrast', 'saturation', 'sharpness', 'grayscale', 'invert', 'autocontrast', 'doc_scan', 'strip_exif',
+		'transcribe_hint', 'pdf_page', 'pdf_page_mode', 'pdf_page_range', 'pdf_dpi', 'pdf_page_layout'
+	],
+	video: [
+		'video_codec', 'resolution', 'width', 'height', 'fps', 'crf', 'target_mb', 'rotate_deg', 'flip_h', 'flip_v', 'grayscale',
+		'trim_start', 'trim_end', 'speed', 'mute_audio', 'normalize_audio', 'gain_db', 'burn_subtitles'
+	],
+	audio: [
+		'bitrate', 'sample_rate', 'channels', 'trim_start', 'trim_end', 'speed', 'pitch_semitones', 'gain_db', 'fade_in',
+		'fade_out', 'normalize_audio', 'strip_silence', 'voice_clean', 'guitar_tab'
+	]
+};
+
+export function mediaTypeOf(mime: string, name: string): Media | null {
+	const m = (mime || '').toLowerCase();
+	const n = (name || '').toLowerCase();
+	if (m.startsWith('image/') || m === 'application/pdf' || /\.(png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|pdf)$/.test(n)) return 'photo';
+	if (m.startsWith('video/') || /\.(mp4|mov|mkv|webm|avi|m4v)$/.test(n)) return 'video';
+	if (m.startsWith('audio/') || /\.(mp3|m4a|wav|flac|ogg|opus|aac)$/.test(n)) return 'audio';
+	return null;
+}
+
+function extOf(name: string): string {
+	const m = /\.([a-z0-9]{2,5})$/i.exec(name || '');
+	return m ? m[1].toLowerCase() : '';
+}
+
+function cleanValue(v: unknown): unknown {
+	if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+	if (typeof v === 'boolean') return v;
+	if (typeof v === 'string') return v.slice(0, 200);
+	if (v && typeof v === 'object' && !Array.isArray(v)) {
+		// crop_rect: { x, y, w, h } as fractions
+		const out: Record<string, number> = {};
+		for (const [k, n] of Object.entries(v as Record<string, unknown>).slice(0, 8)) if (typeof n === 'number' && Number.isFinite(n)) out[k] = n;
+		return out;
+	}
+	return undefined;
+}
+
+/** Options for the PC poller, in the same shape Studio's page sends. Throws KeyError(400). */
+export function buildJobOptions(op: StudioOp, mime: string, name: string, format: string, extra: Record<string, unknown>) {
+	if (!STUDIO_OPS.includes(op)) throw new KeyError('op must be convert, transcribe or ocr', 400);
+	const media = mediaTypeOf(mime, name);
+	if (!media) throw new KeyError('Studio handles images, PDFs, video and audio', 415);
+	if (op === 'ocr' && media !== 'photo') throw new KeyError('OCR takes an image or a PDF', 400);
+	if (op === 'transcribe' && media === 'photo') throw new KeyError('Transcribe takes audio or video', 400);
+	const fmt = String(format || '').toLowerCase().trim();
+	if (op === 'convert' && !/^[a-z0-9]{2,5}$/.test(fmt)) throw new KeyError('convert needs a target format, e.g. format=mp3', 400);
+
+	const options: Record<string, unknown> = { media_type: media };
+	for (const k of ALLOWED[media]) {
+		if (k in extra) {
+			const v = cleanValue(extra[k]);
+			if (v !== undefined) options[k] = v;
+		}
+	}
+	options.format = op === 'convert' ? fmt : extOf(name) || (media === 'audio' ? 'mp3' : media === 'video' ? 'mp4' : 'png');
+	if (op !== 'convert') options.transcribe = true;
+	return options;
+}
+
+export interface QueueInput {
+	ownerId: string;
+	key: KeyRow | null;
+	op: StudioOp;
+	name: string;
+	mime: string;
+	options: Record<string, unknown>;
+	/** null = don't save; '' = My Drive. */
+	saveFolderId: string | null;
+}
+
+/** Decides where a result may be saved. Throws when saving was asked for but isn't allowed. */
+export async function saveTarget(db: D1Database, ownerId: string, key: KeyRow | null, save: boolean, folderId: string): Promise<string | null> {
+	if (!save) return null;
+	if (key) {
+		if (!key.can_add || key.target_type !== 'folder') {
+			throw new KeyError('This key can’t save results: it can’t add files to a folder', 403);
+		}
+		return key.target_id;
+	}
+	if (folderId) {
+		const f = await db
+			.prepare('SELECT id FROM drive_folders WHERE id = ? AND owner_id = ? AND trashed_at = 0')
+			.bind(folderId, ownerId)
+			.first();
+		if (!f) throw new KeyError('Folder not found', 404);
+	}
+	return folderId;
+}
+
+export async function queueJob(db: D1Database, bucket: R2Bucket, input: QueueInput, body: ReadableStream | ArrayBuffer, now: number) {
+	const id = `sjob_${now.toString(36)}_${randomHex(8)}`;
+	const r2Key = `studio-jobs/${id}/in`;
+	await bucket.put(r2Key, body, { httpMetadata: { contentType: input.mime || 'application/octet-stream' } });
+	await db
+		.prepare(
+			`INSERT INTO studio_jobs
+			 (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id, key_token, op, save_folder_id)
+			 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`
+		)
+		.bind(id, input.name, input.mime, JSON.stringify(input.options), r2Key, now, now, input.ownerId, input.key?.token || '', input.op, input.saveFolderId)
+		.run();
+	return id;
+}
+
+export interface JobRow {
+	id: string;
+	filename: string;
+	mime_type: string;
+	options_json: string;
+	input_r2_key: string;
+	output_r2_key: string;
+	output_filename: string;
+	output_mime: string;
+	status: string;
+	summary_json: string;
+	created_at: number;
+	updated_at: number;
+	owner_id: string;
+	key_token: string;
+	op: string;
+	save_folder_id: string | null;
+	saved_file_id: string;
+	save_error: string;
+}
+
+/** A job the caller may see: the owner sees all of theirs, a key only the jobs it queued. */
+export async function getJob(db: D1Database, id: string, ownerId: string, key: KeyRow | null): Promise<JobRow> {
+	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(id).first<JobRow>();
+	const mine = job && (key ? job.key_token === key.token : !job.key_token && (!job.owner_id || job.owner_id === ownerId));
+	if (!job || !mine) throw new KeyError('Job not found', 404);
+	return job;
+}
+
+function summaryOf(job: Pick<JobRow, 'summary_json'>): Record<string, any> {
+	try {
+		return JSON.parse(job.summary_json || '{}');
+	} catch {
+		return {};
+	}
+}
+
+/** What a caller sees about a job. Text results come inline; the converted file by URL. */
+export function jobView(job: JobRow, base: string, auth: string) {
+	const meta = summaryOf(job);
+	const done = job.status === 'converted';
+	return {
+		id: job.id,
+		op: job.op || 'convert',
+		status: job.status,
+		input_name: job.filename,
+		output_name: done ? job.output_filename || meta.output_filename || '' : '',
+		output_size: done ? meta.output_size_bytes || 0 : 0,
+		download_url: done && job.output_r2_key ? `${base}?job=${job.id}&download=1${auth}` : '',
+		text: done ? meta.transcript || '' : '',
+		srt: done ? meta.srt || '' : '',
+		vtt: done ? meta.vtt || '' : '',
+		saved_file_id: job.saved_file_id || '',
+		save_error: job.save_error || '',
+		save_requested: job.save_folder_id !== null,
+		created_at: job.created_at,
+		updated_at: job.updated_at
+	};
+}
+
+function stemOf(name: string): string {
+	return (name || 'result').replace(/\.[^./]+$/, '') || 'result';
+}
+
+/**
+ * Called when the PC uploads a job's output: saves it into Drive if the job asked to. For
+ * transcribe and OCR the saved file is the text (.txt); for convert, the converted file.
+ * A key job saves only while the key still exists, is open, may add files and has a slot left.
+ */
+export async function saveJobResult(
+	db: D1Database,
+	bucket: R2Bucket,
+	jobId: string,
+	output: { bytes: ArrayBuffer; name: string; mime: string },
+	now: number
+): Promise<{ savedFileId: string; error: string } | null> {
+	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
+	if (!job || job.save_folder_id === null || job.saved_file_id) return null;
+	const fail = async (error: string) => {
+		await db.prepare('UPDATE studio_jobs SET save_error = ? WHERE id = ?').bind(error, jobId).run();
+		return { savedFileId: '', error };
+	};
+
+	const meta = summaryOf(job);
+	const asText = job.op === 'transcribe' || job.op === 'ocr';
+	const text = asText ? String(meta.transcript || '') : '';
+	const data = asText && text ? new TextEncoder().encode(text).buffer : output.bytes;
+	const name = asText && text ? `${stemOf(job.filename)}.txt` : output.name || `converted_${job.filename}`;
+	const mime = asText && text ? 'text/plain' : output.mime || 'application/octet-stream';
+	const size = data.byteLength;
+	let folderId = job.save_folder_id;
+	let ownerId = job.owner_id;
+	let key: KeyRow | null = null;
+
+	if (job.key_token) {
+		key = await db.prepare('SELECT * FROM drive_keys WHERE token = ?').bind(job.key_token).first<KeyRow>();
+		if (!key) return fail('The link was revoked before the result was ready');
+		ownerId = key.owner_id;
+		if (!key.can_add || (key.expires_at > 0 && key.expires_at <= now)) return fail('The link can no longer add files');
+		if (size > key.max_file_bytes) return fail('The result is bigger than the link allows');
+		const slot = await db
+			.prepare('UPDATE drive_keys SET files_used = files_used + 1 WHERE token = ? AND (max_files = 0 OR files_used < max_files)')
+			.bind(key.token)
+			.run();
+		if (!slot.meta.changes) return fail('The link has no files left');
+		folderId = key.target_id;
+	}
+	if (!ownerId) return fail('Unknown owner');
+	if (folderId) {
+		const f = await db.prepare('SELECT id FROM drive_folders WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(folderId, ownerId).first();
+		if (!f) folderId = '';
+	}
+
+	const fileId = `fil_${now.toString(36)}_${randomHex(5)}`;
+	const r2Key = `drive/${ownerId}/${fileId}`;
+	await bucket.put(r2Key, data, { httpMetadata: { contentType: mime } });
+	const via = key ? ` via link${key.label ? ` "${key.label}"` : ''}` : '';
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO drive_files
+				 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, ?, 'studio-api', 0, ?, ?)`
+			)
+			.bind(fileId, folderId || '', ownerId, name.slice(0, 180), mime, size, r2Key, `Made in Studio from ${job.filename}${via}`.slice(0, 500), now, now),
+		db.prepare('UPDATE studio_jobs SET saved_file_id = ?, save_error = ? WHERE id = ?').bind(fileId, '', jobId),
+		...(key
+			? [
+					db.prepare("INSERT OR REPLACE INTO drive_upload_files (file_id, token, edit_key_hash, created_at) VALUES (?, ?, '', ?)").bind(fileId, key.token, now),
+					db.prepare('UPDATE drive_keys SET bytes_uploaded = bytes_uploaded + ? WHERE token = ?').bind(size, key.token)
+				]
+			: [])
+	]);
+	if (key) await notifyUpload(db, fileId).catch(() => {});
+	return { savedFileId: fileId, error: '' };
+}
+
+/** Nightly: delete Studio job files and rows older than JOB_RETENTION_MS. */
+export async function purgeOldJobs(db: D1Database, bucket: { delete(keys: string | string[]): Promise<void> }, now: number): Promise<number> {
+	const old = await db
+		.prepare('SELECT id, input_r2_key, output_r2_key FROM studio_jobs WHERE created_at < ? LIMIT 500')
+		.bind(now - JOB_RETENTION_MS)
+		.all<{ id: string; input_r2_key: string; output_r2_key: string }>();
+	const rows = old.results || [];
+	if (!rows.length) return 0;
+	const keys = rows.flatMap((r) => [r.input_r2_key, r.output_r2_key]).filter(Boolean);
+	if (keys.length) await bucket.delete(keys);
+	await db.batch(rows.map((r) => db.prepare('DELETE FROM studio_jobs WHERE id = ?').bind(r.id)));
+	return rows.length;
+}

@@ -46,13 +46,14 @@
 	const isFile = target.type === 'file';
 	// svelte-ignore state_referenced_locally
 	const initial = startKey
-		? { view: startKey.can_view, add: !!startKey.can_add, edit: startKey.can_edit, del: startKey.can_delete }
+		? { view: startKey.can_view, add: !!startKey.can_add, edit: startKey.can_edit, del: startKey.can_delete, convert: !!startKey.can_convert }
 		: PRESETS[isFile && PRESETS[preset].perms.add ? 'view' : preset].perms;
 
 	let view = $state<Scope>(initial.view);
 	let add = $state(initial.add);
 	let edit = $state<Scope>(initial.edit);
 	let del = $state<Scope>(initial.del);
+	let convert = $state(initial.convert);
 	let maxFiles = $state<number>(startKey ? startKey.max_files : 5);
 	let maxMb = $state<number>(startKey?.max_file_bytes ? Math.round(startKey.max_file_bytes / (1024 * 1024)) : 100);
 	// svelte-ignore state_referenced_locally
@@ -75,13 +76,13 @@
 	const mode = $derived(chosenMode ?? (autoList && targetKeys.length > 0 ? 'list' : 'form'));
 	let editingKey = $state<KeyRow | null>(startKey);
 
-	const activePreset = $derived(matchPreset({ view, add, edit, del }, target.type));
-	const usesSize = $derived(add || edit !== 'none');
+	const activePreset = $derived(matchPreset({ view, add, edit, del, convert }, target.type));
+	const usesSize = $derived(add || edit !== 'none' || convert);
 	const targetName = $derived(
 		isFile ? target.name : folderId ? folders.find((f) => f.id === folderId)?.name || target.name || 'Folder' : 'My Drive'
 	);
 	const summary = $derived(
-		permSummary({ can_view: view, can_add: add ? 1 : 0, can_edit: edit, can_delete: del, max_files: maxFiles, max_file_bytes: maxMb * 1024 * 1024, files_used: 0 })
+		permSummary({ can_view: view, can_add: add ? 1 : 0, can_edit: edit, can_delete: del, can_convert: convert ? 1 : 0, max_files: maxFiles, max_file_bytes: maxMb * 1024 * 1024, files_used: 0 })
 	);
 
 	/** "Parent / Child" names so nested folders are told apart. */
@@ -107,6 +108,7 @@
 		add = d.add;
 		edit = d.edit;
 		del = d.del;
+		convert = d.convert;
 		if (!editingKey) windowHours = p === 'view' ? 0 : 24;
 	}
 
@@ -151,6 +153,7 @@
 				add,
 				edit,
 				delete: del,
+				convert,
 				max_files: maxFiles,
 				max_file_mb: maxMb,
 				window_hours: windowHours,
@@ -210,6 +213,7 @@
 		add = !!k.can_add;
 		edit = k.can_edit;
 		del = k.can_delete;
+		convert = !!k.can_convert;
 		maxFiles = k.max_files;
 		maxMb = k.max_file_bytes ? Math.round(k.max_file_bytes / (1024 * 1024)) : 100;
 		keepExpiry = true;
@@ -339,6 +343,16 @@
 				{/if}
 				{@render scopeRow('Edit', 'replace contents, rename', edit, (s) => (edit = s))}
 				{@render scopeRow('Delete', 'moves to your trash', del, (s) => (del = s))}
+				<div class="km-row">
+					<div class="km-row-label">
+						<span>Studio</span>
+						<em>convert, transcribe, OCR on your PC{add && !isFile ? '; can save results here' : ''}</em>
+					</div>
+					<div class="km-seg" role="radiogroup" aria-label="Studio">
+						<button type="button" role="radio" aria-checked={!convert} class:on={!convert} onclick={() => (convert = false)}>No</button>
+						<button type="button" role="radio" aria-checked={convert} class:on={convert} onclick={() => (convert = true)}>Yes</button>
+					</div>
+				</div>
 			</div>
 
 			{#if add}

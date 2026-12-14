@@ -8,6 +8,8 @@
  *   add     yes / no           upload new files into the folder (count cap, per-file size cap)
  *   edit    none | own | all   replace a file's contents (same size cap) or rename it
  *   delete  none | own | all   move a file to the owner's trash
+ *   convert yes / no           use Studio (/studio/api) on the owner's PC; results are saved
+ *                              into the folder only when the key can also add files
  * "own" means files added with this key (drive_upload_files), whoever holds the key.
  * "all" means every live file directly in the key's folder, or the key's file.
  *
@@ -42,6 +44,7 @@ export interface KeyRow {
 	can_add: number;
 	can_edit: Scope;
 	can_delete: Scope;
+	can_convert: number;
 	max_files: number;
 	max_file_bytes: number;
 	expires_at: number;
@@ -126,10 +129,11 @@ export interface KeyPermissions {
 	add: boolean;
 	edit: Scope;
 	delete: Scope;
+	convert: boolean;
 }
 
 export function permissionsOf(key: KeyRow): KeyPermissions {
-	return { view: key.can_view, add: !!key.can_add, edit: key.can_edit, delete: key.can_delete };
+	return { view: key.can_view, add: !!key.can_add, edit: key.can_edit, delete: key.can_delete, convert: !!key.can_convert };
 }
 
 export interface KeyOptions extends KeyPermissions {
@@ -157,6 +161,7 @@ export function parseKeyOptions(body: Record<string, unknown>): KeyOptions {
 	const edit = scopeOf(body.edit, 'edit');
 	const del = scopeOf(body.delete, 'delete');
 	let add = body.add === true || body.add === 1 || body.add === '1';
+	const convert = body.convert === true || body.convert === 1 || body.convert === '1';
 	if (targetType === 'file') {
 		if (add) throw new KeyError('A key for a single file can’t add files', 400);
 		if (view === 'own' || edit === 'own' || del === 'own') {
@@ -164,7 +169,7 @@ export function parseKeyOptions(body: Record<string, unknown>): KeyOptions {
 		}
 		add = false;
 	}
-	if (view === 'none' && !add && edit === 'none' && del === 'none') {
+	if (view === 'none' && !add && edit === 'none' && del === 'none' && !convert) {
 		throw new KeyError('Give the key at least one permission', 400);
 	}
 	const usesOwn = view === 'own' || edit === 'own' || del === 'own';
@@ -175,7 +180,7 @@ export function parseKeyOptions(body: Record<string, unknown>): KeyOptions {
 		throw new KeyError(`max_files must be 0 (unlimited) to ${MAX_FILES_CAP}`, 400);
 	}
 	let maxFileBytes = 0;
-	if (add || edit !== 'none') {
+	if (add || edit !== 'none' || convert) {
 		const mb = Number(body.max_file_mb);
 		maxFileBytes = Math.round(mb * MB);
 		if (!Number.isFinite(mb) || maxFileBytes < MIN_FILE_BYTES || maxFileBytes > MAX_FILE_BYTES_CAP) {
@@ -194,6 +199,7 @@ export function parseKeyOptions(body: Record<string, unknown>): KeyOptions {
 		add,
 		edit,
 		delete: del,
+		convert,
 		maxFiles,
 		maxFileBytes,
 		windowHours,
@@ -235,9 +241,9 @@ export async function createKey(db: D1Database, ownerId: string, opts: KeyOption
 	await db
 		.prepare(
 			`INSERT INTO drive_keys
-			 (token, owner_id, target_type, target_id, label, can_view, can_add, can_edit, can_delete,
+			 (token, owner_id, target_type, target_id, label, can_view, can_add, can_edit, can_delete, can_convert,
 			  max_files, max_file_bytes, expires_at, files_used, bytes_uploaded, download_count, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?)`
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?)`
 		)
 		.bind(
 			token,
@@ -249,6 +255,7 @@ export async function createKey(db: D1Database, ownerId: string, opts: KeyOption
 			opts.add ? 1 : 0,
 			opts.edit,
 			opts.delete,
+			opts.convert ? 1 : 0,
 			opts.maxFiles,
 			opts.maxFileBytes,
 			expiresAt,
@@ -267,11 +274,11 @@ export async function updateKey(db: D1Database, ownerId: string, token: string, 
 	const expiresAt = opts.keepExpiry ? key.expires_at : expiryFrom(opts, now);
 	await db
 		.prepare(
-			`UPDATE drive_keys SET label = ?, can_view = ?, can_add = ?, can_edit = ?, can_delete = ?,
+			`UPDATE drive_keys SET label = ?, can_view = ?, can_add = ?, can_edit = ?, can_delete = ?, can_convert = ?,
 			   max_files = ?, max_file_bytes = ?, expires_at = ?, updated_at = ?
 			 WHERE token = ? AND owner_id = ?`
 		)
-		.bind(opts.label, opts.view, opts.add ? 1 : 0, opts.edit, opts.delete, opts.maxFiles, opts.maxFileBytes, expiresAt, now, token, ownerId)
+		.bind(opts.label, opts.view, opts.add ? 1 : 0, opts.edit, opts.delete, opts.convert ? 1 : 0, opts.maxFiles, opts.maxFileBytes, expiresAt, now, token, ownerId)
 		.run();
 	return { token, expires_at: expiresAt };
 }
@@ -380,7 +387,7 @@ export async function getKey(db: D1Database, token: string): Promise<KeyRow> {
 	return key;
 }
 
-function assertOpen(key: KeyRow, now: number) {
+export function assertOpen(key: KeyRow, now: number) {
 	if (isExpired(key, now)) throw new KeyError('This link has expired', 410);
 }
 

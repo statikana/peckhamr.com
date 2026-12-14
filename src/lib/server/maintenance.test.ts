@@ -217,6 +217,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 			['prune_backups', true],
 			['purge_trash', true],
 			['stale_uploads', true],
+			['old_studio_jobs', true],
 			['stale_key_records', true],
 			['expired_auth', true]
 		]

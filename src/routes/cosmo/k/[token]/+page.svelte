@@ -9,7 +9,7 @@
 		target_type: 'folder' | 'file';
 		target_name: string;
 		target_ok: boolean;
-		permissions: { view: Scope; add: boolean; edit: Scope; delete: Scope };
+		permissions: { view: Scope; add: boolean; edit: Scope; delete: Scope; convert?: boolean };
 		status: 'active' | 'expired' | 'full';
 		max_files: number;
 		remaining: number | null;
@@ -70,7 +70,7 @@
 	let actionError = $state('');
 	let textPreview = $state('');
 
-	const perms = $derived(info?.permissions ?? { view: 'none' as Scope, add: false, edit: 'none' as Scope, delete: 'none' as Scope });
+	const perms = $derived(info?.permissions ?? { view: 'none' as Scope, add: false, edit: 'none' as Scope, delete: 'none' as Scope, convert: false });
 	const open = $derived(!!info && info.status !== 'expired' && (info.expires_at === 0 || info.expires_at > now));
 	const canAdd = $derived(open && perms.add && info?.target_ok !== false && (info?.remaining == null || info.remaining > 0));
 	const isFileKey = $derived(info?.target_type === 'file');
@@ -408,6 +408,7 @@
 						{#if perms.add || perms.edit !== 'none'}<span class="pill">Up to {fmtBytes(info.max_file_bytes)} each</span>{/if}
 						{#if perms.edit !== 'none'}<span class="pill">{perms.edit === 'all' ? 'Replace or rename any file' : 'Replace or rename what you add'}</span>{/if}
 						{#if perms.delete !== 'none'}<span class="pill">{perms.delete === 'all' ? 'Delete any file' : 'Delete what you add'}</span>{/if}
+						{#if perms.convert}<span class="pill">Studio: convert, transcribe, OCR</span>{/if}
 						<span class="pill" title={info.expires_at ? new Date(info.expires_at).toLocaleString() : ''}>
 							{info.expires_at ? `Open for ${timeLeft(info.expires_at - now)}` : 'No expiry'}
 						</span>
@@ -582,6 +583,17 @@
 								Rename or delete: POST <code>{`{"action":"rename","token":"${token}","file_id":…,"name":…}`}</code> or
 								<code>{`{"action":"delete",…}`}</code> to <code>{page.url.origin}{API}</code>.
 							</p>
+						{/if}
+						{#if perms.convert}
+							{@const studio = `${page.url.origin}/studio/api?key=${token}`}
+							<p>
+								Studio (runs on the owner's PC, up to {fmtBytes(info.max_file_bytes)}): send the file as the body with
+								<code>op=convert&format=…</code>, <code>op=transcribe</code> or <code>op=ocr</code>, then poll the
+								<code>status_url</code> it returns. Transcripts and OCR text come back as <code>job.text</code>.
+								{#if perms.add}Add <code>&save=1</code> to also put the result in this folder.{/if}
+							</p>
+							<pre><code>curl -T lecture.m4a "{studio}&op=transcribe&name=lecture.m4a{perms.add ? '&save=1' : ''}"</code></pre>
+							<p>What Studio accepts and whether the PC is on: <code>GET {studio}</code></p>
 						{/if}
 						{#if (perms.add || perms.edit !== 'none') && info.max_file_bytes > info.part_bytes}
 							<p>

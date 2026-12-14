@@ -2082,6 +2082,25 @@
 		<p class="intro-sub">
 			{pcGpuAllowed ? "Convert, trim, OCR and transcribe, in this browser or on my desktop's GPU when it's on." : 'Convert, trim, OCR and transcribe, right in this browser.'}
 		</p>
+			{#if cosmoOwner}
+			<details class="api-doc">
+				<summary>Use Studio from a script or AI agent</summary>
+				<p>
+					Send a file to <code>/studio/api</code> with an API token from Cosmo (Account, then API tokens). Jobs run on
+					the PC, so it has to be on. Up to 100 MB per request.
+				</p>
+				<pre><code>curl -T clip.mov -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=convert&name=clip.mov&format=mp4"
+curl -T lecture.m4a -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=transcribe&name=lecture.m4a&save=1"
+curl -T scan.jpg -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=ocr&name=scan.jpg"</code></pre>
+				<p>
+					Each returns a <code>status_url</code>; poll it until <code>status</code> is <code>converted</code>. Text from
+					transcribe and OCR is in <code>job.text</code>, the converted file at <code>job.download_url</code>.
+					<code>&save=1</code> also puts the result in Drive (<code>&folder_id=</code> to pick a folder). Studio settings go in
+					<code>&options=</code> as URL-encoded JSON. Links with the Studio permission work the same way with
+					<code>?key=</code> instead of a token.
+				</p>
+			</details>
+		{/if}
 	</section>
 
 	{#if pcGpuAllowed}
@@ -3365,6 +3384,33 @@
 	input[type='text'],
 	input[type='number'],
 	.input,
+	.api-doc {
+		margin-top: 0.6rem;
+		font-size: 0.8rem;
+		line-height: 1.5;
+		color: var(--mp-text-muted);
+	}
+	.api-doc summary {
+		cursor: pointer;
+		color: var(--mp-text);
+	}
+	.api-doc p {
+		margin: 0.45rem 0;
+	}
+	.api-doc code {
+		font-family: var(--mono-font);
+		font-size: 0.74rem;
+		word-break: break-all;
+	}
+	.api-doc pre {
+		margin: 0.4rem 0;
+		padding: 0.55rem 0.65rem;
+		border-radius: var(--r-sm);
+		background: var(--mp-bg);
+		border: 1px solid var(--mp-border);
+		white-space: pre-wrap;
+		word-break: break-all;
+	}
 	.transcript-box {
 		background: var(--mp-bg);
 		color: var(--mp-text);

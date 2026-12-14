@@ -12,6 +12,7 @@
  *                                                             against an empty database)
  */
 import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type MultipartBucket } from './driveKeys.ts';
+import { purgeOldJobs } from './studioApi.ts';
 
 export const DAY_MS = 24 * 3600 * 1000;
 export const TRASH_RETENTION_MS = 30 * DAY_MS;
@@ -267,6 +268,7 @@ export async function runMaintenance(env: MaintenanceEnv, now = Date.now()): Pro
 	if (results[0].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'DRIVE_BUCKET'), now));
 	await step('purge_trash', () => purgeTrash(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('stale_uploads', () => releaseAllStale(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
+	await step('old_studio_jobs', () => purgeOldJobs(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('stale_key_records', () => pruneKeyFiles(need(env.DRIVE_DB, 'DRIVE_DB')));
 	await step('expired_auth', () => cleanupAuth(need(env.AUTH_DB, 'AUTH_DB'), now));
 
