@@ -24,6 +24,7 @@
 	import CropOverlay from '../../lib/studio/CropOverlay.svelte';
 	import { defaultOutputFormat } from '../../lib/studio/defaultFormat';
 	import InfoTip from '../../lib/studio/InfoTip.svelte';
+	import SaveToNotes from '../../lib/studio/SaveToNotes.svelte';
 	import { AUDIO_HELP, PDF_HELP, PHOTO_HELP, VIDEO_HELP } from '../../lib/studio/controlHelp';
 	import { estimateEncodedSize, findQualityForSize, formatEstimate, type SizeEstimate } from '../../lib/studio/estimateSize';
 
@@ -500,6 +501,11 @@
 		const mime = ext === 'vtt' ? 'text/vtt' : ext === 'srt' ? 'application/x-subrip' : ext === 'md' ? 'text/markdown' : 'text/plain';
 		void saveToCosmo(key, new Blob([text], { type: mime }), `${stem}.${ext}`, `Text from ${src}`);
 	}
+
+	// ---- Transcript -> class note (owner only) ----
+	let notesFormOpen = $state(false);
+	/** Transcript text that was saved, with its note path; a new transcript gets a fresh button. */
+	let notesSaved = $state<{ text: string; path: string } | null>(null);
 
 	// Keyed by content so a new transcript doesn't inherit the previous one's "saved" state.
 	const textSaveKey = $derived.by(() => {
@@ -2829,9 +2835,29 @@
 								{cosmoSaving[txKey] ? 'saving…' : '→ cosmo'}
 							</button>
 						{/if}
+						{#if activeTranscript && !activeGuitarTab}
+							{#if notesSaved?.text === activeTranscript}
+								<a class="btn-xs accent-link" href={`${appUrl('notes', '/')}?note=${encodeURIComponent(notesSaved.path)}`}>in notes ↗</a>
+							{:else}
+								<button type="button" class="btn-xs" class:on={notesFormOpen} aria-expanded={notesFormOpen} onclick={() => (notesFormOpen = !notesFormOpen)}>
+									→ notes
+								</button>
+							{/if}
+						{/if}
 					{/if}
 				</div>
 			</div>
+			{#if notesFormOpen && cosmoOwner && activeTranscript && !activeGuitarTab && notesSaved?.text !== activeTranscript}
+				<SaveToNotes
+					text={activeTranscript}
+					sourceName={filesQueue[selectedIdx]?.name || 'transcript'}
+					onSaved={(path) => {
+						notesSaved = { text: activeTranscript, path };
+						notesFormOpen = false;
+					}}
+					onCancel={() => (notesFormOpen = false)}
+				/>
+			{/if}
 			<textarea class="transcript-box" readonly value={activeGuitarTab || activeTranscript}></textarea>
 		</section>
 	{/if}
@@ -3174,6 +3200,8 @@
 
 	.panel-head {
 		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
 		justify-content: space-between;
 		align-items: center;
 		font-weight: 600;
@@ -3409,6 +3437,7 @@
 	}
 
 	.btn-xs {
+		white-space: nowrap;
 		background: var(--mp-bg);
 		color: var(--mp-text-body);
 		border: 1px solid var(--mp-border);
