@@ -399,3 +399,12 @@ test('keys can only point at the owner’s own live folders and files', async ()
 	const map = await viewKeysByTarget(db, 'owner', NOW);
 	assert.equal(map.size, 0, 'upload keys are not view keys');
 });
+
+test('the old share and upload link tables are gone after migrations', async () => {
+	const db = createSqliteD1(':memory:');
+	applyMigrations(db, 'drive');
+	const t = await db
+		.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('drive_shares', 'drive_upload_links', 'drive_keys')")
+		.all<{ name: string }>();
+	assert.deepEqual(t.results.map((r) => r.name), ['drive_keys']);
+});
