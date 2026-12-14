@@ -7,7 +7,7 @@
 		label: string;
 		path: string;
 		hint: string;
-		category: 'Tools' | 'Site';
+		category: 'Tools' | 'Site' | 'Drive' | 'Notes';
 		keywords: string;
 		href?: string;
 		action?: () => void;
@@ -114,7 +114,7 @@
 		}
 	]);
 
-	const filtered = $derived.by(() => {
+	const toolMatches = $derived.by(() => {
 		const q = query.trim().toLowerCase();
 		if (!q) return items;
 		return items.filter(
@@ -124,6 +124,106 @@
 				item.hint.toLowerCase().includes(q) ||
 				item.keywords.includes(q)
 		);
+	});
+
+	// ---- Search inside Drive (owner only) and Notes, after the tool matches ----
+	let remote = $state<ToolItem[]>([]);
+	let searching = $state(false);
+	/** Turned off after the Drive API says this visitor isn't the owner. */
+	let driveAllowed = true;
+	let searchSeq = 0;
+
+	const filtered = $derived([...toolMatches, ...remote]);
+
+	function oneLine(text: string, max = 110): string {
+		const t = String(text || '').replace(/\s+/g, ' ').trim();
+		return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+	}
+
+	function fmtSize(bytes: number): string {
+		if (!bytes) return '';
+		const units = ['B', 'KB', 'MB', 'GB'];
+		let v = bytes;
+		let i = 0;
+		while (v >= 1024 && i < units.length - 1) {
+			v /= 1024;
+			i++;
+		}
+		return `${v < 10 && i ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+	}
+
+	async function searchDrive(q: string): Promise<ToolItem[]> {
+		if (!driveAllowed) return [];
+		try {
+			const res = await fetch(`/cosmo/api?action=list&q=${encodeURIComponent(q)}`, { credentials: 'same-origin' });
+			if (res.status === 401 || res.status === 403) {
+				driveAllowed = false;
+				return [];
+			}
+			if (!res.ok) return [];
+			const data = (await res.json()) as {
+				folders?: Array<{ id: string; name: string }>;
+				files?: Array<{ id: string; name: string; folder_id: string; size_bytes: number; match_snippet?: string; description?: string }>;
+			};
+			const folders = (data.folders || []).slice(0, 3).map<ToolItem>((f) => ({
+				id: `folder:${f.id}`,
+				label: f.name,
+				path: 'folder',
+				hint: 'Folder in Drive',
+				category: 'Drive',
+				keywords: '',
+				href: `${appUrl('cosmo', '/')}?folder=${encodeURIComponent(f.id)}`
+			}));
+			const files = (data.files || []).slice(0, 6).map<ToolItem>((f) => ({
+				id: `file:${f.id}`,
+				label: f.name,
+				path: fmtSize(f.size_bytes) || 'file',
+				hint: oneLine(f.match_snippet || f.description || '') || 'File in Drive',
+				category: 'Drive',
+				keywords: '',
+				href: `${appUrl('cosmo', '/')}?folder=${encodeURIComponent(f.folder_id || '')}&file=${encodeURIComponent(f.id)}`
+			}));
+			return [...folders, ...files];
+		} catch {
+			return [];
+		}
+	}
+
+	async function searchNotes(q: string): Promise<ToolItem[]> {
+		try {
+			const res = await fetch(`/notes/api?action=search&q=${encodeURIComponent(q)}`);
+			if (!res.ok) return [];
+			const data = (await res.json()) as { hits?: Array<{ path: string; course: string; title: string; snippet: string }> };
+			return (data.hits || []).slice(0, 5).map<ToolItem>((h) => ({
+				id: `note:${h.path}`,
+				label: h.title,
+				path: h.course,
+				hint: oneLine(h.snippet),
+				category: 'Notes',
+				keywords: '',
+				href: `${appUrl('notes', '/')}?note=${encodeURIComponent(h.path)}`
+			}));
+		} catch {
+			return [];
+		}
+	}
+
+	$effect(() => {
+		const q = query.trim();
+		const seq = ++searchSeq;
+		if (!open || q.length < 2) {
+			remote = [];
+			searching = false;
+			return;
+		}
+		searching = true;
+		const timer = setTimeout(async () => {
+			const [drive, notes] = await Promise.all([searchDrive(q), searchNotes(q)]);
+			if (seq !== searchSeq) return;
+			remote = [...drive, ...notes];
+			searching = false;
+		}, 220);
+		return () => clearTimeout(timer);
 	});
 
 	$effect(() => {
@@ -196,18 +296,21 @@
 					bind:this={inputEl}
 					type="search"
 					class="launcher-input"
-					placeholder="Jump to tool or page…"
+					placeholder="Jump to a tool, or search files and notes…"
 					bind:value={query}
-					aria-label="Filter tools"
+					aria-label="Search tools, files and notes"
 				/>
 				<button type="button" class="launcher-esc" onclick={closeLauncher}>ESC</button>
 			</div>
 
 			<div class="launcher-list" role="listbox">
 				{#if filtered.length === 0}
-					<div class="launcher-empty">No matching tools.</div>
+					<div class="launcher-empty">{searching ? 'Searching…' : 'No matches.'}</div>
 				{:else}
 					{#each filtered as item, idx (item.id)}
+						{#if (item.category === 'Drive' || item.category === 'Notes') && filtered[idx - 1]?.category !== item.category}
+							<div class="launcher-group">{item.category === 'Drive' ? 'In Drive' : 'In Notes'}</div>
+						{/if}
 						{#if item.href}
 							<a
 								href={item.href}
@@ -242,6 +345,9 @@
 							</button>
 						{/if}
 					{/each}
+					{#if searching && remote.length === 0}
+						<div class="launcher-group">Searching files and notes…</div>
+					{/if}
 				{/if}
 			</div>
 
@@ -320,6 +426,7 @@
 	.launcher-list {
 		max-height: min(52vh, 360px);
 		overflow-y: auto;
+		overflow-x: hidden;
 		padding: 0.35rem;
 		display: flex;
 		flex-direction: column;
@@ -333,7 +440,18 @@
 		color: var(--mp-text-muted);
 	}
 
+	.launcher-group {
+		padding: 0.55rem 0.65rem 0.2rem;
+		font-family: var(--ui-font);
+		font-size: 0.66rem;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--mp-text-faint);
+	}
+
 	.launcher-row {
+		box-sizing: border-box;
 		width: 100%;
 		display: flex;
 		align-items: center;
@@ -359,13 +477,18 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.12rem;
+		flex: 1 1 auto;
 		min-width: 0;
+		overflow: hidden;
 	}
 
 	.row-label {
 		font-size: 0.88rem;
 		font-weight: 600;
 		color: var(--mp-text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.row-hint {
