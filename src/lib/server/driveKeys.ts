@@ -1,7 +1,7 @@
 /**
  * driveKeys.ts: access keys for Cosmo (/cosmo/k/<token>), one kind of link with granular
- * permissions. They replace share links and upload links; old tokens were copied into
- * drive_keys (migration 0007) and are also imported on first use, so old URLs keep working.
+ * permissions. They replaced share links and upload links; those tokens were copied into
+ * drive_keys (migration 0007), so old /cosmo/s/ and /cosmo/u/ URLs keep working.
  *
  * A key points at a folder ('' = My Drive) or a single file and grants:
  *   view    none | own | all   list and download files
@@ -305,7 +305,7 @@ export async function listKeys(db: D1Database, ownerId: string, now: number) {
 
 /**
  * Deletes the key, aborts its unfinished uploads and forgets which files it added. Files stay in
- * the drive. Legacy rows with the same token go too, so the key can't be re-imported.
+ * the drive.
  */
 export async function revokeKey(db: D1Database, bucket: MultipartBucket | undefined, ownerId: string, token: string) {
 	const key = await db.prepare('SELECT token FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId).first();
@@ -319,18 +319,13 @@ export async function revokeKey(db: D1Database, bucket: MultipartBucket | undefi
 	await db.batch([
 		db.prepare('DELETE FROM drive_upload_pending WHERE token = ? AND owner_id = ?').bind(token, ownerId),
 		...(key ? [db.prepare('DELETE FROM drive_upload_files WHERE token = ?').bind(token)] : []),
-		db.prepare('DELETE FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId),
-		db.prepare('DELETE FROM drive_shares WHERE token = ? AND owner_id = ?').bind(token, ownerId),
-		db.prepare('DELETE FROM drive_upload_links WHERE token = ? AND owner_id = ?').bind(token, ownerId)
+		db.prepare('DELETE FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId)
 	]);
 }
 
 /** Removes every key pointing at a file or folder that is being deleted for good. */
 export function deleteKeysForTarget(db: D1Database, type: 'folder' | 'file', id: string): D1PreparedStatement[] {
-	return [
-		db.prepare('DELETE FROM drive_keys WHERE target_type = ? AND target_id = ?').bind(type, id),
-		db.prepare('DELETE FROM drive_shares WHERE target_type = ? AND target_id = ?').bind(type, id)
-	];
+	return [db.prepare('DELETE FROM drive_keys WHERE target_type = ? AND target_id = ?').bind(type, id)];
 }
 
 /** Active view-all key per target, for the drive's "Shared" markers. */
@@ -352,37 +347,9 @@ export async function viewKeysByTarget(db: D1Database, ownerId: string, now: num
 
 // ---------------------------------------------------------------- public side
 
-/** Copies a share link or upload link created before keys existed (or during the migration). */
-async function importLegacy(db: D1Database, token: string) {
-	await db.batch([
-		db
-			.prepare(
-				`INSERT OR IGNORE INTO drive_keys
-				 (token, owner_id, target_type, target_id, label, can_view, expires_at, download_count, created_at, updated_at)
-				 SELECT token, owner_id, target_type, target_id, COALESCE(label, ''), 'all', expires_at, download_count, created_at, created_at
-				 FROM drive_shares WHERE token = ?`
-			)
-			.bind(token),
-		db
-			.prepare(
-				`INSERT OR IGNORE INTO drive_keys
-				 (token, owner_id, target_type, target_id, label, can_view, can_add, can_edit, can_delete,
-				  max_files, max_file_bytes, expires_at, files_used, bytes_uploaded, created_at, updated_at)
-				 SELECT token, owner_id, 'folder', folder_id, label, 'none', 1, 'own', 'own',
-				        max_files, max_file_bytes, expires_at, files_used, bytes_uploaded, created_at, created_at
-				 FROM drive_upload_links WHERE token = ?`
-			)
-			.bind(token)
-	]);
-}
-
 export async function getKey(db: D1Database, token: string): Promise<KeyRow> {
 	if (!/^[0-9a-f]{16,64}$/.test(token)) throw new KeyError('Link not found', 404);
-	let key = await db.prepare('SELECT * FROM drive_keys WHERE token = ?').bind(token).first<KeyRow>();
-	if (!key) {
-		await importLegacy(db, token);
-		key = await db.prepare('SELECT * FROM drive_keys WHERE token = ?').bind(token).first<KeyRow>();
-	}
+	const key = await db.prepare('SELECT * FROM drive_keys WHERE token = ?').bind(token).first<KeyRow>();
 	if (!key) throw new KeyError('Link not found', 404);
 	return key;
 }

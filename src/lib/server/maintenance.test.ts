@@ -153,7 +153,7 @@ test('trash purge deletes only items trashed over 30 days ago', async () => {
 	await addFile(db, 'liveFile', '', 0);
 	for (const id of ['oldFile', 'restoredFile', 'recentFile', 'liveFile']) objects.set(`drive/owner/${id}`, 'x');
 	await db
-		.prepare("INSERT INTO drive_shares (token, target_type, target_id, owner_id, created_at) VALUES ('s1', 'file', 'oldFile', 'owner', 1)")
+		.prepare("INSERT INTO drive_keys (token, owner_id, target_type, target_id, can_view, created_at) VALUES ('s1', 'owner', 'file', 'oldFile', 'all', 1)")
 		.run();
 
 	const res = await purgeTrash(db, bucket, now, 1); // batch of 1 exercises the loop
@@ -168,7 +168,7 @@ test('trash purge deletes only items trashed over 30 days ago', async () => {
 	]);
 	const folders = await db.prepare('SELECT id, parent_id FROM drive_folders').all();
 	assert.deepEqual(folders.results, [{ id: 'restoredChild', parent_id: '' }]);
-	assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM drive_shares').first<{ n: number }>())?.n, 0);
+	assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM drive_keys').first<{ n: number }>())?.n, 0, 'links to purged items go too');
 });
 
 test('expired auth rows are removed, live ones kept', async () => {

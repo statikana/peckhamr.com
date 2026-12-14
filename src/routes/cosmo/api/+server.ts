@@ -836,7 +836,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await db.batch([
 			db.prepare('DELETE FROM drive_files WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
 			db.prepare("DELETE FROM drive_keys WHERE owner_id = ? AND target_type = 'folder' AND target_id IN (SELECT id FROM drive_folders WHERE owner_id = ? AND trashed_at > 0)").bind(ownerId, ownerId),
-			db.prepare("DELETE FROM drive_shares WHERE owner_id = ? AND target_type = 'folder' AND target_id IN (SELECT id FROM drive_folders WHERE owner_id = ? AND trashed_at > 0)").bind(ownerId, ownerId),
 			db.prepare('DELETE FROM drive_folders WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
 			db.prepare('DELETE FROM drive_file_text WHERE owner_id = ? AND file_id NOT IN (SELECT id FROM drive_files WHERE owner_id = ?)').bind(ownerId, ownerId)
 		]);
