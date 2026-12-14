@@ -21,6 +21,7 @@ Configured on `peckhamr.com` in [`wrangler.toml`](wrangler.toml) and [`src/lib/a
 | `peckhamr.com/notes` | `/notes` | Notes app & sync API |
 | `peckhamr.com/studio` | `/studio` | Studio: media conversion, OCR, transcription (`/media` redirects here) |
 | `peckhamr.com/tex` | `/tex` | LaTeX editor: live preview (KaTeX) and PDF builds on the rig runner (`~/statikana/rig-runner`) |
+| `peckhamr.com/keys` | `/keys` | All access keys: Cosmo share/upload links and Studio / TeX API keys |
 | `peckhamr.com/convert` | `/convert` | Conversion utilities |
 | `peckhamr.com/terminal` | `/terminal` | Full-screen interactive terminal (`src/Terminal.svelte`, sanitized with DOMPurify) |
 | `peckhamr.com/courses` | `/courses` | Interactive UMich multi-major & custom course plan Mermaid flowchart builder (`umflow`) |

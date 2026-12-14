@@ -1,6 +1,6 @@
 <script lang="ts">
 	import QRCode from 'qrcode';
-	import { PRESETS, keyKind, keyUrl, matchPreset, permSummary, type KeyRow, type KeyTarget, type Preset, type Scope } from './keys';
+	import { PRESETS, keyKind, keyUrl, matchPreset, permSummary, type KeyRow, type KeyTarget, type Preset, type PresetGroup, type Scope } from './keys';
 
 	interface FolderRef {
 		id: string;
@@ -15,6 +15,8 @@
 		/** Let the owner pick a different folder (the generic "new link" entry points). */
 		pickFolder?: boolean;
 		preset?: Preset;
+		/** Quick setups to offer: file links (default) or tool keys (Studio / TeX API). */
+		presetGroup?: PresetGroup;
 		/** Every key the owner has; the dialog lists the ones for this target. */
 		keys: KeyRow[];
 		/** Open straight into editing this key. */
@@ -25,7 +27,7 @@
 		toast: (msg: string, kind?: 'ok' | 'err' | 'info') => void;
 	}
 
-	let { folders, target, pickFolder = false, preset = 'view', keys, editing = null, onClose, onChanged, toast }: Props = $props();
+	let { folders, target, pickFolder = false, preset = 'view', presetGroup = 'files', keys, editing = null, onClose, onChanged, toast }: Props = $props();
 
 	const FILE_COUNTS = [1, 2, 5, 10, 25, 100, 0] as const; // 0 = unlimited
 	const WINDOWS = [
@@ -54,11 +56,12 @@
 	let edit = $state<Scope>(initial.edit);
 	let del = $state<Scope>(initial.del);
 	let convert = $state(initial.convert);
-	let tex = $state('tex' in initial ? !!(initial as { tex?: boolean }).tex : false);
+	let tex = $state(initial.tex);
 	let maxFiles = $state<number>(startKey ? startKey.max_files : 5);
 	let maxMb = $state<number>(startKey?.max_file_bytes ? Math.round(startKey.max_file_bytes / (1024 * 1024)) : 100);
 	// svelte-ignore state_referenced_locally
-	let windowHours = $state<number>(startKey ? 0 : preset === 'view' ? 0 : 24);
+	// Share links and API keys default to no expiry; upload links to a day.
+	let windowHours = $state<number>(startKey ? 0 : preset === 'view' || PRESETS[preset].group === 'tools' ? 0 : 24);
 	let keepExpiry = $state(!!startKey);
 	let label = $state(startKey?.label ?? '');
 	let busy = $state(false);
@@ -77,7 +80,7 @@
 	const mode = $derived(chosenMode ?? (autoList && targetKeys.length > 0 ? 'list' : 'form'));
 	let editingKey = $state<KeyRow | null>(startKey);
 
-	const activePreset = $derived(tex ? null : matchPreset({ view, add, edit, del, convert }, target.type));
+	const activePreset = $derived(matchPreset({ view, add, edit, del, convert, tex }, target.type));
 	const usesSize = $derived(add || edit !== 'none' || convert || tex);
 	const targetName = $derived(
 		isFile ? target.name : folderId ? folders.find((f) => f.id === folderId)?.name || target.name || 'Folder' : 'My Drive'
@@ -110,8 +113,8 @@
 		edit = d.edit;
 		del = d.del;
 		convert = d.convert;
-		tex = false;
-		if (!editingKey) windowHours = p === 'view' ? 0 : 24;
+		tex = d.tex;
+		if (!editingKey) windowHours = p === 'view' || PRESETS[p].group === 'tools' ? 0 : 24;
 	}
 
 	function setAdd(on: boolean) {
@@ -259,7 +262,7 @@
 	<div class="km-dialog" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="km-title" tabindex="-1">
 		<div class="km-head">
 			<h3 id="km-title">
-				{#if mode === 'form' && editingKey}Edit link{:else if mode === 'done'}Link ready{:else}Links for “{targetName}”{/if}
+				{#if mode === 'form' && editingKey}Edit {presetGroup === 'tools' ? 'key' : 'link'}{:else if mode === 'done'}{presetGroup === 'tools' ? 'Key' : 'Link'} ready{:else if presetGroup === 'tools'}New API key{:else}Links for “{targetName}”{/if}
 			</h3>
 			<p>Anyone with a link can do what it allows, without signing in.</p>
 		</div>
@@ -308,9 +311,9 @@
 				<button type="button" class="km-btn primary" onclick={onClose}>Done</button>
 			</div>
 		{:else}
-			{#if pickFolder && !editingKey}
+			{#if pickFolder && !editingKey && (presetGroup === 'files' || add)}
 				<label class="km-field">
-					<span>Folder</span>
+					<span>{presetGroup === 'tools' ? 'Save results into' : 'Folder'}</span>
 					<select bind:value={folderId}>
 						<option value="">My Drive</option>
 						{#each folderOptions as f (f.id)}
@@ -322,7 +325,7 @@
 
 			<div class="km-presets" role="group" aria-label="Quick setups">
 				{#each Object.entries(PRESETS) as [name, p] (name)}
-					{#if !(isFile && p.perms.add)}
+					{#if p.group === presetGroup && !(isFile && p.perms.add)}
 						<button type="button" class="km-preset" class:on={activePreset === name} onclick={() => applyPreset(name as Preset)}>
 							<strong>{p.label}</strong>
 							<span>{p.hint}</span>
@@ -412,8 +415,8 @@
 			</div>
 
 			<label class="km-field">
-				<span>Title shown on the page <em>(optional)</em></span>
-				<input type="text" bind:value={label} maxlength="100" placeholder="e.g. Trip photos" />
+				<span>{presetGroup === 'tools' ? 'Name' : 'Title shown on the page'} <em>(optional)</em></span>
+				<input type="text" bind:value={label} maxlength="100" placeholder={presetGroup === 'tools' ? 'e.g. Duet TeX' : 'e.g. Trip photos'} />
 			</label>
 
 			<p class="km-note">{summary || 'Pick at least one permission.'}{usesSize ? '' : ''}</p>
@@ -428,7 +431,7 @@
 					{editingKey || targetKeys.length ? 'Back' : 'Cancel'}
 				</button>
 				<button type="button" class="km-btn primary" onclick={save} disabled={busy || !summary}>
-					{busy ? 'Saving…' : editingKey ? 'Save changes' : 'Create link'}
+					{busy ? 'Saving…' : editingKey ? 'Save changes' : presetGroup === 'tools' ? 'Create key' : 'Create link'}
 				</button>
 			</div>
 		{/if}

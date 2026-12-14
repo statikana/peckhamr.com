@@ -34,7 +34,10 @@ export interface KeyTarget {
 	name: string;
 }
 
-export type Preset = 'view' | 'upload' | 'upload_view' | 'collab';
+export type Preset = 'view' | 'upload' | 'upload_view' | 'collab' | 'tex_api' | 'studio_api';
+
+/** Which quick setups a dialog offers: file links (Cosmo), tool keys (Studio / TeX API), or both. */
+export type PresetGroup = 'files' | 'tools';
 
 export interface PermState {
 	view: Scope;
@@ -42,20 +45,25 @@ export interface PermState {
 	edit: Scope;
 	del: Scope;
 	convert: boolean;
+	tex: boolean;
 }
 
-export const PRESETS: Record<Preset, { label: string; hint: string; perms: PermState }> = {
-	view: { label: 'View', hint: 'See and download', perms: { view: 'all', add: false, edit: 'none', del: 'none', convert: false } },
-	upload: { label: 'Upload', hint: 'Send files, fix their own', perms: { view: 'none', add: true, edit: 'own', del: 'own', convert: false } },
-	upload_view: { label: 'Upload + see own', hint: 'Send files and see what was sent', perms: { view: 'own', add: true, edit: 'own', del: 'own', convert: false } },
-	collab: { label: 'Full access', hint: 'View, add, edit and delete anything', perms: { view: 'all', add: true, edit: 'all', del: 'all', convert: false } }
+const NO_FILES = { view: 'none', add: false, edit: 'none', del: 'none' } as const;
+
+export const PRESETS: Record<Preset, { label: string; hint: string; group: PresetGroup; perms: PermState }> = {
+	view: { label: 'View', hint: 'See and download', group: 'files', perms: { view: 'all', add: false, edit: 'none', del: 'none', convert: false, tex: false } },
+	upload: { label: 'Upload', hint: 'Send files, fix their own', group: 'files', perms: { view: 'none', add: true, edit: 'own', del: 'own', convert: false, tex: false } },
+	upload_view: { label: 'Upload + see own', hint: 'Send files and see what was sent', group: 'files', perms: { view: 'own', add: true, edit: 'own', del: 'own', convert: false, tex: false } },
+	collab: { label: 'Full access', hint: 'View, add, edit and delete anything', group: 'files', perms: { view: 'all', add: true, edit: 'all', del: 'all', convert: false, tex: false } },
+	tex_api: { label: 'TeX API', hint: 'Compile .tex / .zip to PDF on the rig', group: 'tools', perms: { ...NO_FILES, convert: false, tex: true } },
+	studio_api: { label: 'Studio API', hint: 'Convert, transcribe, OCR, and TeX', group: 'tools', perms: { ...NO_FILES, convert: true, tex: true } }
 };
 
 export function matchPreset(p: PermState, type: 'folder' | 'file'): Preset | null {
 	for (const [name, def] of Object.entries(PRESETS) as Array<[Preset, (typeof PRESETS)[Preset]]>) {
 		if (type === 'file' && def.perms.add) continue;
 		const d = def.perms;
-		if (d.view === p.view && d.add === p.add && d.edit === p.edit && d.del === p.del && d.convert === p.convert) return name;
+		if (d.view === p.view && d.add === p.add && d.edit === p.edit && d.del === p.del && d.convert === p.convert && d.tex === p.tex) return name;
 	}
 	return null;
 }
@@ -96,4 +104,10 @@ export function keyKind(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'c
 	if (k.can_add && k.can_view === 'none' && !tools) return 'IN';
 	if (k.can_view !== 'none' && !k.can_add && k.can_edit === 'none' && k.can_delete === 'none' && !tools) return 'VIEW';
 	return 'KEY';
+}
+
+/** Tool keys (Studio / TeX API) versus links for files in Cosmo, for grouping on /keys. */
+export function isToolKey(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete'> & { can_convert?: number; can_tex?: number }): boolean {
+	const files = k.can_view !== 'none' || !!k.can_add || k.can_edit !== 'none' || k.can_delete !== 'none';
+	return !files && (!!k.can_convert || !!k.can_tex);
 }

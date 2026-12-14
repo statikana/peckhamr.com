@@ -1,4 +1,4 @@
-export const APPS = ['magic', 'cosmo', 'notes', 'studio', 'convert', 'terminal', 'courses', 'tex'] as const;
+export const APPS = ['magic', 'cosmo', 'notes', 'studio', 'convert', 'terminal', 'courses', 'tex', 'keys'] as const;
 
 /** Apps that moved: old path segment -> current app. Old links get a permanent redirect. */
 export const RENAMED_APPS: Readonly<Record<string, AppName>> = { media: 'studio' };

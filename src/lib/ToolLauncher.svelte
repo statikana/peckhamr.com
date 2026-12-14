@@ -74,6 +74,15 @@
 			href: appUrl('tex', '/')
 		},
 		{
+			id: 'keys',
+			label: 'Keys',
+			path: '/keys',
+			hint: 'Cosmo links and Studio / TeX API keys in one place',
+			category: 'Tools',
+			keywords: 'keys links share upload api key token access permissions tex studio',
+			href: appUrl('keys', '/')
+		},
+		{
 			id: 'magic',
 			label: 'MTG Commander Arena',
 			path: '/magic',

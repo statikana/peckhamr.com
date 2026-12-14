@@ -1067,7 +1067,7 @@
 							<strong>upload link</strong> to let people send you files. Each link can view, add, edit or delete.
 						</div>
 					{:else}
-						<div class="section-label keep">Links</div>
+						<div class="section-label keep">Links <a class="keys-link" href="/keys/">All keys, including API keys →</a></div>
 						<div class="table-list shares-rows">
 							{#each keysList as k (k.token)}
 								<div class="list-row" class:dim={k.status !== 'active'}>
@@ -2194,6 +2194,14 @@
 		background: var(--mp-btn-bg);
 		color: var(--mp-btn-fg);
 		font-weight: 700;
+	}
+	.keys-link {
+		margin-left: 0.6rem;
+		font-weight: 500;
+		text-transform: none;
+		letter-spacing: 0;
+		color: var(--mp-accent);
+		text-decoration: none;
 	}
 	.section-label {
 		font-family: var(--ui-font);
