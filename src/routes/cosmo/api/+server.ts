@@ -1,15 +1,21 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
+import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
-	UploadLinkError,
-	createUploadLink,
-	listUploadLinks,
-	parseLinkOptions,
-	revokeUploadLink,
+	KeyError,
+	createKey,
+	deleteKeysForTarget,
+	fileForDownload,
+	getKey,
+	listKeys,
+	parseKeyOptions,
+	revokeKey,
+	updateKey,
+	viewKeysByTarget,
 	type MultipartBucket
-} from '../../../lib/server/uploadLinks.ts';
+} from '../../../lib/server/driveKeys.ts';
 import {
 	API_CORS_HEADERS,
 	getDriveBucket,
@@ -69,68 +75,6 @@ function sanitizeName(raw: string, fallback = 'Untitled'): string {
 		.trim()
 		.slice(0, 180);
 	return clean || fallback;
-}
-
-function parseRangeHeader(rangeHeader: string | null, totalSize: number): { offset: number; length: number; end: number } | null {
-	if (!rangeHeader || totalSize <= 0) return null;
-	const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
-	if (!m) return null;
-	let start = m[1] ? Number(m[1]) : 0;
-	let end = m[2] ? Number(m[2]) : totalSize - 1;
-	if (!m[1] && m[2]) {
-		const suffix = Number(m[2]);
-		start = Math.max(0, totalSize - suffix);
-		end = totalSize - 1;
-	}
-	if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
-		return null;
-	}
-	end = Math.min(end, totalSize - 1);
-	return { offset: start, length: end - start + 1, end };
-}
-
-async function streamR2File(
-	bucket: R2Bucket,
-	r2Key: string,
-	filename: string,
-	mimeType: string,
-	request: Request,
-	asAttachment: boolean
-): Promise<Response> {
-	const head = await bucket.head(r2Key);
-	if (!head) {
-		return jsonResponse({ ok: false, error: 'File object missing in storage' }, 404);
-	}
-	const totalSize = head.size;
-	const range = parseRangeHeader(request.headers.get('range'), totalSize);
-
-	const obj = range
-		? await bucket.get(r2Key, { range: { offset: range.offset, length: range.length } })
-		: await bucket.get(r2Key);
-
-	if (!obj) {
-		return jsonResponse({ ok: false, error: 'File object missing in storage' }, 404);
-	}
-
-	const disp = asAttachment ? 'attachment' : 'inline';
-	const encoded = encodeURIComponent(filename);
-	const headers = new Headers({
-		'Content-Type': mimeType || obj.httpMetadata?.contentType || 'application/octet-stream',
-		'Content-Disposition': `${disp}; filename="${filename.replace(/"/g, '')}"; filename*=UTF-8''${encoded}`,
-		'Accept-Ranges': 'bytes',
-		'Cache-Control': 'private, max-age=300',
-		ETag: obj.httpEtag,
-		...API_CORS_HEADERS
-	});
-
-	if (range) {
-		headers.set('Content-Range', `bytes ${range.offset}-${range.end}/${totalSize}`);
-		headers.set('Content-Length', String(range.length));
-		return new Response(obj.body, { status: 206, headers });
-	}
-
-	headers.set('Content-Length', String(totalSize));
-	return new Response(obj.body, { status: 200, headers });
 }
 
 async function buildBreadcrumbs(
@@ -251,111 +195,18 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return jsonResponse({ ok: true, now, device });
 	}
 
-	// ---- Public 1-click Share Link lookup (/cosmo/s/<token>) ----
-	if (action === 'share_info') {
-		const token = (url.searchParams.get('token') || '').trim();
-		const share = await db
-			.prepare('SELECT * FROM drive_shares WHERE token = ?')
-			.bind(token)
-			.first<Record<string, unknown>>();
-		if (!share) return jsonResponse({ ok: false, error: 'Share link not found' }, 404);
-		const expiresAt = Number(share.expires_at || 0);
-		if (expiresAt > 0 && expiresAt < now) {
-			return jsonResponse({ ok: false, error: 'This share link has expired' }, 410);
-		}
-
-		const targetType = String(share.target_type);
-		const targetId = String(share.target_id);
-		if (targetType === 'file') {
-			const file = await db
-				.prepare(
-					'SELECT id, name, mime_type, size_bytes, description, created_at, updated_at FROM drive_files WHERE id = ? AND trashed_at = 0'
-				)
-				.bind(targetId)
-				.first<Record<string, unknown>>();
-			if (!file) return jsonResponse({ ok: false, error: 'Shared file is no longer available' }, 404);
-			return jsonResponse({
-				ok: true,
-				share: {
-					token,
-					target_type: 'file',
-					label: share.label || '',
-					expires_at: expiresAt,
-					download_count: Number(share.download_count || 0),
-					created_at: Number(share.created_at || 0)
-				},
-				file
-			});
-		}
-
-		const folder = await db
-			.prepare('SELECT id, name, created_at, updated_at FROM drive_folders WHERE id = ? AND trashed_at = 0')
-			.bind(targetId)
-			.first<Record<string, unknown>>();
-		if (!folder) return jsonResponse({ ok: false, error: 'Shared folder is no longer available' }, 404);
-
-		const filesRes = await db
-			.prepare(
-				'SELECT id, name, mime_type, size_bytes, description, created_at, updated_at FROM drive_files WHERE folder_id = ? AND trashed_at = 0 ORDER BY name ASC'
-			)
-			.bind(targetId)
-			.all();
-
-		return jsonResponse({
-			ok: true,
-			share: {
-				token,
-				target_type: 'folder',
-				label: share.label || '',
-				expires_at: expiresAt,
-				download_count: Number(share.download_count || 0),
-				created_at: Number(share.created_at || 0)
-			},
-			folder,
-			files: filesRes.results || []
-		});
-	}
-
-	// ---- Public Share Link binary stream ----
+	// ---- Old share-link download URLs (/cosmo/api?action=share_download&token=…): served via keys ----
 	if (action === 'share_download') {
 		const bucket = getDriveBucket(platform);
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
-		const token = (url.searchParams.get('token') || '').trim();
-		const asAttach = url.searchParams.get('download') === '1';
-		const share = await db
-			.prepare('SELECT * FROM drive_shares WHERE token = ?')
-			.bind(token)
-			.first<Record<string, unknown>>();
-		if (!share) return jsonResponse({ ok: false, error: 'Share link not found' }, 404);
-		const expiresAt = Number(share.expires_at || 0);
-		if (expiresAt > 0 && expiresAt < now) {
-			return jsonResponse({ ok: false, error: 'This share link has expired' }, 410);
+		try {
+			const key = await getKey(db, (url.searchParams.get('token') || '').trim());
+			const f = await fileForDownload(db, key, (url.searchParams.get('file_id') || '').trim(), now);
+			return await streamR2File(bucket, f.r2_key, f.name, f.mime_type, request, url.searchParams.get('download') === '1');
+		} catch (err) {
+			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
+			throw err;
 		}
-
-		let fileRow: { id: string; name: string; mime_type: string; r2_key: string } | null = null;
-		if (share.target_type === 'file') {
-			fileRow = await db
-				.prepare('SELECT id, name, mime_type, r2_key FROM drive_files WHERE id = ? AND trashed_at = 0')
-				.bind(String(share.target_id))
-				.first();
-		} else {
-			const fileId = (url.searchParams.get('file_id') || '').trim();
-			if (!fileId) return jsonResponse({ ok: false, error: 'file_id required for folder share' }, 400);
-			fileRow = await db
-				.prepare(
-					'SELECT id, name, mime_type, r2_key FROM drive_files WHERE id = ? AND folder_id = ? AND trashed_at = 0'
-				)
-				.bind(fileId, String(share.target_id))
-				.first();
-		}
-		if (!fileRow) return jsonResponse({ ok: false, error: 'Shared file not found' }, 404);
-
-		db.prepare('UPDATE drive_shares SET download_count = download_count + 1 WHERE token = ?')
-			.bind(token)
-			.run()
-			.catch(() => {});
-
-		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
 	}
 
 	// ---- Public Studio GPU job poll & download (scoped by unguessable job ID) ----
@@ -417,13 +268,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
 	}
 
-	if (action === 'shares') {
-		const res = await db
-			.prepare('SELECT * FROM drive_shares WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100')
-			.bind(ownerId)
-			.all();
-		const uploadLinks = await listUploadLinks(db, ownerId, now);
-		return jsonResponse({ ok: true, shares: res.results || [], upload_links: uploadLinks });
+	if (action === 'shares' || action === 'keys') {
+		return jsonResponse({ ok: true, keys: await listKeys(db, ownerId, now) });
 	}
 
 	// Files with no extracted text yet; the client decides which ones it can index.
@@ -559,17 +405,14 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		files = fiRes.results || [];
 	}
 
-	const [allFoldersRes, shareRes, statsRow, trashRow, dev] = await Promise.all([
+	const [allFoldersRes, activeShareByTarget, statsRow, trashRow, dev] = await Promise.all([
 		db
 			.prepare(
 				'SELECT id, parent_id, name, color FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 ORDER BY LOWER(name) ASC'
 			)
 			.bind(ownerId)
 			.all<{ id: string; parent_id: string; name: string; color: string }>(),
-		db
-			.prepare('SELECT token, target_type, target_id, expires_at FROM drive_shares WHERE owner_id = ?')
-			.bind(ownerId)
-			.all<{ token: string; target_type: string; target_id: string; expires_at: number }>(),
+		viewKeysByTarget(db, ownerId, now),
 		db
 			.prepare(
 				'SELECT COALESCE(SUM(size_bytes), 0) AS used_bytes, COUNT(*) AS file_count FROM drive_files WHERE owner_id = ? AND trashed_at = 0'
@@ -582,13 +425,6 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			.first<{ cnt: number }>(),
 		getDeviceState(db)
 	]);
-
-	const activeShareByTarget = new Map<string, string>();
-	for (const s of shareRes.results || []) {
-		if (s.expires_at === 0 || s.expires_at > now) {
-			activeShareByTarget.set(`${s.target_type}:${s.target_id}`, s.token);
-		}
-	}
 
 	const enrichedFolders = folders.map((f) => ({
 		...f,
@@ -952,11 +788,11 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 					.all<{ id: string; r2_key: string }>();
 				for (const f of fRes.results || []) {
 					if (bucket && f.r2_key) await bucket.delete(f.r2_key).catch(() => {});
-					await db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(f.id).run();
+					await db.batch(deleteKeysForTarget(db, 'file', f.id));
 				}
 				await db.batch([
 					db.prepare('DELETE FROM drive_files WHERE folder_id = ? AND owner_id = ?').bind(fid, ownerId),
-					db.prepare("DELETE FROM drive_shares WHERE target_type = 'folder' AND target_id = ?").bind(fid),
+					...deleteKeysForTarget(db, 'folder', fid),
 					db.prepare('DELETE FROM drive_folders WHERE id = ? AND owner_id = ?').bind(fid, ownerId),
 					db.prepare('DELETE FROM drive_file_text WHERE owner_id = ? AND file_id NOT IN (SELECT id FROM drive_files WHERE owner_id = ?)').bind(ownerId, ownerId)
 				]);
@@ -968,7 +804,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				.first<{ r2_key: string }>();
 			if (bucket && row?.r2_key) await bucket.delete(row.r2_key).catch(() => {});
 			await db.batch([
-				db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(id),
+				...deleteKeysForTarget(db, 'file', id),
 				db.prepare('DELETE FROM drive_files WHERE id = ? AND owner_id = ?').bind(id, ownerId),
 				db.prepare('DELETE FROM drive_file_text WHERE file_id = ? AND owner_id = ?').bind(id, ownerId)
 			]);
@@ -984,70 +820,72 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			.all<{ id: string; r2_key: string }>();
 		for (const f of trashedFiles.results || []) {
 			if (bucket && f.r2_key) await bucket.delete(f.r2_key).catch(() => {});
-			await db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(f.id).run();
+			await db.batch(deleteKeysForTarget(db, 'file', f.id));
 		}
 		await db.batch([
 			db.prepare('DELETE FROM drive_files WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
+			db.prepare("DELETE FROM drive_keys WHERE owner_id = ? AND target_type = 'folder' AND target_id IN (SELECT id FROM drive_folders WHERE owner_id = ? AND trashed_at > 0)").bind(ownerId, ownerId),
+			db.prepare("DELETE FROM drive_shares WHERE owner_id = ? AND target_type = 'folder' AND target_id IN (SELECT id FROM drive_folders WHERE owner_id = ? AND trashed_at > 0)").bind(ownerId, ownerId),
 			db.prepare('DELETE FROM drive_folders WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
 			db.prepare('DELETE FROM drive_file_text WHERE owner_id = ? AND file_id NOT IN (SELECT id FROM drive_files WHERE owner_id = ?)').bind(ownerId, ownerId)
 		]);
 		return jsonResponse({ ok: true, emptied: (trashedFiles.results || []).length });
 	}
 
-	// ---- 1-Click Share Links ----
+	// ---- Access keys (/cosmo/k/<token>): links with view / add / edit / delete permissions ----
+	const keyBucket = () => getDriveBucket(platform) as unknown as MultipartBucket | undefined;
+	const keyFail = (err: unknown) => {
+		if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
+		throw err;
+	};
+
+	if (action === 'create_key') {
+		try {
+			return jsonResponse({ ok: true, ...(await createKey(db, ownerId, parseKeyOptions(body), now)) });
+		} catch (err) {
+			return keyFail(err);
+		}
+	}
+
+	if (action === 'update_key') {
+		try {
+			return jsonResponse({ ok: true, ...(await updateKey(db, ownerId, String(body.token || '').trim(), parseKeyOptions(body), now)) });
+		} catch (err) {
+			return keyFail(err);
+		}
+	}
+
+	if (action === 'revoke_key' || action === 'revoke_share' || action === 'revoke_upload_link') {
+		const token = String(body.token || '').trim();
+		await revokeKey(db, keyBucket(), ownerId, token);
+		return jsonResponse({ ok: true, revoked: token });
+	}
+
+	// Older clients: a share link is a view-only key, reused while one exists for the target.
 	if (action === 'create_share') {
 		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
 		const targetId = String(body.target_id || '').trim();
-		const expiresHours = Number(body.expires_in_hours || 0);
-		const label = String(body.label || '').slice(0, 100);
-		if (!targetId) return jsonResponse({ ok: false, error: 'Missing target_id' }, 400);
-
-		// Return existing active share if one already exists with same target and no custom expiry requested
-		if (!body.force_new && expiresHours === 0) {
-			const existing = await db
-				.prepare(
-					'SELECT token, expires_at FROM drive_shares WHERE owner_id = ? AND target_type = ? AND target_id = ? AND (expires_at = 0 OR expires_at > ?) LIMIT 1'
-				)
-				.bind(ownerId, targetType, targetId, now)
-				.first<{ token: string; expires_at: number }>();
-			if (existing) {
-				return jsonResponse({ ok: true, token: existing.token, expires_at: existing.expires_at });
-			}
+		const hours = Number(body.expires_in_hours || 0);
+		if (!body.force_new && hours === 0) {
+			const existing = (await viewKeysByTarget(db, ownerId, now)).get(`${targetType}:${targetId}`);
+			if (existing) return jsonResponse({ ok: true, token: existing, expires_at: 0 });
 		}
-
-		const token = randomHex(10);
-		const expiresAt = expiresHours > 0 ? now + Math.round(expiresHours * 3600 * 1000) : 0;
-		await db
-			.prepare(
-				`INSERT INTO drive_shares (token, target_type, target_id, owner_id, label, expires_at, download_count, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
-			)
-			.bind(token, targetType, targetId, ownerId, label, expiresAt, now)
-			.run();
-		return jsonResponse({ ok: true, token, expires_at: expiresAt });
+		try {
+			const opts = parseKeyOptions({ target_type: targetType, target_id: targetId, label: body.label, view: 'all', window_hours: hours });
+			return jsonResponse({ ok: true, ...(await createKey(db, ownerId, opts, now)) });
+		} catch (err) {
+			return keyFail(err);
+		}
 	}
 
-	if (action === 'revoke_share') {
-		const token = String(body.token || '').trim();
-		await db.prepare('DELETE FROM drive_shares WHERE token = ? AND owner_id = ?').bind(token, ownerId).run();
-		return jsonResponse({ ok: true, revoked: token });
-	}
-
-	// ---- Public upload links (/cosmo/u/<token>; uploads go through /cosmo/api/drop) ----
+	// Older clients: an upload link is an add-only key that can edit and delete what it added.
 	if (action === 'create_upload_link') {
 		try {
-			const link = await createUploadLink(db, ownerId, parseLinkOptions(body), now);
-			return jsonResponse({ ok: true, ...link });
+			const opts = parseKeyOptions({ ...body, target_type: 'folder', target_id: body.folder_id, view: 'none', add: true, edit: 'own', delete: 'own' });
+			return jsonResponse({ ok: true, ...(await createKey(db, ownerId, opts, now)) });
 		} catch (err) {
-			if (err instanceof UploadLinkError) return jsonResponse({ ok: false, error: err.message }, err.status);
-			throw err;
+			return keyFail(err);
 		}
-	}
-
-	if (action === 'revoke_upload_link') {
-		const token = String(body.token || '').trim();
-		await revokeUploadLink(db, getDriveBucket(platform) as unknown as MultipartBucket | undefined, ownerId, token);
-		return jsonResponse({ ok: true, revoked: token });
 	}
 
 	// ---- Web Push: notify the owner's devices when upload-link files arrive ----

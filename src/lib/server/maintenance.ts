@@ -11,7 +11,7 @@
  *   gunzip b.sql.gz && sqlite3 restored.db < b.sql          (or: wrangler d1 execute <db> --file b.sql
  *                                                             against an empty database)
  */
-import { pruneUploadEdits, releaseAllStale, type MultipartBucket } from './uploadLinks.ts';
+import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type MultipartBucket } from './driveKeys.ts';
 
 export const DAY_MS = 24 * 3600 * 1000;
 export const TRASH_RETENTION_MS = 30 * DAY_MS;
@@ -191,7 +191,7 @@ export async function purgeTrash(db: D1Database, bucket: MaintenanceBucket, now:
 		if (keys.length) await bucket.delete(keys);
 		await db.batch(
 			rows.flatMap((r) => [
-				db.prepare("DELETE FROM drive_shares WHERE target_type = 'file' AND target_id = ?").bind(r.id),
+				...deleteKeysForTarget(db, 'file', r.id),
 				db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(r.id),
 				db.prepare('DELETE FROM drive_files WHERE id = ?').bind(r.id)
 			])
@@ -210,7 +210,7 @@ export async function purgeTrash(db: D1Database, bucket: MaintenanceBucket, now:
 			folderIds.slice(i, i + 50).flatMap((id) => [
 				db.prepare("UPDATE drive_files SET folder_id = '' WHERE folder_id = ?").bind(id),
 				db.prepare("UPDATE drive_folders SET parent_id = '' WHERE parent_id = ?").bind(id),
-				db.prepare("DELETE FROM drive_shares WHERE target_type = 'folder' AND target_id = ?").bind(id),
+				...deleteKeysForTarget(db, 'folder', id),
 				db.prepare('DELETE FROM drive_folders WHERE id = ?').bind(id)
 			])
 		);
@@ -267,7 +267,7 @@ export async function runMaintenance(env: MaintenanceEnv, now = Date.now()): Pro
 	if (results[0].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'DRIVE_BUCKET'), now));
 	await step('purge_trash', () => purgeTrash(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('stale_uploads', () => releaseAllStale(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
-	await step('expired_edit_keys', () => pruneUploadEdits(need(env.DRIVE_DB, 'DRIVE_DB'), now));
+	await step('stale_key_records', () => pruneKeyFiles(need(env.DRIVE_DB, 'DRIVE_DB')));
 	await step('expired_auth', () => cleanupAuth(need(env.AUTH_DB, 'AUTH_DB'), now));
 
 	const summary = JSON.stringify({ ran_at: new Date(now).toISOString(), results }, null, 2);

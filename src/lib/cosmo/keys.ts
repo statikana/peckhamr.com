@@ -1,0 +1,91 @@
+/** Client-side shapes and wording for Cosmo access keys (see lib/server/driveKeys.ts). */
+
+export type Scope = 'none' | 'own' | 'all';
+
+export interface KeyRow {
+	token: string;
+	target_type: 'folder' | 'file';
+	target_id: string;
+	target_name: string;
+	target_ok: boolean;
+	label: string;
+	can_view: Scope;
+	can_add: number;
+	can_edit: Scope;
+	can_delete: Scope;
+	max_files: number;
+	max_file_bytes: number;
+	expires_at: number;
+	files_used: number;
+	bytes_uploaded: number;
+	download_count: number;
+	in_progress: number;
+	remaining: number | null;
+	status: 'active' | 'expired' | 'full';
+	created_at: number;
+}
+
+export interface KeyTarget {
+	type: 'folder' | 'file';
+	/** Folder id ('' = My Drive) or file id. */
+	id: string;
+	name: string;
+}
+
+export type Preset = 'view' | 'upload' | 'upload_view' | 'collab';
+
+export interface PermState {
+	view: Scope;
+	add: boolean;
+	edit: Scope;
+	del: Scope;
+}
+
+export const PRESETS: Record<Preset, { label: string; hint: string; perms: PermState }> = {
+	view: { label: 'View', hint: 'See and download', perms: { view: 'all', add: false, edit: 'none', del: 'none' } },
+	upload: { label: 'Upload', hint: 'Send files, fix their own', perms: { view: 'none', add: true, edit: 'own', del: 'own' } },
+	upload_view: { label: 'Upload + see own', hint: 'Send files and see what was sent', perms: { view: 'own', add: true, edit: 'own', del: 'own' } },
+	collab: { label: 'Full access', hint: 'View, add, edit and delete anything', perms: { view: 'all', add: true, edit: 'all', del: 'all' } }
+};
+
+export function matchPreset(p: PermState, type: 'folder' | 'file'): Preset | null {
+	for (const [name, def] of Object.entries(PRESETS) as Array<[Preset, (typeof PRESETS)[Preset]]>) {
+		if (type === 'file' && def.perms.add) continue;
+		const d = def.perms;
+		if (d.view === p.view && d.add === p.add && d.edit === p.edit && d.del === p.del) return name;
+	}
+	return null;
+}
+
+export function keyUrl(token: string): string {
+	return `${typeof window === 'undefined' ? '' : window.location.origin}/cosmo/k/${token}`;
+}
+
+export function fmtSize(bytes: number): string {
+	const mb = bytes / (1024 * 1024);
+	return mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+}
+
+function scopeWord(s: Scope, verb: string): string {
+	return s === 'all' ? `${verb} all` : `${verb} own`;
+}
+
+/** "View all · Add 3 of 5, ≤ 100 MB · Edit own · Delete own" */
+export function permSummary(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete' | 'max_files' | 'max_file_bytes' | 'files_used'>): string {
+	const parts: string[] = [];
+	if (k.can_view !== 'none') parts.push(scopeWord(k.can_view, 'View'));
+	if (k.can_add) {
+		const count = k.max_files ? `${k.files_used} of ${k.max_files}` : `${k.files_used} added`;
+		parts.push(`Add (${count}, ≤ ${fmtSize(k.max_file_bytes)})`);
+	}
+	if (k.can_edit !== 'none') parts.push(scopeWord(k.can_edit, 'Edit'));
+	if (k.can_delete !== 'none') parts.push(scopeWord(k.can_delete, 'Delete'));
+	return parts.join(' · ');
+}
+
+/** Short tag for a list row. */
+export function keyKind(k: Pick<KeyRow, 'can_view' | 'can_add' | 'can_edit' | 'can_delete'>): 'VIEW' | 'IN' | 'KEY' {
+	if (k.can_add && k.can_view === 'none') return 'IN';
+	if (!k.can_add && k.can_edit === 'none' && k.can_delete === 'none') return 'VIEW';
+	return 'KEY';
+}

@@ -17,7 +17,7 @@ import {
 	sqlLiteral,
 	type MaintenanceBucket
 } from './maintenance.ts';
-import { STALE_PENDING_MS } from './uploadLinks.ts';
+import { STALE_PENDING_MS } from './driveKeys.ts';
 
 function fakeBucket() {
 	const objects = new Map<string, Uint8Array | string>();
@@ -217,7 +217,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 			['prune_backups', true],
 			['purge_trash', true],
 			['stale_uploads', true],
-			['expired_edit_keys', true],
+			['stale_key_records', true],
 			['expired_auth', true]
 		]
 	);

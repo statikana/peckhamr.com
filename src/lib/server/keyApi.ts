@@ -1,0 +1,169 @@
+/**
+ * Public access-key API (no sign-in; the key's token is the credential). Served at
+ * /cosmo/api/key and, for older scripts, /cosmo/api/drop. What a key may do is in driveKeys.ts.
+ *
+ *   GET  ?token=                              key info, plus its files when it can view
+ *   GET  ?token=&file=<id>[&download=1]       stream a file (view; a file key may omit file)
+ *   POST {token, action:'start', name, size, mime, uploader}       add a file (parts follow)
+ *   POST {token, action:'start', replace_file_id, size, ...}       replace a file (edit)
+ *   POST {token, action:'complete', file_id, parts:[{part_number, etag}]}
+ *   POST {token, action:'abort', file_id}
+ *   POST {token, action:'rename', file_id, name}  |  {token, action:'delete', file_id}
+ *   POST {token, action:'describe', ids:[...]}    files this key may edit/delete, for add-only pages
+ *   PUT  ?token=&file_id=&part=N                  one raw part
+ *   PUT  ?token=&name=[&from=]                    a whole file (up to one part) in one request
+ *   PUT  ?token=&replace=<file id>[&name=]        replace a file in one request
+ */
+import type { RequestHandler } from '@sveltejs/kit';
+import { getDriveBucket, getDriveDb, jsonResponse } from './cf.ts';
+import {
+	KeyError,
+	abortUpload,
+	completeUpload,
+	deleteFile,
+	describeFiles,
+	fileForDownload,
+	getKey,
+	keyInfo,
+	listKeyFiles,
+	renameFile,
+	startReplace,
+	startUpload,
+	uploadPart,
+	uploadSmallFile,
+	type MultipartBucket
+} from './driveKeys.ts';
+import { streamR2File } from './r2Stream.ts';
+import { notifyUpload } from './webPush.ts';
+
+const NO_STORE = { 'Cache-Control': 'no-store' };
+
+function fail(err: unknown): Response {
+	if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status, NO_STORE);
+	console.error('access key error', err);
+	return jsonResponse({ ok: false, error: 'Request failed on the server' }, 500, NO_STORE);
+}
+
+function bindings(platform: App.Platform | undefined) {
+	const db = getDriveDb(platform);
+	const bucket = getDriveBucket(platform);
+	if (!db || !bucket) throw new KeyError('Storage not available', 500);
+	return { db, bucket, mp: bucket as unknown as MultipartBucket };
+}
+
+/** Push to the owner's devices after the response is sent; a failed push never fails the upload. */
+function notifyLater(platform: App.Platform | undefined, db: D1Database, fileId: string, updated = false) {
+	const work = notifyUpload(db, fileId, updated).catch((err) => console.warn('upload notification failed', err));
+	if (platform?.ctx?.waitUntil) platform.ctx.waitUntil(work);
+}
+
+/** Key info plus its files; `link` repeats `key` for scripts written against the upload-link API. */
+async function infoPayload(db: D1Database, token: string, now: number) {
+	const key = await getKey(db, token);
+	const info = await keyInfo(db, key, now);
+	const files = key.can_view !== 'none' && info.status !== 'expired' ? await listKeyFiles(db, key, now) : [];
+	return { key: info, link: info, files };
+}
+
+export const GET: RequestHandler = async ({ url, request, platform }) => {
+	try {
+		const { db, bucket } = bindings(platform);
+		const token = (url.searchParams.get('token') || '').trim();
+		const now = Date.now();
+		const fileParam = url.searchParams.get('file');
+		if (fileParam !== null) {
+			const key = await getKey(db, token);
+			const f = await fileForDownload(db, key, fileParam.trim(), now);
+			return await streamR2File(bucket, f.r2_key, f.name, f.mime_type, request, url.searchParams.get('download') === '1');
+		}
+		return jsonResponse({ ok: true, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
+	} catch (err) {
+		return fail(err);
+	}
+};
+
+export const POST: RequestHandler = async ({ request, platform }) => {
+	try {
+		const { db, mp } = bindings(platform);
+		const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+		const token = String(body.token || '').trim();
+		const fileId = String(body.file_id || '').trim();
+		const now = Date.now();
+		const key = await getKey(db, token);
+
+		switch (body.action) {
+			case 'start': {
+				const size = Number(body.size);
+				const started = body.replace_file_id
+					? await startReplace(db, mp, key, String(body.replace_file_id), { name: body.name ? String(body.name) : undefined, size, mime: String(body.mime || '') }, now)
+					: await startUpload(db, mp, key, { name: String(body.name || ''), size, mime: String(body.mime || ''), uploader: String(body.uploader || '') }, now);
+				return jsonResponse({ ok: true, ...started }, 200, NO_STORE);
+			}
+			case 'complete': {
+				const parts = Array.isArray(body.parts) ? (body.parts as Array<{ part_number: number; etag: string }>) : [];
+				const file = await completeUpload(db, mp, key, fileId, parts, now);
+				notifyLater(platform, db, file.id, !!file.replaced);
+				return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
+			}
+			case 'abort':
+				await abortUpload(db, mp, key, fileId);
+				return jsonResponse({ ok: true }, 200, NO_STORE);
+			case 'rename':
+				return jsonResponse({ ok: true, file: await renameFile(db, key, fileId, String(body.name || ''), now) }, 200, NO_STORE);
+			case 'delete': {
+				const file = await deleteFile(db, key, fileId, now);
+				return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
+			}
+			case 'describe':
+			case 'my_files': {
+				const raw = Array.isArray(body.ids) ? body.ids : Array.isArray(body.files) ? (body.files as Array<Record<string, unknown>>).map((f) => f.file_id) : [];
+				return jsonResponse({ ok: true, files: await describeFiles(db, key, raw.map((x) => String(x || '')), now) }, 200, NO_STORE);
+			}
+			default:
+				return jsonResponse({ ok: false, error: 'Unknown action' }, 400, NO_STORE);
+		}
+	} catch (err) {
+		return fail(err);
+	}
+};
+
+export const PUT: RequestHandler = async ({ url, request, platform }) => {
+	try {
+		const { db, mp } = bindings(platform);
+		const length = Number(request.headers.get('content-length'));
+		if (!request.body || !Number.isFinite(length) || length <= 0) throw new KeyError('Content-Length required', 411);
+		const token = (url.searchParams.get('token') || '').trim();
+		const fileId = (url.searchParams.get('file_id') || '').trim();
+		const key = await getKey(db, token);
+		// Workers: stream straight into R2 (FixedLengthStream gives R2 the length it needs).
+		// Elsewhere (vite dev, Node) buffer it; a request carries at most one part.
+		const body = async () =>
+			typeof FixedLengthStream === 'function' ? request.body!.pipeThrough(new FixedLengthStream(length)) : await request.arrayBuffer();
+
+		if (!fileId) {
+			const now = Date.now();
+			const replaceId = (url.searchParams.get('replace') || '').trim() || undefined;
+			const file = await uploadSmallFile(
+				db,
+				mp,
+				key,
+				{
+					name: url.searchParams.get('name') || decodeURIComponent(request.headers.get('x-filename') || ''),
+					mime: (request.headers.get('content-type') || '').split(';')[0].trim(),
+					uploader: url.searchParams.get('from') || ''
+				},
+				length,
+				await body(),
+				now,
+				replaceId
+			);
+			notifyLater(platform, db, file.id, !!file.replaced);
+			return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
+		}
+
+		const part = await uploadPart(db, mp, key, fileId, Number(url.searchParams.get('part')), length, await body());
+		return jsonResponse({ ok: true, ...part }, 200, NO_STORE);
+	} catch (err) {
+		return fail(err);
+	}
+};
