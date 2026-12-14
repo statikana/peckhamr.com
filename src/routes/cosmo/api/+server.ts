@@ -1,5 +1,5 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { requireOwner } from '../../../lib/server/auth.ts';
+import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
@@ -241,14 +241,14 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	const action = canonicalAction(url.searchParams.get('action') || 'list');
 	const now = Date.now();
 
-	// ---- Public non-sensitive PC availability check (used by /studio status pill) ----
+	// ---- Public PC availability check (used by /studio status pill) ----
+	// The PC's direct tunnel address is only for the owner: GPU jobs are owner-only.
 	if (action === 'device_status' || action === 'state') {
 		const dev = await getDeviceState(db);
-		return jsonResponse({
-			ok: true,
-			now,
-			device: buildDeviceSummary(dev, now, false)
-		});
+		const device = buildDeviceSummary(dev, now, false);
+		const auth = await resolveAuth(request, platform).catch(() => null);
+		if (!auth?.isOwner) device.tunnel_url = '';
+		return jsonResponse({ ok: true, now, device });
 	}
 
 	// ---- Public 1-click Share Link lookup (/cosmo/s/<token>) ----
@@ -627,7 +627,12 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const now = Date.now();
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 
-	// Allow /studio PC-GPU queue uploads when PC is online (keeps the Studio GPU toggle working)
+	// ============ ALL PRIVATE DRIVE MUTATIONS REQUIRE OWNER AUTH ============
+	const guard = await requireOwner(request, platform);
+	if (!guard.ok) return guard.response;
+	const ownerId = guard.auth.user.id;
+
+	// Studio PC-GPU job: owner only (the PC's poller runs these files through ffmpeg / Whisper).
 	if (studioHeader(request.headers, 'job') === '1') {
 		const bucket = getDriveBucket(platform);
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
@@ -648,11 +653,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			.run();
 		return jsonResponse({ ok: true, id, status: 'queued' });
 	}
-
-	// ============ ALL PRIVATE DRIVE MUTATIONS REQUIRE OWNER AUTH ============
-	const guard = await requireOwner(request, platform);
-	if (!guard.ok) return guard.response;
-	const ownerId = guard.auth.user.id;
 
 	// ---- Direct multipart/form-data file upload into R2 ----
 	if (contentType.includes('multipart/form-data')) {

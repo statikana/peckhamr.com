@@ -64,6 +64,7 @@
 		hostname: 'ryan-nixos'
 	});
 	let localDaemonOnline = $state(false);
+	let cosmoOwner = $state(false);
 
 	// Active media state
 	let activeTab = $state<MediaKind>('photo');
@@ -88,7 +89,9 @@
 	let activeGuitarTab = $state('');
 	let theme = $state<'light' | 'dark'>('light');
 
-	let pcAvailable = $derived(localDaemonOnline || device.online);
+	// GPU jobs on my PC are owner-only; anyone can still use a helper on their own machine (127.0.0.1:8766).
+	let pcAvailable = $derived(localDaemonOnline || (cosmoOwner && device.online));
+	let pcGpuAllowed = $derived(cosmoOwner || localDaemonOnline);
 	let pcStatusDetail = $derived.by(() => {
 		if (localDaemonOnline) {
 			const gpu = device.gpu_status ? ` · ${device.gpu_status}` : '';
@@ -404,7 +407,6 @@
 	// ---- Cosmo handoff ----
 	// /studio/?cosmo=<file id>&folder=<folder id> opens a Drive file here (from Cosmo's "Edit in Studio"),
 	// and results can be saved back: into the source's folder, or a "Studio" folder for local files.
-	let cosmoOwner = $state(false);
 	let cosmoSource = $state<{ id: string; folderId: string; name: string } | null>(null);
 	let cosmoSaved = $state<Record<string, string>>({});
 	let cosmoSaving = $state<Record<string, boolean>>({});
@@ -432,8 +434,16 @@
 			cosmoOwner = Boolean(data.isOwner);
 		} catch {
 			cosmoOwner = false;
+		} finally {
+			ownerChecked = true;
 		}
 	}
+
+	let ownerChecked = $state(false);
+	// A saved "PC GPU" choice doesn't apply to visitors (not saved back, so the owner's choice is kept).
+	$effect(() => {
+		if (ownerChecked && !pcGpuAllowed && engineMode === 'gpu') engineMode = 'local';
+	});
 
 	async function loadFromCosmo(id: string, folderId: string) {
 		statusMsg = 'loading file from cosmo...';
@@ -1744,7 +1754,7 @@
 		// 1. Try direct HTTP to local daemon (127.0.0.1:8766) or Cloudflare tunnel
 		const endpoints: string[] = [];
 		if (localDaemonOnline) endpoints.push('http://127.0.0.1:8766');
-		if (device.tunnel_url && device.online) endpoints.push(device.tunnel_url.replace(/\/$/, ''));
+		if (cosmoOwner && device.tunnel_url && device.online) endpoints.push(device.tunnel_url.replace(/\/$/, ''));
 
 		for (const base of endpoints) {
 			try {
@@ -1783,8 +1793,8 @@
 			} catch {}
 		}
 
-		// 2. Fallback: queue via the R2-backed /cosmo/api studio_jobs bridge and wait for the ryan-nixos poller
-		if (device.online) {
+		// 2. Fallback: queue via the R2-backed /cosmo/api studio_jobs bridge and wait for the ryan-nixos poller (owner only)
+		if (cosmoOwner && device.online) {
 			statusMsg = 'queuing for PC GPU...';
 			const buf = await file.arrayBuffer();
 			const upRes = await fetch(appUrl('cosmo', '/api'), {
@@ -2028,6 +2038,7 @@
 			{#if statusMsg}
 		<span class="msg">{statusMsg}</span>
 	{/if}
+	{#if pcGpuAllowed}
 	<div class="engine-toggle" role="group" aria-label="Processing engine">
 		<button
 			type="button"
@@ -2062,14 +2073,18 @@
 		<span>PC: {pcAvailable ? 'Available' : 'Not Available'}</span>
 		<span class="pc-refresh" class:spin={checkingPc} aria-hidden="true">↻</span>
 	</button>
+	{/if}
 </SiteBar>
 
 <div class="wrap">
 	<section class="intro">
 		<p class="b-kicker">Photos · PDFs · video · audio</p>
-		<p class="intro-sub">Convert, trim, OCR and transcribe, in this browser or on my desktop's GPU when it's on.</p>
+		<p class="intro-sub">
+			{pcGpuAllowed ? "Convert, trim, OCR and transcribe, in this browser or on my desktop's GPU when it's on." : 'Convert, trim, OCR and transcribe, right in this browser.'}
+		</p>
 	</section>
 
+	{#if pcGpuAllowed}
 	<div class="pc-banner" class:online={pcAvailable} class:warn={engineMode === 'gpu' && !pcAvailable}>
 		<span class="pc-banner-left">
 			<span class="dot"></span>
@@ -2090,6 +2105,7 @@
 			{/if}
 		</span>
 	</div>
+	{/if}
 
 	{#if processing && (progressPct > 0 || progressLabel)}
 		<div class="progress-wrap" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
