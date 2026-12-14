@@ -333,7 +333,7 @@
 		</div>
 	{/if}
 
-	<div class="panes" class:phone={isPhone}>
+	<div class="panes" class:phone={isPhone} class:wide-view={tab === 'pdf' && !isPhone}>
 		<section class="pane editor-pane" class:hidden={isPhone && tab !== 'edit'}>
 			<textarea
 				bind:this={editor}
@@ -373,7 +373,8 @@
 						<a class="btn" href={pdfUrl} download={pdfName}>Download</a>
 						<a class="btn ghost" href={pdfUrl} target="_blank" rel="noopener">Open</a>
 					</div>
-					<iframe class="pdf" src={pdfUrl} title="Built PDF"></iframe>
+					<!-- No thumbnail sidebar, page fit to the pane width (Chrome/Firefox PDF viewers read these). -->
+					<iframe class="pdf" src={`${pdfUrl}#navpanes=0&view=FitH`} title="Built PDF"></iframe>
 				{:else}
 					<div class="empty">No PDF yet. {isOwner ? 'Press Build PDF (Ctrl+Enter).' : 'Sign in to build one.'}</div>
 				{/if}
@@ -514,6 +515,11 @@
 		flex: 1;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		transition: grid-template-columns 0.2s ease;
+	}
+	/* The PDF gets more room than the source while it's being read. */
+	.panes.wide-view {
+		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
 		gap: 0.75rem;
 		padding: 0 1rem 1rem;
 		min-height: 0;
