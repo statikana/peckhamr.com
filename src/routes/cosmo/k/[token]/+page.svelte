@@ -126,14 +126,11 @@
 
 	// ---- Files this browser sent (only needed when the key can't list) ----
 	const storeKey = $derived(`cosmo-key-files:${token}`);
-	const oldStoreKey = $derived(`cosmo-upload-edits:${token}`);
 
 	function readSent(): string[] {
 		try {
 			const ids = JSON.parse(localStorage.getItem(storeKey) || '[]');
-			const legacy = JSON.parse(localStorage.getItem(oldStoreKey) || '[]');
-			const all = [...(Array.isArray(ids) ? ids : []), ...(Array.isArray(legacy) ? legacy.map((x: any) => x?.file_id) : [])];
-			return [...new Set(all.filter((x): x is string => typeof x === 'string'))];
+			return Array.isArray(ids) ? [...new Set(ids.filter((x): x is string => typeof x === 'string'))] : [];
 		} catch {
 			return [];
 		}
@@ -143,7 +140,6 @@
 		try {
 			if (ids.length) localStorage.setItem(storeKey, JSON.stringify(ids));
 			else localStorage.removeItem(storeKey);
-			localStorage.removeItem(oldStoreKey);
 		} catch {
 			// private mode: the list lasts until the page closes
 		}

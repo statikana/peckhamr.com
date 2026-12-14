@@ -1,7 +1,6 @@
 /**
  * driveKeys.ts: access keys for Cosmo (/cosmo/k/<token>), one kind of link with granular
- * permissions. They replaced share links and upload links; those tokens were copied into
- * drive_keys (migration 0007), so old /cosmo/s/ and /cosmo/u/ URLs keep working.
+ * permissions. They replaced share links and upload links (migration 0007).
  *
  * A key points at a folder ('' = My Drive) or a single file and grants:
  *   view    none | own | all   list and download files

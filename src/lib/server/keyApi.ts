@@ -1,6 +1,6 @@
 /**
- * Public access-key API (no sign-in; the key's token is the credential). Served at
- * /cosmo/api/key and, for older scripts, /cosmo/api/drop. What a key may do is in driveKeys.ts.
+ * Public access-key API (no sign-in; the key's token is the credential), served at
+ * /cosmo/api/key. What a key may do is in driveKeys.ts.
  *
  *   GET  ?token=                              key info, plus its files when it can view
  *   GET  ?token=&file=<id>[&download=1]       stream a file (view; a file key may omit file)
@@ -57,12 +57,12 @@ function notifyLater(platform: App.Platform | undefined, db: D1Database, fileId:
 	if (platform?.ctx?.waitUntil) platform.ctx.waitUntil(work);
 }
 
-/** Key info plus its files; `link` repeats `key` for scripts written against the upload-link API. */
+/** Key info plus its files when it can view. */
 async function infoPayload(db: D1Database, token: string, now: number) {
 	const key = await getKey(db, token);
 	const info = await keyInfo(db, key, now);
 	const files = key.can_view !== 'none' && info.status !== 'expired' ? await listKeyFiles(db, key, now) : [];
-	return { key: info, link: info, files };
+	return { key: info, files };
 }
 
 export const GET: RequestHandler = async ({ url, request, platform }) => {
@@ -114,9 +114,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				const file = await deleteFile(db, key, fileId, now);
 				return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
 			}
-			case 'describe':
-			case 'my_files': {
-				const raw = Array.isArray(body.ids) ? body.ids : Array.isArray(body.files) ? (body.files as Array<Record<string, unknown>>).map((f) => f.file_id) : [];
+			case 'describe': {
+				const raw = Array.isArray(body.ids) ? body.ids : [];
 				return jsonResponse({ ok: true, files: await describeFiles(db, key, raw.map((x) => String(x || '')), now) }, 200, NO_STORE);
 			}
 			default:

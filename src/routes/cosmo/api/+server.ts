@@ -9,8 +9,6 @@ import {
 	KeyError,
 	createKey,
 	deleteKeysForTarget,
-	fileForDownload,
-	getKey,
 	listKeys,
 	parseKeyOptions,
 	revokeKey,
@@ -197,20 +195,6 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return jsonResponse({ ok: true, now, device });
 	}
 
-	// ---- Old share-link download URLs (/cosmo/api?action=share_download&token=…): served via keys ----
-	if (action === 'share_download') {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
-		try {
-			const key = await getKey(db, (url.searchParams.get('token') || '').trim());
-			const f = await fileForDownload(db, key, (url.searchParams.get('file_id') || '').trim(), now);
-			return await streamR2File(bucket, f.r2_key, f.name, f.mime_type, request, url.searchParams.get('download') === '1');
-		} catch (err) {
-			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
-			throw err;
-		}
-	}
-
 	// ---- Public Studio GPU job poll & download (scoped by unguessable job ID) ----
 	if (action === 'studio_job') {
 		const id = (url.searchParams.get('id') || '').trim();
@@ -270,7 +254,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
 	}
 
-	if (action === 'shares' || action === 'keys') {
+	if (action === 'keys') {
 		return jsonResponse({ ok: true, keys: await listKeys(db, ownerId, now) });
 	}
 
@@ -865,37 +849,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 	}
 
-	if (action === 'revoke_key' || action === 'revoke_share' || action === 'revoke_upload_link') {
+	if (action === 'revoke_key') {
 		const token = String(body.token || '').trim();
 		await revokeKey(db, keyBucket(), ownerId, token);
 		return jsonResponse({ ok: true, revoked: token });
-	}
-
-	// Older clients: a share link is a view-only key, reused while one exists for the target.
-	if (action === 'create_share') {
-		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
-		const targetId = String(body.target_id || '').trim();
-		const hours = Number(body.expires_in_hours || 0);
-		if (!body.force_new && hours === 0) {
-			const existing = (await viewKeysByTarget(db, ownerId, now)).get(`${targetType}:${targetId}`);
-			if (existing) return jsonResponse({ ok: true, token: existing, expires_at: 0 });
-		}
-		try {
-			const opts = parseKeyOptions({ target_type: targetType, target_id: targetId, label: body.label, view: 'all', window_hours: hours });
-			return jsonResponse({ ok: true, ...(await createKey(db, ownerId, opts, now)) });
-		} catch (err) {
-			return keyFail(err);
-		}
-	}
-
-	// Older clients: an upload link is an add-only key that can edit and delete what it added.
-	if (action === 'create_upload_link') {
-		try {
-			const opts = parseKeyOptions({ ...body, target_type: 'folder', target_id: body.folder_id, view: 'none', add: true, edit: 'own', delete: 'own' });
-			return jsonResponse({ ok: true, ...(await createKey(db, ownerId, opts, now)) });
-		} catch (err) {
-			return keyFail(err);
-		}
 	}
 
 	// ---- Web Push: notify the owner's devices when upload-link files arrive ----
