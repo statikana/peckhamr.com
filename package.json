@@ -14,7 +14,7 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
     "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
-    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/studio/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts scripts/*.test.ts",
+    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/studio/*.test.ts src/lib/cosmo/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts scripts/*.test.ts",
     "gen": "wrangler types",
     "db:gen": "node scripts/gen-migrations.mjs",
     "db:migrate:local": "wrangler d1 migrations apply peckhamr_auth --local && wrangler d1 migrations apply peckhamr_drive --local && wrangler d1 migrations apply peckhamr_notes --local && wrangler d1 migrations apply peckhamr_magic --local",

@@ -7,6 +7,7 @@
 	import AccountDevicesModal from '../../lib/cosmo/AccountDevicesModal.svelte';
 	import ConvertModal from '../../lib/cosmo/ConvertModal.svelte';
 	import KeyModal from '../../lib/cosmo/KeyModal.svelte';
+	import { summarize, type FolderContents } from '../../lib/cosmo/folderSummary';
 	import { keyKind, keyUrl, permSummary, type KeyRow, type KeyTarget, type Preset } from '../../lib/cosmo/keys';
 	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
 	import { mediaKindOf } from '../../lib/studio/convertFile';
@@ -22,6 +23,8 @@
 		created_at: number;
 		updated_at: number;
 		share_token?: string;
+		/** Direct contents, for the one-line summary (not in the trash view). */
+		contents?: FolderContents | null;
 	}
 
 	interface DriveFile {
@@ -1131,7 +1134,10 @@
 										onclick={() => (view === 'trash' ? null : openFolder(f.id))}
 									>
 										<span class="fld-icon">📁</span>
-										<span class="fld-name">{f.name}</span>
+										<span class="fld-text">
+											<span class="fld-name">{f.name}</span>
+											{#if f.contents}<span class="fld-sum">{summarize(f.contents)}</span>{/if}
+										</span>
 										{#if f.starred}<span class="star-dot" title="Starred">★</span>{/if}
 										{#if f.share_token}<span class="shared-dot" title="Shared via link">🔗</span>{/if}
 									</button>
@@ -2228,11 +2234,25 @@
 		text-align: left;
 		min-width: 0;
 	}
+	.fld-text {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.05rem;
+	}
 	.fld-name {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		flex: 1;
+	}
+	.fld-sum {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.72rem;
+		font-weight: 400;
+		color: var(--mp-text-muted);
 	}
 	.file-grid {
 		display: grid;

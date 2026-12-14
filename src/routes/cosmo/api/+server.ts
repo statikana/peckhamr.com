@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
+import { folderContents } from '../../../lib/server/folderContents.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	KeyError,
@@ -426,9 +427,12 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		getDeviceState(db)
 	]);
 
+	// What each folder holds (direct children; subfolders count as items). Not for the trash view.
+	const contents = view === 'trash' ? new Map() : await folderContents(db, ownerId, folders.map((f) => String(f.id)));
 	const enrichedFolders = folders.map((f) => ({
 		...f,
-		share_token: activeShareByTarget.get(`folder:${f.id}`) || ''
+		share_token: activeShareByTarget.get(`folder:${f.id}`) || '',
+		contents: contents.get(String(f.id)) || null
 	}));
 	const enrichedFiles = files.map((f) => ({
 		...f,
