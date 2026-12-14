@@ -1,0 +1,122 @@
+% EECS 498 Introduction to Quantum Photonics -- final exam sheet (one document)
+% Final: Mon Dec 14, 4 PM, COOL 1940. Letter paper, 4 pages, 2 columns.
+% Explanations first; formulas only for definitions and worked examples.
+% Build: latexmk -pdf eecs498_final_sheet.tex
+\documentclass[letterpaper]{article}
+\usepackage[margin=0.25in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,mathtools}
+\usepackage{newtxtext,newtxmath}
+\usepackage{multicol}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{decorations.pathmorphing,arrows.meta}
+\usepackage{array}
+\usepackage{ragged2e}
+
+% ---------- body size 9.5 pt (drop to 9 if it runs past 4 pages) ----------
+\makeatletter
+\renewcommand\normalsize{\@setfontsize\normalsize{9.5}{11}%
+  \abovedisplayskip 1.5pt plus 1pt \belowdisplayskip 1.5pt plus 1pt
+  \abovedisplayshortskip 1pt \belowdisplayshortskip 1pt}
+\renewcommand\small{\@setfontsize\small{8.5}{9.5}}
+\renewcommand\footnotesize{\@setfontsize\footnotesize{7.5}{8.5}}
+\renewcommand\scriptsize{\@setfontsize\scriptsize{7}{8}}
+\makeatother
+\normalsize
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{1pt}
+\setlength{\columnsep}{12pt}
+\setlength{\columnseprule}{0.3pt}
+\setlength{\jot}{1pt}
+\setlength{\arraycolsep}{2pt}
+\setlength{\tabcolsep}{2pt}
+\pagestyle{empty}
+\setlist{leftmargin=7pt,labelsep=2pt,itemsep=0.3pt,topsep=0.5pt}
+\setlist[itemize]{label=\textbullet}
+
+% ---------- headings ----------
+\newcommand{\sect}[1]{\par\vspace{2pt}\noindent
+  \colorbox{black}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\color{white}\bfseries\strut #1}}\par\nobreak\vspace{0.8pt}\nobreak}
+\newcommand{\sub}[1]{\par\vspace{0.8pt}\noindent\textbf{#1}\enspace}
+% numbered procedure steps and the one-line reason
+\newenvironment{steps}{\begin{enumerate}[label=\arabic*.,leftmargin=9pt,itemsep=0pt,topsep=0.3pt]}{\end{enumerate}}
+\newcommand{\why}{\textit{Why:}\ }
+
+% ---------- notation ----------
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\bra}[1]{\langle #1|}
+\newcommand{\braket}[2]{\langle #1|#2\rangle}
+\newcommand{\ev}[1]{\langle #1\rangle}
+\newcommand{\dg}{^{\dagger}}
+\newcommand{\ah}{\hat a}
+\newcommand{\bh}{\hat b}
+\newcommand{\qh}{\hat q}
+\newcommand{\ph}{\hat p}
+\newcommand{\Var}{\mathrm{Var}}
+\newcommand{\Rea}{\mathrm{Re}}
+\newcommand{\Ima}{\mathrm{Im}}
+\newcommand{\SNR}{\mathrm{SNR}}
+\newcommand{\sq}{\sqrt{G}-\sqrt{G-1}}
+\newcommand{\aq}{\sqrt{G}+\sqrt{G-1}}
+
+\begin{document}
+\setlength{\RaggedRightParindent}{0pt}
+\begin{multicols*}{2}
+\RaggedRight
+
+% =====================================================================
+\sect{CONVENTIONS AND STATES}
+$\qh=\tfrac12(\ah+\ah\dg)$, $\ph=\tfrac1{2i}(\ah-\ah\dg)$, so vacuum has $\Var q=\Var p=\tfrac14$ and $\Var q\,\Var p\ge\tfrac1{16}$. HW7 CV-QKD uses shot-noise units (SNU), where vacuum variance is 1.
+$\SNR=(\text{mean signal})^2/(\text{noise variance})$; information $I=\tfrac12\log_2(1+\SNR)$ bits. Independent noises add their variances. Fiber loses $0.2$\,dB/km: 10\,km keeps $0.63$, 50\,km keeps $0.1$.\\[1pt]
+{\small\setlength{\tabcolsep}{2pt}\begin{tabular}{@{}l|c|c|l@{}}
+state & $\ev N$ & $\Var q$, $\Var p$ & picture\\\hline
+vacuum & 0 & $\tfrac14,\tfrac14$ & round blob at 0\\
+coherent $\ket\alpha$ & $|\alpha|^2$ & $\tfrac14,\tfrac14$ & vacuum blob moved to $\alpha$\\
+Fock $\ket n$ & $n$ & $\tfrac{2n+1}4$ each & ring, no phase\\
+thermal & $\bar n$ & $\tfrac{2\bar n+1}4$ each & big round blob\\
+squeezed vac. & $\sinh^2r$ & $\tfrac14e^{-2r},\tfrac14e^{2r}$ & ellipse\\
+one TMSV mode & $\sinh^2r$ & $\tfrac14\cosh2r$ each & looks thermal
+\end{tabular}}\\
+Coherent states have Poisson photon counts ($\Var N=\bar n$) but homodyne variance $\tfrac14$; don't mix these up. Two coherent states always overlap a little ($|\braket\beta\alpha|^2=e^{-|\alpha-\beta|^2}$), which is why they can't be told apart perfectly.
+
+% =====================================================================
+\sect{BUILDING BLOCKS}
+\textbf{Method for every CV problem}: write each output mode as a sum of input modes, take $q$ and $p$ of it, then add variances ($\Var\sum c_ix_i=\sum c_i^2\Var x_i$, plus $2c_ic_j\ev{x_ix_j}$ when inputs are correlated). An $\ah\dg$ term adds to $q$ but subtracts from $p$.
+\begin{itemize}
+\item \textbf{Beam splitter}: $\ah_3=t\ah_1+r\ah_2$, $\ah_4=-r\ah_1+t\ah_2$. It always has two inputs: an unused port lets in vacuum, and that vacuum is the noise in most problems.
+\item \textbf{Loss $\eta$}: a beam splitter with vacuum in the other port: $\ah\to\sqrt\eta\ah+\sqrt{1-\eta}\,\hat v$. Detector inefficiency is the same thing.
+\item \textbf{Displacement}: nearly-transparent BS plus a strong beam; moves the blob, doesn't change its noise.
+\item \textbf{Squeezer} (degenerate OPA), \textbf{amplifier}, \textbf{TMSV} (non-degenerate OPA): see Gain.
+\end{itemize}
+
+% =====================================================================
+\sect{IF ASKED ABOUT GAIN}
+First decide which gain the problem means.
+\sub{1. Squeezer (phase-sensitive gain).} Stretches one quadrature and shrinks the other by the same factor, adding \textbf{no noise}. Two ways it's written:
+lecture/HW6 $\ah'=\sqrt G\ah+\sqrt{G-1}\ah\dg$ with $\sqrt G=\cosh r$; quiz $\ah'=G\ah+\sqrt{G^2-1}\ah\dg$ with $G=\cosh r$.
+\textit{Worked (quiz form, $G=2$):} $e^r=2+\sqrt3=3.73$, $r=1.32$. Vacuum in: $\Var q=\tfrac14(3.73)^2=3.48$, $\Var p=\tfrac14/13.9=0.018$; 11.4\,dB.
+
+% =====================================================================
+\sect{PHASE SENSING (MZI)}
+\begin{steps}
+\item Bright coherent beam in one port, vacuum in the other; phase $\varphi$ on one arm.
+\item Homodyne the dark port: $\SNR=4\varphi^2\alpha^2$ (shot-noise limit, $\Delta\varphi\propto1/\sqrt N$).
+\end{steps}
+\why it's secure: every coherent state carries vacuum noise.
+\sub{Reverse reconciliation}: Pure-loss formula (SNU, $V=V_A+1$): $K_{RR}=\tfrac12\log_2\frac{V}{(1-\eta)V+\eta}$.
+\begin{steps}
+\item Reverse: $K=\tfrac12\log_2\!\big[\eta_d\frac{5}{5(1-T)+T}+1-\eta_d\big]$ (the channel's pure-loss result).
+\end{steps}
+{\setlength{\tabcolsep}{3pt}\begin{tabular}{@{}l|c|c@{}}
+ & 10\,km & 50\,km\\\hline
+$I_{AB}$ / $I_{AE}$ & 0.855 / 0.654 & 0.222 / 1.101\\
+$K$ forward & \textbf{0.201} & \textbf{0} (negative)\\
+$K$ reverse & \textbf{0.470} & \textbf{0.054}
+\end{tabular}}\\
+\textit{Worked:} $\ket{1,2}\to\tfrac14(-\sqrt6\ket{3,0}+\sqrt2\ket{1,2}-\sqrt2\ket{2,1}+\sqrt6\ket{0,3})$.
+\textbf{Rate} $=$ (pulse rate)(channel $\eta$)(detector $\eta$)(basis match)$[1-2h(e)]$; $5{\times}10^6\cdot0.1$; Lecture uses $\eta$ as \emph{amplitude}. ``Explain the procedure''.
+
+\end{multicols*}
+\end{document}

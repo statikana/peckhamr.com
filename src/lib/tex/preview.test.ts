@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STARTER, escapeHtml, firstErrorLine, readGroup, stripComments, texToPreviewHtml } from './preview.ts';
+import { readFileSync } from 'node:fs';
+import { STARTER, escapeHtml, parseColumnSpec, firstErrorLine, readGroup, stripComments, texToPreviewHtml } from './preview.ts';
 
 const math = (tex: string, display: boolean) => `[${display ? 'D' : 'I'}:${tex.trim()}]`;
 const html = (src: string) => texToPreviewHtml(src, math).html;
@@ -56,7 +57,7 @@ See \cite{knuth,lamport} and \cite{knuth}. \url{https://x.y} \href{javascript:al
 	assert.deepEqual(r.citations, ['knuth', 'lamport']);
 	assert.match(r.html, /<a href="https:\/\/x\.y"/);
 	assert.match(r.html, /<a href="#"[^>]*>bad<\/a>/, 'no javascript: links');
-	assert.match(r.html, /<table class="tp-table"><tr><td>a<\/td><td>b<\/td><\/tr><tr><td>c<\/td><td>d<\/td><\/tr><\/table>/);
+	assert.match(r.html, /<table class="tp-table"><tr class="tp-hl"><td class="tp-l tp-bl tp-br">a<\/td><td class="tp-r tp-br">b<\/td><\/tr><tr class="tp-hlb"><td class="tp-l tp-bl tp-br">c<\/td><td class="tp-r tp-br">d<\/td><\/tr><\/table>/);
 	assert.match(r.html, /tp-figbox">fig\.png<\/span>/);
 	assert.match(r.html, /<figcaption>A dot<\/figcaption>/);
 	assert.match(r.html, /tp-refs/);
@@ -77,4 +78,107 @@ test('first error line from a TeX log', () => {
 	assert.deepEqual(firstErrorLine('(./main.tex\n./main.tex:12: Undefined control sequence.\nl.12 \\foo'), { line: 12, message: 'Undefined control sequence.' });
 	assert.deepEqual(firstErrorLine('! Missing $ inserted.\n<inserted text>\nl.7 x^2'), { line: 7, message: 'Missing $ inserted.' });
 	assert.equal(firstErrorLine('Output written on main.pdf'), null);
+});
+
+test('user macros: arguments, optional defaults, nesting, math and text', () => {
+	const out = html(String.raw`\newcommand{\ket}[1]{|#1\rangle}
+\newcommand\dg{^{\dagger}}
+\newcommand{\ah}{\hat a}
+\newcommand{\greet}[2][Hi]{#1, \textbf{#2}}
+\def\R{\mathbb{R}}
+\DeclareMathOperator{\Var}{Var}
+\DeclarePairedDelimiter{\abs}{\lvert}{\rvert}
+\begin{document}
+$\ket\alpha$ $\ket{0}$ $\ah\dg$ $\Var q$ $x\in\R^n$ $\abs*{x}$ \greet{you} \greet[Yo]{me}
+\end{document}`);
+	assert.match(out, /\[I:\|\\alpha\\rangle\]/);
+	assert.match(out, /\[I:\|0\\rangle\]/);
+	assert.match(out, /\[I:\\hat a\^\{\\dagger\}\]/);
+	assert.match(out, /\[I:\\operatorname\{Var\} q\]/);
+	assert.match(out, /\[I:x\\in\\mathbb\{R\}\^n\]/);
+	assert.match(out, /\[I:\\left\\lvert x\\right\\rvert\]/);
+	assert.match(out, /Hi, <strong>you<\/strong> Yo, <strong>me<\/strong>/);
+	assert.doesNotMatch(out, /newcommand|DeclareMathOperator/);
+});
+
+test('macros that recurse forever stop instead of hanging', () => {
+	const out = html(String.raw`\newcommand{\loop}{a\loop}\begin{document}x \loop y\end{document}`);
+	assert.match(out, /x a+/);
+});
+
+test('custom environments, enumitem labels and nested lists', () => {
+	const out = html(String.raw`\newenvironment{steps}{\begin{enumerate}[label=\alph*.,leftmargin=9pt]}{\end{enumerate}}
+\begin{document}
+\begin{steps}\item one \begin{itemize}\item inner a \item inner b\end{itemize} \item two\end{steps}
+\end{document}`);
+	assert.match(out, /<ol class="tp-enumerate" style="list-style-type:lower-alpha"><li>one\s*<ul class="tp-itemize"><li>inner a<\/li><li>inner b<\/li><\/ul><\/li><li>two<\/li><\/ol>/);
+});
+
+test('headings built from colorbox and parbox, switches, sizes and colors', () => {
+	const out = html(String.raw`\newcommand{\sect}[1]{\par\vspace{2pt}\noindent
+  \colorbox{black}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\color{white}\bfseries\strut #1}}\par\nobreak}
+\begin{document}\sect{STATES}
+Text {\small small \itshape both} after. \textcolor{red!30}{tint} \color{url(x)}{bad}
+\end{document}`);
+	assert.match(out, /<p><span class="tp-colorbox" style="background:black"><span class="tp-parbox tp-full"><span style="color:white"><strong>STATES<\/strong><\/span><\/span><\/span><\/p>/);
+	assert.match(out, /<span style="font-size:0\.9em">small <em>both<\/em><\/span> after/);
+	assert.match(out, /style="color:color-mix\(in srgb, red 30%, white\)">tint/);
+	assert.doesNotMatch(out, /url\(/, 'unknown colors never reach a style attribute');
+});
+
+test('tables: column specs with @{} and p{}, \\[1pt], multicolumn', () => {
+	assert.deepEqual(
+		parseColumnSpec('@{}l|c|p{3cm}|r@{}').map((c) => `${c.align}${c.bl ? '<' : ''}${c.br ? '>' : ''}`),
+		['l>', 'c>', 'l>', 'r']
+	);
+	assert.equal(parseColumnSpec('*{3}{c}').length, 3);
+	const out = html(String.raw`line\\[1pt]
+\begin{tabular}{@{}l|c@{}}
+x & y\\\hline
+\multicolumn{2}{c}{wide}
+\end{tabular}`);
+	assert.doesNotMatch(out, /\[1pt\]|@\{\}|l\|c/);
+	assert.match(out, /<tr><td class="tp-l tp-br">x<\/td><td class="tp-c">y<\/td><\/tr><tr class="tp-hl"><td colspan="2" class="tp-c">wide<\/td><\/tr>/);
+});
+
+test('multicols, minipage, theorems, proofs, pictures and boxes', () => {
+	const out = html(String.raw`\newtheorem{thm}{Theorem}
+\begin{document}
+\begin{multicols*}{2}text\end{multicols*}
+\begin{minipage}[t]{0.48\linewidth}m\end{minipage}
+\begin{thm}[Big] A.\end{thm}\begin{thm}B.\end{thm}
+\begin{proof}Easy.\end{proof}
+\begin{tikzpicture}\draw (0,0) -- (1,1);\end{tikzpicture}
+\begin{tcolorbox}[title=Note]boxed\end{tcolorbox}
+\end{document}`);
+	assert.match(out, /<div class="tp-cols" style="columns:14em 2"><p>text<\/p><\/div>/);
+	assert.match(out, /<div class="tp-minipage" style="width:48%"><p>m<\/p><\/div>/);
+	assert.match(out, /<strong>Theorem 1 \(Big\)\.<\/strong> A\./);
+	assert.match(out, /<strong>Theorem 2\.<\/strong> B\./);
+	assert.match(out, /<em>Proof\.<\/em> Easy\.<span class="tp-qed">∎<\/span>/);
+	assert.match(out, /tikzpicture picture \(drawn in the PDF\)/);
+	assert.match(out, /<div class="tp-box-title">Note<\/div><p>boxed<\/p>/);
+	assert.doesNotMatch(out, /\\draw|multicols/);
+});
+
+test('math environments stay math, accents, verb, siunitx, physics', () => {
+	const out = html(String.raw`\usepackage{physics}\begin{document}
+$\begin{pmatrix}a&b\end{pmatrix}$ caf\'e na\"{\i}ve \verb|a_b%| \SI{3}{\kilo\meter\per\second} $\dv{f}{x}$
+\end{document}`);
+	assert.match(out, /\[I:\\begin\{pmatrix\}a&b\\end\{pmatrix\}\]/);
+	assert.match(out, /café naïve/);
+	assert.match(out, /<code class="tp-tt">a_b%<\/code>/, '% inside \\verb is not a comment');
+	assert.match(out, /3&thinsp;km\/s/);
+	assert.match(out, /\\frac\{\\mathrm\{d\}f\}\{\\mathrm\{d\}x\}/);
+});
+
+test('a dense two-column exam sheet renders without leaking TeX', () => {
+	const src = readFileSync(new URL('./fixtures/exam-sheet.tex', import.meta.url), 'utf8');
+	const out = html(src);
+	const text = out.replace(/\[[ID]:[^\]]*\]/g, '').replace(/<[^>]+>/g, '');
+	for (const leak of ['\\', '@{}', '[1pt]', 'multicols', 'steps', 'label=']) assert.ok(!text.includes(leak), `leaked ${leak}: ${text.slice(text.indexOf(leak) - 60, text.indexOf(leak) + 60)}`);
+	assert.match(out, /tp-colorbox[^>]*><span class="tp-parbox tp-full"><span style="color:white"><strong>CONVENTIONS AND STATES/);
+	assert.match(out, /\[I:\\hat q=\\tfrac12\(\\hat a\+\\hat a\^\{\\dagger\}\)\]/);
+	assert.match(out, /<div class="tp-cols"/);
+	assert.match(out, /<em>Why:<\/em>/);
 });
