@@ -48,6 +48,25 @@ npm run db:gen              # after adding/editing a migration: re-embed into sr
 
 To change a schema, add a new numbered file (never edit an applied one), then run `npm run db:gen`. Tests and the homelab Magic backend apply the same files through `createSqliteD1(path, { migrate: [...] })` / `applyMigrations()`; `npm run check` fails if the generated module is stale.
 
+### Nightly Maintenance & Backups
+
+A cron trigger (`[triggers]` in `wrangler.toml`, 09:17 UTC) runs [`src/lib/server/maintenance.ts`](src/lib/server/maintenance.ts); `scripts/add-scheduled-handler.mjs` adds the `scheduled` handler to the adapter's Worker at build time. Each night it:
+
+- writes a gzipped SQL dump of each D1 database to R2 at `cosmo-drive/_backups/d1/<YYYY-MM-DD>/<db>.sql.gz` (30 days kept)
+- permanently deletes Drive items that have been in the trash for 30 days
+- releases abandoned upload-link uploads and removes expired sessions, pairing codes and metrics grants
+
+The result of the last run is in `cosmo-drive/_backups/last-run.json`. To restore:
+
+```bash
+wrangler r2 object get cosmo-drive/_backups/d1/<date>/peckhamr_drive.sql.gz --remote --file drive.sql.gz
+gunzip drive.sql.gz
+sqlite3 restored.db < drive.sql                                # or, into an empty D1 database:
+wrangler d1 execute <empty-db> --remote --file drive.sql
+```
+
+Run it locally with `npm run build && wrangler dev --test-scheduled`, then open `/__scheduled`.
+
 ### Magic Engine Tests
 
 ```bash
