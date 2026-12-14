@@ -84,6 +84,8 @@
 	let view = $state<'drive' | 'recent' | 'starred' | 'shares' | 'trash'>('drive');
 	let currentFolderId = $state('');
 	let breadcrumbs = $state<Array<{ id: string; name: string }>>([]);
+	/** Active share link of the folder being viewed ('' if none). */
+	let folderShareToken = $state('');
 	let folders = $state<DriveFolder[]>([]);
 	let files = $state<DriveFile[]>([]);
 	let allFolders = $state<Array<{ id: string; parent_id: string; name: string }>>([]);
@@ -104,6 +106,8 @@
 	let layout = $state<'grid' | 'list'>('grid');
 	let sortBy = $state<'updated' | 'name' | 'size'>('updated');
 	let searchQuery = $state('');
+	/** The folder being viewed, when inside one (the last breadcrumb). */
+	const currentCrumb = $derived(view === 'drive' && !searchQuery.trim() ? breadcrumbs.at(-1) : undefined);
 	let loading = $state(false);
 	let uploading = $state(false);
 	let uploadStatus = $state('');
@@ -402,6 +406,7 @@
 			const data = (await res.json()) as any;
 			if (data.ok) {
 				breadcrumbs = data.breadcrumbs || [];
+				folderShareToken = data.folder_share_token || '';
 				folders = data.folders || [];
 				files = data.files || [];
 				allFolders = data.all_folders || [];
@@ -1043,6 +1048,18 @@
 								<span class="crumb-sep">›</span>
 								<button type="button" class="crumb-btn" onclick={() => openFolder(c.id)}>{c.name}</button>
 							{/each}
+							{#if currentCrumb}
+								{@const here = currentCrumb}
+								<button
+									type="button"
+									class="sm-btn crumb-share"
+									class:shared={!!folderShareToken}
+									title={folderShareToken ? `"${here.name}" has a share link` : `Make a share link for "${here.name}"`}
+									onclick={() => openShare('folder', here.id, here.name, folderShareToken)}
+								>
+									{folderShareToken ? 'Shared' : 'Share'}
+								</button>
+							{/if}
 						{:else if view === 'recent'}
 							<span class="crumb-title">Recent Files</span>
 						{:else if view === 'starred'}
@@ -2244,6 +2261,13 @@
 		align-items: center;
 		gap: 0.4rem;
 		flex-wrap: wrap;
+	}
+	.crumb-share {
+		margin-left: 0.35rem;
+	}
+	.crumb-share.shared {
+		border-color: var(--mp-green, #2a8a4a);
+		color: var(--mp-green, #2a8a4a);
 	}
 	.crumb-btn,
 	.crumb-title {

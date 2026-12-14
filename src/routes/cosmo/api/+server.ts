@@ -605,6 +605,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		view,
 		folder_id: folderId,
 		breadcrumbs,
+		// Active share link of the folder being viewed, for the toolbar's Share button.
+		folder_share_token: folderId ? activeShareByTarget.get(`folder:${folderId}`) || '' : '',
 		folders: enrichedFolders,
 		files: enrichedFiles,
 		all_folders: allFoldersRes.results || [],
