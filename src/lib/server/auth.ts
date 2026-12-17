@@ -258,8 +258,10 @@ export async function resolveAuth(
 			.bind(tokenHash)
 			.first<Record<string, unknown>>();
 		if (row) {
-			db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?')
-				.bind(now, String(row.token_id))
+			// The rig runner uses its token every ~9 s; keep last_used_at to the minute so each
+			// call isn't a row written.
+			db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND last_used_at < ?')
+				.bind(now, String(row.token_id), now - 60_000)
 				.run()
 				.catch(() => {});
 			const user = rowToAuthUser(row, 'api_token');

@@ -74,6 +74,63 @@ async function setMetaKey(db: D1Database, key: string, value: string, now: numbe
 		.run();
 }
 
+// ---- Vault manifest cache ----
+// The laptop's vault sync asks for the manifest (and prunes) every ~36 s. Each call used to read
+// every row of notes and note_assets (~530 rows), which alone used most of the free 5M rows/day.
+// Every write to notes/note_assets bumps notes_meta.vault_version, and the manifest is cached
+// in the colo's Cache API under that version, so an unchanged vault costs a 1-row read.
+const MUTATING_ACTIONS = new Set([
+	'upsert_note',
+	'web_save_note',
+	'web_move_note',
+	'web_delete_note',
+	'upsert_asset',
+	'delete_note'
+	// 'prune' bumps the version itself, only when it actually deletes something.
+]);
+
+async function getVaultVersion(db: D1Database): Promise<string> {
+	const row = await db
+		.prepare("SELECT value FROM notes_meta WHERE key = 'vault_version'")
+		.first<{ value: string }>();
+	return row?.value || '0';
+}
+
+type VaultManifest = { notes: Record<string, string>; assets: Record<string, string> };
+
+function manifestCache(): Cache | null {
+	const c = (globalThis as { caches?: { default?: Cache } }).caches;
+	return c?.default ?? null;
+}
+
+async function getVaultManifest(db: D1Database): Promise<VaultManifest> {
+	const version = await getVaultVersion(db);
+	const cache = manifestCache();
+	const key = `https://notes-manifest.internal/v/${encodeURIComponent(version)}`;
+	if (cache && version !== '0') {
+		const hit = await cache.match(key).catch(() => undefined);
+		if (hit) return (await hit.json()) as VaultManifest;
+	}
+	const [notesRes, assetsRes] = await Promise.all([
+		db.prepare('SELECT path, sha256 FROM notes').all<{ path: string; sha256: string }>(),
+		db.prepare('SELECT path, sha256 FROM note_assets').all<{ path: string; sha256: string }>()
+	]);
+	const manifest: VaultManifest = { notes: {}, assets: {} };
+	for (const r of notesRes.results || []) manifest.notes[r.path] = r.sha256;
+	for (const r of assetsRes.results || []) manifest.assets[r.path] = r.sha256;
+	if (cache && version !== '0') {
+		await cache
+			.put(
+				key,
+				new Response(JSON.stringify(manifest), {
+					headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=86400' }
+				})
+			)
+			.catch(() => {});
+	}
+	return manifest;
+}
+
 async function countPendingEdits(db: D1Database): Promise<number> {
 	const row = await db
 		.prepare("SELECT COUNT(*) AS cnt FROM note_edits WHERE status = 'pending'")
@@ -171,20 +228,15 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	}
 
 	if (action === 'manifest') {
-		const [notesRes, assetsRes, pendingCount, pendingUploads] = await Promise.all([
-			db.prepare('SELECT path, sha256 FROM notes').all<{ path: string; sha256: string }>(),
-			db.prepare('SELECT path, sha256 FROM note_assets').all<{ path: string; sha256: string }>(),
+		const [manifest, pendingCount, pendingUploads] = await Promise.all([
+			getVaultManifest(db),
 			countPendingEdits(db),
 			countPendingUploads(db)
 		]);
-		const notesMap: Record<string, string> = {};
-		const assetsMap: Record<string, string> = {};
-		for (const r of notesRes.results || []) notesMap[r.path] = r.sha256;
-		for (const r of assetsRes.results || []) assetsMap[r.path] = r.sha256;
 		return jsonResponse({
 			ok: true,
-			notes: notesMap,
-			assets: assetsMap,
+			notes: manifest.notes,
+			assets: manifest.assets,
 			pending_edits_count: pendingCount,
 			pending_uploads_count: pendingUploads
 		});
@@ -826,6 +878,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	const body = (await request.json()) as Record<string, any>;
 	const action = String(body.action || '');
+	if (MUTATING_ACTIONS.has(action)) {
+		// Bumped before the write: a reader that sees the new version may recompute early, never late.
+		await setMetaKey(db, 'vault_version', `${now}-${Math.random().toString(36).slice(2, 8)}`, now);
+	}
 
 	if (action === 'verify_key') {
 		const [meta, pendingCount, pendingUploads] = await Promise.all([
@@ -1162,17 +1218,24 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	if (action === 'sync_heartbeat') {
-		await setMetaKey(db, 'last_vault_sync_at', String(now), now);
+		// Called every ~36 s. Each upsert is a row written (free plan: 100k/day), so only write
+		// values that changed, and refresh last_vault_sync_at at most once a minute.
+		const meta = await getMetaMap(db);
+		const wanted: Record<string, string> = {};
+		if (now - Number(meta.last_vault_sync_at || 0) >= 60_000) wanted.last_vault_sync_at = String(now);
 		if (typeof body.hostname === 'string' && body.hostname.trim()) {
-			await setMetaKey(db, 'last_vault_hostname', body.hostname.trim().slice(0, 80), now);
+			wanted.last_vault_hostname = body.hostname.trim().slice(0, 80);
 		}
 		if (body.last_git_sync_at) {
-			await setMetaKey(db, 'last_git_sync_at', String(Number(body.last_git_sync_at) || 0), now);
+			wanted.last_git_sync_at = String(Number(body.last_git_sync_at) || 0);
 		}
 		if (typeof body.last_git_commit === 'string' && body.last_git_commit.trim()) {
-			await setMetaKey(db, 'last_git_commit', body.last_git_commit.trim().slice(0, 40), now);
+			wanted.last_git_commit = body.last_git_commit.trim().slice(0, 40);
 		}
-		return jsonResponse({ ok: true, last_vault_sync_at: now });
+		for (const [key, value] of Object.entries(wanted)) {
+			if (meta[key] !== value) await setMetaKey(db, key, value, now);
+		}
+		return jsonResponse({ ok: true, last_vault_sync_at: Number(wanted.last_vault_sync_at || meta.last_vault_sync_at || now) });
 	}
 
 	if (action === 'upsert_asset') {
@@ -1217,6 +1280,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	if (action === 'prune') {
+		// Called every sync cycle. Compare against the cached manifest, so an unchanged vault
+		// costs a few rows, and only touch the tables when something really has to go.
 		const validNotePaths = new Set<string>(body.valid_notes || []);
 		const validAssetPaths = new Set<string>(body.valid_assets || []);
 		const pendingRes = await db
@@ -1225,25 +1290,28 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		for (const p of pendingRes.results || []) {
 			validNotePaths.add(p.path);
 		}
-		const existingNotes = await db.prepare('SELECT path FROM notes').all<{ path: string }>();
-		for (const r of existingNotes.results || []) {
-			if (!validNotePaths.has(r.path)) {
-				await db.prepare('DELETE FROM notes WHERE path = ?').bind(r.path).run();
-			}
+		const manifest = await getVaultManifest(db);
+		const goneNotes = Object.keys(manifest.notes).filter((path) => !validNotePaths.has(path));
+		const pruneAssets = body.prune_assets !== false && Array.isArray(body.valid_assets);
+		const goneAssets = pruneAssets ? Object.keys(manifest.assets).filter((path) => !validAssetPaths.has(path)) : [];
+		if (goneNotes.length || goneAssets.length) {
+			await setMetaKey(db, 'vault_version', `${now}-${Math.random().toString(36).slice(2, 8)}`, now);
 		}
-		if (body.prune_assets !== false && Array.isArray(body.valid_assets)) {
+		for (const path of goneNotes) {
+			await db.prepare('DELETE FROM notes WHERE path = ?').bind(path).run();
+		}
+		if (goneAssets.length) {
 			const bucket = getDriveBucket(platform);
-			const existingAssets = await db
-				.prepare('SELECT path, r2_key FROM note_assets')
-				.all<{ path: string; r2_key: string }>();
-			for (const r of existingAssets.results || []) {
-				if (!validAssetPaths.has(r.path)) {
-					if (bucket && r.r2_key) await bucket.delete(r.r2_key).catch(() => {});
-					await db.prepare('DELETE FROM note_assets WHERE path = ?').bind(r.path).run();
-				}
+			for (const path of goneAssets) {
+				const row = await db
+					.prepare('SELECT r2_key FROM note_assets WHERE path = ?')
+					.bind(path)
+					.first<{ r2_key: string }>();
+				if (bucket && row?.r2_key) await bucket.delete(row.r2_key).catch(() => {});
+				await db.prepare('DELETE FROM note_assets WHERE path = ?').bind(path).run();
 			}
 		}
-		return jsonResponse({ ok: true });
+		return jsonResponse({ ok: true, pruned_notes: goneNotes.length, pruned_assets: goneAssets.length });
 	}
 
 	return jsonResponse({ ok: false, error: `Unknown POST action: ${action}` }, 400);

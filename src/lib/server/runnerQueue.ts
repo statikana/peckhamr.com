@@ -15,6 +15,7 @@ import { saveJobResult, type JobRow } from './studioApi.ts';
 
 export const MAX_ATTEMPTS = 3;
 export const CLAIM_GRACE_MS = 2 * 60 * 1000;
+const RUNNER_SEEN_WRITE_MS = 20_000;
 const LOG_KEEP = 20_000;
 
 export function cleanRunnerName(raw: unknown): string {
@@ -54,9 +55,15 @@ export async function claimJob(db: D1Database, runner: string, types: string[], 
 	const known = types.filter((t) => t in RUNNER_TYPES);
 	if (!known.length) return null;
 	await requeueStale(db, now);
+	// The runner asks every ~9 s; runnerOnline() allows 60 s, so a write every 20 s is enough.
+	// The WHERE makes the upsert a no-op (no row written) when the last check-in is recent.
 	await db
-		.prepare("INSERT INTO device_state (key, value, updated_at) VALUES ('runner_last_seen', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-		.bind(`${runner}@${now}`, now)
+		.prepare(
+			`INSERT INTO device_state (key, value, updated_at) VALUES ('runner_last_seen', ?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+			 WHERE device_state.updated_at < ? OR device_state.value NOT LIKE ?`
+		)
+		.bind(`${runner}@${now}`, now, now - RUNNER_SEEN_WRITE_MS, `${runner}@%`)
 		.run();
 	const placeholders = known.map(() => '?').join(', ');
 	const candidates = await db

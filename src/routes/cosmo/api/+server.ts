@@ -29,6 +29,8 @@ import {
 export const trailingSlash = 'ignore';
 
 
+const HEARTBEAT_WRITE_MS = 20_000;
+
 async function getDeviceState(db: D1Database): Promise<Record<string, string>> {
 	const { results } = await db
 		.prepare('SELECT key, value, updated_at FROM device_state')
@@ -591,19 +593,21 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	// ---- Laptop heartbeat + shared clipboard ----
 	if (action === 'heartbeat') {
-		if (typeof body.tunnel_url === 'string') {
-			await setDeviceKey(db, 'tunnel_url', body.tunnel_url, now);
+		// The laptop sends this every ~9 s. Writing four rows each time was ~37k of the free
+		// 100k rows written/day, so write only values that changed, and refresh last_heartbeat
+		// at most every 20 s (the site calls the PC offline after 45 s).
+		const before = await getDeviceState(db);
+		const wanted: Record<string, string> = {};
+		if (typeof body.tunnel_url === 'string') wanted.tunnel_url = body.tunnel_url;
+		if (typeof body.gpu_status === 'string') wanted.gpu_status = body.gpu_status;
+		if (typeof body.hostname === 'string') wanted.hostname = body.hostname;
+		if (now - Number(before.last_heartbeat || 0) >= HEARTBEAT_WRITE_MS) wanted.last_heartbeat = String(now);
+		for (const [key, value] of Object.entries(wanted)) {
+			if (before[key] !== value) await setDeviceKey(db, key, value, now);
 		}
-		if (typeof body.gpu_status === 'string') {
-			await setDeviceKey(db, 'gpu_status', body.gpu_status, now);
-		}
-		if (typeof body.hostname === 'string') {
-			await setDeviceKey(db, 'hostname', body.hostname, now);
-		}
-		await setDeviceKey(db, 'last_heartbeat', String(now), now);
 
 		const [dev, pendingStudio] = await Promise.all([
-			getDeviceState(db),
+			Promise.resolve(before),
 			// Signed jobs (tex) belong to the rig runner; the old poller must not see them.
 			db.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' AND ticket = '' ORDER BY created_at ASC LIMIT 10").all()
 		]);
