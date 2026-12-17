@@ -481,9 +481,15 @@ describe('Worker Magic API proxy (Part 3)', () => {
 			timeoutMs: 20,
 			errorLogger: () => {},
 			fetchImpl: async (_input, init) => {
+				// AbortSignal.timeout() uses an unref'd timer in Node, so hold the
+				// event loop open until it fires or the test runner cancels the test.
+				const keepAlive = setInterval(() => {}, 1_000);
 				await new Promise((_resolve, reject) => {
-					init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-				});
+					init?.signal?.addEventListener('abort', () => {
+						clearInterval(keepAlive);
+						reject(init.signal?.reason);
+					});
+				}).finally(() => clearInterval(keepAlive));
 				return new Response('unreachable');
 			}
 		});
