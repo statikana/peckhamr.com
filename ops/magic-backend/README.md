@@ -22,7 +22,7 @@ One codebase supports both deployment modes, controlled by `MAGIC_MODE` in `wran
 
 Key invariants:
 - Unset or unknown `MAGIC_MODE` defaults to `cloudflare`.
-- `MAGIC_MODE = "homelab"` **never silently falls back** to D1: if `MAGIC_BACKEND_URL` or `MAGIC_PROXY_SECRET` is missing, `/api/*` returns `503` JSON naming the missing setting; if the tunnel/home server is unreachable or times out (>10 s), the game routes return `503` JSON (`"The game server is offline. Try again in a minute."`).
+- `MAGIC_MODE = "homelab"` **never silently falls back** to D1: if `MAGIC_BACKEND_URL` or `MAGIC_PROXY_SECRET` is missing, `/api/*` returns `503` JSON naming the missing setting; if the tunnel/home server is unreachable, times out (>10 s), or Cloudflare answers with its own non-JSON 5xx error page (tunnel down, PC off: 502/530/1033), the game routes return `503` JSON (`"The game server is offline. Try again in a minute."`). Backend errors are always JSON and pass through unchanged.
 - Check which mode is live at any time:
   ```bash
   curl -sS https://peckhamr.com/magic/api/healthz | jq .

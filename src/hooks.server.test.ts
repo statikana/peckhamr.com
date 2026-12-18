@@ -518,6 +518,46 @@ describe('Worker Magic API proxy (Part 3)', () => {
 		});
 	});
 
+	it('turns Cloudflare tunnel error pages into the offline 503 but passes backend JSON errors through', async () => {
+		const env = {
+			MAGIC_MODE: 'homelab',
+			MAGIC_BACKEND_URL: 'https://magic-backend.peckhamr.com',
+			MAGIC_PROXY_SECRET: 'sec'
+		};
+		const run = (upstream: Response) =>
+			createHandle({ errorLogger: () => {}, fetchImpl: async () => upstream })({
+				event: makeEvent('https://peckhamr.com/magic/api/lobby?code=ABC123', {
+					method: 'GET',
+					routeId: '/magic/api/lobby',
+					env
+				}),
+				resolve: async () => new Response('must not fall back')
+			});
+
+		for (const status of [502, 530]) {
+			const res = await run(
+				new Response('<html>Error 1033</html>', {
+					status,
+					headers: { 'content-type': 'text/html; charset=UTF-8' }
+				})
+			);
+			assert.equal(res.status, 503);
+			assert.deepEqual(await res.json(), { ok: false, error: OFFLINE_ERROR_MESSAGE });
+		}
+
+		const backendErr = await run(
+			new Response(JSON.stringify({ ok: false, error: 'engine exploded' }), {
+				status: 500,
+				headers: { 'content-type': 'application/json' }
+			})
+		);
+		assert.equal(backendErr.status, 500);
+		assert.deepEqual(await backendErr.json(), { ok: false, error: 'engine exploded' });
+
+		const notFound = await run(new Response('nope', { status: 404 }));
+		assert.equal(notFound.status, 404);
+	});
+
 	it('/magic/api/healthz reports cloudflare mode in Worker and homelab mode via proxy', async () => {
 		// 1. cloudflare mode -> Worker route answers with mode: 'cloudflare'
 		const db = createSqliteD1(':memory:', { migrate: ['magic', 'auth'] });

@@ -148,6 +148,17 @@ function buildProxyResponse(upstream: Response): Response {
 	});
 }
 
+/**
+ * A 5xx that isn't JSON came from Cloudflare's edge, not the backend (which
+ * always answers JSON): tunnel down, PC off (530/1033), bad gateway. Players
+ * get the offline message instead of Cloudflare's HTML error page.
+ */
+export function isEdgeError(upstream: Response): boolean {
+	if (upstream.status < 500) return false;
+	const type = (upstream.headers.get('content-type') || '').toLowerCase();
+	return !type.includes('application/json');
+}
+
 export const PROXY_TIMEOUT_MS = 10_000;
 export const OFFLINE_ERROR_MESSAGE = 'The game server is offline. Try again in a minute.';
 
@@ -202,6 +213,14 @@ export async function proxyMagicApiRequest(
 
 	try {
 		const upstream = await fetchFn(targetUrl, init);
+		if (isEdgeError(upstream)) {
+			await upstream.body?.cancel();
+			logError(
+				`[magic-proxy] Tunnel or edge error ${upstream.status} (${method} ${routePath}):`,
+				upstream.headers.get('content-type') || 'no content-type'
+			);
+			return jsonResponse({ ok: false, error: OFFLINE_ERROR_MESSAGE }, 503);
+		}
 		if (identity.newSessionToken) {
 			return await attachNewGuestSession(upstream, identity.newSessionToken, event.request);
 		}
