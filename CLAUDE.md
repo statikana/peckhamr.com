@@ -10,7 +10,7 @@ Personal site and multi-app platform: SvelteKit 3 + Svelte 5 (runes) on Cloudfla
 - `node --test src/lib/magic/architecture.test.ts`: Magic architecture ratchet (CI runs it)
 - `npm run courses:validate`: validates `static/courses-data/` (CI runs it)
 - `npm run deploy`: build, apply **remote** D1 migrations, then `wrangler deploy`
-- `npm run gen`: regenerate `worker-configuration.d.ts` after changing `wrangler.toml`
+- `npm run gen`: regenerate `worker-configuration.d.ts` after changing `wrangler.toml` (ignores `.env` and the built worker, so the output matches CI)
 
 ## "commit" means commit + push + deploy
 When I say commit: commit, `git push`, then `npm run deploy`, without stopping to ask in between. Exception: stop and flag it first if the change adds a D1 migration that drops or rewrites data.
