@@ -3,7 +3,7 @@
     import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
     import SiteBar from "../../lib/bloom/SiteBar.svelte";
 
-    const PDF_URL = "/ryan_peckham_resume.pdf";
+    const PDF_URL = `/ryan_peckham_resume.pdf?v=${__RESUME_PDF_VERSION__}`;
     const MIN_ZOOM = 0.75;
     const MAX_ZOOM = 2.5;
     const ZOOM_STEP = 0.25;
