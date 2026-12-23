@@ -25,21 +25,30 @@ export default {
 		for (const k of CF_FIELDS) if (request.cf?.[k] !== undefined) cf[k] = request.cf[k];
 		headers.set('x-peckhamr-cf', JSON.stringify(cf));
 
-		let res;
-		try {
-			res = await fetch(target, {
+		const idempotent = request.method === 'GET' || request.method === 'HEAD';
+		const send = () =>
+			fetch(target, {
 				method: request.method,
 				headers,
-				body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+				body: idempotent ? undefined : request.body,
 				redirect: 'manual'
-			});
-		} catch {
-			return offline(request);
+			}).catch(() => null);
+		const down = (res) => !res || (ORIGIN_DOWN.has(res.status) && !res.headers.has('x-peckhamr-origin'));
+
+		let res = await send();
+		// A deploy restarts the site for a few seconds: retry GET/HEAD before showing the offline
+		// page. (Other methods can't be replayed; their body has been sent.)
+		for (const wait of idempotent ? RETRY_MS : []) {
+			if (!down(res)) break;
+			await res?.body?.cancel();
+			await new Promise((r) => setTimeout(r, wait));
+			res = await send();
 		}
-		if (ORIGIN_DOWN.has(res.status) && !res.headers.has('x-peckhamr-origin')) return offline(request);
-		return res;
+		return down(res) ? offline(request) : res;
 	}
 };
+
+const RETRY_MS = [1000, 2000];
 
 function offline(request) {
 	const accept = request.headers.get('accept') || '';

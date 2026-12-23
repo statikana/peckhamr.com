@@ -7,10 +7,11 @@ main = "worker.js"
 compatibility_date = "2026-10-17"
 workers_dev = true
 preview_urls = false
-
-[vars]
-ORIGIN_HOST = "origin.peckhamr.com"
-
+# Before any [table]: TOML puts every key after [vars] inside it, which once turned this into an
+# environment variable and left the domain unattached.
 routes = [
     { pattern = "peckhamr.com", custom_domain = true }
 ]
+
+[vars]
+ORIGIN_HOST = "origin.peckhamr.com"

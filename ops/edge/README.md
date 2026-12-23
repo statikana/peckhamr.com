@@ -20,9 +20,13 @@ npx wrangler deploy
 sops -d --extract '["peckhamr-env"]' ~/nixos/secrets/rig.yaml | sed -n 's/^ORIGIN_SECRET=//p' | npx wrangler secret put ORIGIN_SECRET
 ```
 
-`wrangler.toml` here holds the `peckhamr.com` custom domain. If a deploy ever leaves the domain
-unattached (it happened once, during the move), attach it to `peckhamr-edge` under
-Workers > peckhamr-edge > Domains & Routes.
+`wrangler.toml` here holds the `peckhamr.com` custom domain (`routes`, which must stay above
+`[vars]`: until 2026-12-23 it sat below and was read as a variable, which is likely how the domain
+came unattached once during the move). If the domain is ever unattached, attach it to
+`peckhamr-edge` under Workers > peckhamr-edge > Domains & Routes.
+
+`GET`/`HEAD` requests are retried twice (after 1 s and 2 s) before the offline page, so the few
+seconds a deploy restarts the site don't show it.
 
 ## The move (2026-12-23)
 
