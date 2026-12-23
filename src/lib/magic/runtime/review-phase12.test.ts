@@ -1,4 +1,5 @@
 import { describe, it, mock } from 'node:test';
+import { tableFile, uiCode } from '../test/tableSources.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -432,7 +433,7 @@ describe('Phase 2 (§3): Engine-version gate (enforceEngineVersion)', () => {
 });
 
 describe('Phase 5 (§6): ChoiceSpec and PromptPurpose exhaustiveness guards (#2)', () => {
-	it('exports ChoiceKind exhaustiveness guard and renders all 6 ChoiceKind branches in ArenaTable.svelte', () => {
+	it('exports ChoiceKind exhaustiveness guard and renders all 6 ChoiceKind branches on the table', () => {
 		const allKinds = (choicesMod as Record<string, unknown>).ALL_CHOICE_KINDS as
 			| readonly ChoiceKind[]
 			| undefined;
@@ -469,23 +470,11 @@ describe('Phase 5 (§6): ChoiceSpec and PromptPurpose exhaustiveness guards (#2)
 			assert.equal(checkKind!(sample), sample.kind);
 		}
 
-		const dir = dirname(new URL(import.meta.url).pathname);
-		const arenaTableSrc = readFileSync(join(dir, '..', 'ArenaTable.svelte'), 'utf8');
-		const choiceModalSrc = readFileSync(join(dir, '..', 'ui', 'ChoicePromptModal.svelte'), 'utf8');
-		assert.ok(
-			arenaTableSrc.includes('<ChoicePromptModal'),
-			'ArenaTable.svelte must delegate choice prompts to ChoicePromptModal.svelte'
-		);
+		// The dock asks short questions; the panel asks the rest.
+		const src = [tableFile('Dock.svelte'), tableFile('PromptPanel.svelte')].map(uiCode).join('\n');
 		for (const kind of allKinds!) {
-			assert.ok(
-				choiceModalSrc.includes(`choice.kind === '${kind}'`),
-				`ChoicePromptModal.svelte must have a choice branch for choice.kind === '${kind}'`
-			);
+			assert.ok(src.includes(`{#if choice.kind === '${kind}'`) || src.includes(`{:else if choice.kind === '${kind}'`), `The table must show choice.kind === '${kind}'`);
 		}
-		assert.ok(
-			choiceModalSrc.includes('_exhaustiveChoice: never = choice'),
-			'ChoicePromptModal.svelte must include a compile-time never exhaustiveness check on choice'
-		);
 	});
 
 	it('covers every PromptPurpose emitted by the engine with either a dedicated purpose branch or a valid ChoiceKind fallback', () => {

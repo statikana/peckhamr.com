@@ -96,21 +96,8 @@ describe('UI sticky-bottom scroll controller for Pod Chat & Rules Log', () => {
 		assert.equal(isNearBottom({ scrollTop: 270, scrollHeight: 500, clientHeight: 200 }), false);
 	});
 
-	it('wires both Pod Chat and Rules Log chronologically with stickyBottom in RightDock and Room', () => {
-		const dockSrc = fs.readFileSync(
-			path.resolve('src/lib/magic/ui/RightDock.svelte'),
-			'utf8'
-		);
-		const lobbySrc = fs.readFileSync(
-			path.resolve('src/lib/magic/lobby/Room.svelte'),
-			'utf8'
-		);
-
-		assert.equal(dockSrc.includes('[...gameState.log].reverse()'), false);
-		assert.match(dockSrc, /\{#each gameState\.log as entry \(entry\.id\)\}/);
-		assert.equal(dockSrc.match(/use:stickyBottom=/g)?.length, 2);
-		assert.match(dockSrc, /chatForceNonce \+= 1/);
-
+	it('keeps the room chat pinned to the newest message', () => {
+		const lobbySrc = fs.readFileSync(path.resolve('src/lib/magic/lobby/Room.svelte'), 'utf8');
 		assert.equal(lobbySrc.match(/use:stickyBottom=/g)?.length, 1);
 		assert.match(lobbySrc, /chatForceNonce \+= 1/);
 	});

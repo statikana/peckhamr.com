@@ -1,17 +1,12 @@
 <script lang="ts">
 	/** One permanent on the battlefield, or a stack of identical ones. */
 	import type { PermanentView } from '../ui/boardViewModel.ts';
-	import { permanentStatuses } from './status.ts';
+	import { permanentStatuses, SHOWN_KEYWORDS } from './status.ts';
 	import type { TableController } from './tableController.svelte.ts';
 	import { shortName } from './text.ts';
 	import { cardTint } from './tint.ts';
 
 	let { t, views, size }: { t: TableController; views: PermanentView[]; size: number } = $props();
-
-	const SHOWN_KEYWORDS = new Set([
-		'flying', 'trample', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'reach', 'menace', 'first strike',
-		'double strike', 'hexproof', 'indestructible', 'ward', 'defender', 'shroud', 'protection', 'infect', 'toxic'
-	]);
 
 	// In a stack, whichever card can be used stands in for the rest.
 	const view = $derived(views.find((v) => t.glow(v.instanceId) !== null) ?? views[0]);

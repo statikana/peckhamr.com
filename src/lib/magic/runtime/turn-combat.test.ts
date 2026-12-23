@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test';
+import { tableFile, uiCode } from '../test/tableSources.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1185,28 +1186,13 @@ describe('Turn Controls UI & Legality Helpers (checkEndTurnLegality / checkManda
 		assert.equal(checkEndTurnLegality(state, p1.playerId).ok, true);
 	});
 
-	it('renders turn-phase-box, primary-step-btn, and end-turn-btn unconditionally in ArenaTable.svelte', () => {
-		const dir = new URL('.', import.meta.url).pathname;
-		const src = readFileSync(join(dir, '..', 'ArenaTable.svelte'), 'utf8');
-		const start = src.indexOf('<div class="arena-controls">');
-		assert.ok(start >= 0, 'Expected .arena-controls container in ArenaTable.svelte');
-		const block = src.slice(start, start + 2400);
-
-		assert.ok(block.includes('class="turn-phase-box"'), 'Expected turn phase/step info panel');
-		assert.ok(
-			block.includes('class="turn-ctrl-btn primary-step-btn"'),
-			'Expected fixed-slot next phase / pass priority button'
-		);
-		assert.ok(
-			block.includes('class="turn-ctrl-btn end-turn-btn"'),
-			'Expected fixed-slot pass to end of turn button'
-		);
-		const endControls = block.indexOf('</div>\n\t\t\t\t\t</div>');
-		const controlsInner = endControls >= 0 ? block.slice(0, endControls) : block;
-		assert.equal(
-			controlsInner.includes('{#if'),
-			false,
-			'.arena-controls must not conditionally mount/unmount buttons with {#if}'
-		);
+	it('always shows the turn track and the main button on the table', () => {
+		const table = uiCode(tableFile('GameTable.svelte'));
+		assert.match(table, /<TurnTrack\b/);
+		assert.match(table, /<Dock\b/);
+		// The dock's last branch is the main button, whatever the step (its label comes from turnFlow.ts).
+		const dock = uiCode(tableFile('Dock.svelte'));
+		assert.match(dock.slice(dock.lastIndexOf('{:else}\n\t\t{#if t.asking')), /class="go \{a\.primary\.kind\}"/);
 	});
+
 });

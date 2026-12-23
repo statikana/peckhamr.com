@@ -46,7 +46,6 @@ import { spellAdditionalCost, spellCastRestrictions } from './runtime/costs.ts';
 import { PRECON_DECKS, STAPLE_CARDS } from './precons.ts';
 import { validateCommanderDeck } from './scryfall.ts';
 import { matchesScryfallQuery } from './search.ts';
-import { computeBezierPath } from './vfx.ts';
 import { runAutomatedPriorityAndBots } from './ai.ts';
 import {
 	DEFAULT_LOBBY_RULES,
@@ -1370,43 +1369,6 @@ describe('8. Scryfall Search Syntax, VFX Bezier Alignment & AI Legality', () => 
 		assert.equal(matchesScryfallQuery(counterspell, 't:instant c:u -t:creature'), true);
 		assert.equal(matchesScryfallQuery(counterspell, 't:creature'), false);
 		assert.equal(matchesScryfallQuery(counterspell, 't:instant o:"counter target"'), true);
-	});
-
-	it('computes Bezier paths with zero endpoint curvature so arrowheads align with the line', () => {
-		const x1 = 400;
-		const y1 = 600;
-		const x2 = 750;
-		const y2 = 220;
-		const path = computeBezierPath(x1, y1, x2, y2);
-		const m = path.match(
-			/^M\s+([\d.-]+)\s+([\d.-]+)\s+C\s+([\d.-]+)\s+([\d.-]+),\s+([\d.-]+)\s+([\d.-]+),\s+([\d.-]+)\s+([\d.-]+)$/
-		);
-		assert.ok(m, `Unexpected Bezier path format: ${path}`);
-		const [, , , cx1Str, cy1Str, cx2Str, cy2Str, ex2Str, ey2Str] = m;
-		const cx1 = Number(cx1Str);
-		const cy1 = Number(cy1Str);
-		const cx2 = Number(cx2Str);
-		const cy2 = Number(cy2Str);
-		const ex2 = Number(ex2Str);
-		const ey2 = Number(ey2Str);
-
-		// Endpoint tangent (ex2 - cx2, ey2 - cy2) must be strictly colinear with (ex2 - cx1, ey2 - cy1)
-		const crossProduct = (ex2 - cx2) * (ey2 - cy1) - (ey2 - cy2) * (ex2 - cx1);
-		assert.ok(
-			Math.abs(crossProduct) < 1e-6,
-			`Expected colinear control points at tip, got crossProduct=${crossProduct}`
-		);
-
-		// Also verify vertically stacked targets (e.g., stack-to-stack where x1 === x2) produce a non-zero horizontal bow
-		const stackPath = computeBezierPath(1100, 300, 1100, 380);
-		const sm = stackPath.match(
-			/^M\s+([\d.-]+)\s+([\d.-]+)\s+C\s+([\d.-]+)\s+([\d.-]+),\s+([\d.-]+)\s+([\d.-]+),\s+([\d.-]+)\s+([\d.-]+)$/
-		)!;
-		assert.ok(Number(sm[3]) < 1100, 'Vertical stack-to-stack arrow bows horizontally to avoid 0-width bounding box');
-		const stackCross =
-			(Number(sm[7]) - Number(sm[5])) * (Number(sm[8]) - Number(sm[4])) -
-			(Number(sm[8]) - Number(sm[6])) * (Number(sm[7]) - Number(sm[3]));
-		assert.ok(Math.abs(stackCross) < 1e-6);
 	});
 
 	it('ensures AI bots never cast illegal spells when no valid targets exist', () => {

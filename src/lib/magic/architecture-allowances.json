@@ -24,8 +24,7 @@
 		"runtime/layers.ts": 0
 	},
 	"rawTypeLineRead": {
-		"engine.ts": 0,
-		"ui/PermanentCard.svelte": 0
+		"engine.ts": 0
 	},
 	"moveObjectResetOptOut": {
 		"runtime/zones.ts": 0,

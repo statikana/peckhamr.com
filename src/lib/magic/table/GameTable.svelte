@@ -41,7 +41,6 @@
 		onGameAction,
 		onSendChat,
 		onLeaveMatch,
-		onUseClassic,
 		onClearError
 	}: {
 		gameState: GameState;
@@ -52,7 +51,6 @@
 		onGameAction: (action: GameActionPayload) => void | Promise<void>;
 		onSendChat: (message: string) => void | Promise<void>;
 		onLeaveMatch: () => void;
-		onUseClassic: () => void;
 		onClearError: () => void;
 	} = $props();
 
@@ -172,7 +170,6 @@
 							</select>
 						</label>
 						<p class="keys"><kbd>Space</kbd> main button<br /><kbd>Shift</kbd> <kbd>Space</kbd> end turn<br /><kbd>Esc</kbd> cancel<br />Right-click or hold a card to read it</p>
-						<button type="button" class="t-btn" onclick={onUseClassic}>Use the classic table</button>
 						<button type="button" class="t-btn" onclick={onLeaveMatch}>Back to the lobby</button>
 						{#if gameState.status !== 'finished' && !t.me.lost}
 							<button type="button" class="t-btn danger" onclick={() => ((conceding = true), (menuOpen = false))}>Concede</button>

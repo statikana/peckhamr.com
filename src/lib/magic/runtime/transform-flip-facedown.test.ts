@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test';
+import { TABLE_UI_FILES, uiCode } from '../test/tableSources.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1020,22 +1021,19 @@ describe('Transform, Flip, Morph, Megamorph, Disguise & Face-Down Rules', () => 
 		assert.equal(getCreaturePower(onBoard, state), 4);
 	});
 
-	it('keeps ArenaTable.svelte and ai.ts strictly keyword-blind for transform/flip/morph/megamorph/disguise', () => {
+	it('keeps the table UI and ai.ts strictly keyword-blind for transform/flip/morph/megamorph/disguise', () => {
 		const thisDir = path.dirname(fileURLToPath(import.meta.url));
 		const aiSrc = fs.readFileSync(path.resolve(thisDir, '../ai.ts'), 'utf8');
-		const uiSrc = fs.readFileSync(path.resolve(thisDir, '../ArenaTable.svelte'), 'utf8');
-		const uiScriptOnly = uiSrc.slice(0, uiSrc.indexOf('<style>'));
+		const uiScriptOnly = TABLE_UI_FILES.map(uiCode).join('\n');
 		const forbidden = /\b(morph|megamorph|disguise|transform|transforms)\b/gi;
 		assert.deepEqual(aiSrc.match(forbidden) ?? [], [], 'ai.ts must remain keyword-blind');
 		assert.deepEqual(
 			uiScriptOnly.match(forbidden) ?? [],
 			[],
-			'ArenaTable.svelte script/markup must remain keyword-blind'
+			'the table UI must remain keyword-blind'
 		);
 		assert.equal(/\bflip\b/i.test(aiSrc), false, 'ai.ts must not mention flip');
-		const uiFlipMatches = uiScriptOnly.match(/\bflip\b/gi) ?? [];
-		// Existing "Flip / View Other Face" zoom preview button (3 tokens: zoom-flip-btn, flip-face-btn, Flip label)
-		assert.ok(uiFlipMatches.length <= 3, `unexpected flip check in UI: ${uiFlipMatches.join(', ')}`);
+		assert.equal(/\bflip\b/i.test(uiScriptOnly), false, 'the table UI must not mention flip');
 	});
 });
 

@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test';
+import { TABLE_UI_FILES, uiCode } from '../test/tableSources.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1130,12 +1131,10 @@ describe('Track F Slice 2 — Rename Invariance, Bot Graveyard Activation, & Zer
 		);
 	});
 
-	it('ArenaTable.svelte and ai.ts contain zero string literals for unearth, buyback, evoke, escape, or channel', () => {
-		for (const rel of ['ArenaTable.svelte', 'ai.ts']) {
-			const content = fs.readFileSync(path.join(MAGIC_DIR, rel), 'utf8');
-			// Exclude DOM KeyboardEvent `e.key === 'Escape'` while forbidding all lowercase/keyword literals
-			const cleaned = content.replace(/e\.key\s*===\s*['"]Escape['"]/g, '');
-			const match = cleaned.match(/['"`](unearth|buyback|evoke|escape|channel)['"`]/i);
+	it('the table UI and ai.ts contain zero string literals for unearth, buyback, evoke, escape, or channel', () => {
+		for (const file of [...TABLE_UI_FILES, path.join(MAGIC_DIR, 'ai.ts')]) {
+			const rel = path.basename(file);
+			const match = uiCode(file).match(/['"`](unearth|buyback|evoke|escape|channel)['"`]/i);
 			assert.equal(match, null, `Forbidden keyword literal in ${rel}: ${match?.[0]}`);
 		}
 	});

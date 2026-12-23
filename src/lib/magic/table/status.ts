@@ -1,6 +1,12 @@
 import type { PermanentView, PlayerStatusView } from '../ui/boardViewModel.ts';
 import { plain, shortName } from './text.ts';
 
+/** Keywords worth a label on a creature's tile. */
+export const SHOWN_KEYWORDS = new Set([
+	'flying', 'trample', 'deathtouch', 'lifelink', 'vigilance', 'haste', 'reach', 'menace', 'first strike',
+	'double strike', 'hexproof', 'indestructible', 'ward', 'defender', 'shroud', 'protection', 'infect', 'toxic'
+]);
+
 export type Tone = 'good' | 'bad' | 'info' | 'gold';
 
 export interface StatusChip {

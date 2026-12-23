@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test';
+import { TABLE_UI_FILES, uiCode } from '../test/tableSources.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -937,16 +938,13 @@ describe('Keyword: Overload (CR 702.96)', () => {
 		});
 		assert.equal(bogusRes.ok, false, 'Unknown optionId must be rejected');
 
-		// Verify ArenaTable.svelte and ai.ts contain zero overload or legacy cast-mode literals
-		const arenaSrc = fs.readFileSync(
-			path.resolve('src/lib/magic/ArenaTable.svelte'),
-			'utf8'
-		);
+		// Verify the table UI and ai.ts contain zero overload or legacy cast-mode literals
+		const arenaSrc = TABLE_UI_FILES.map(uiCode).join('\n');
 		const aiSrc = fs.readFileSync(path.resolve('src/lib/magic/ai.ts'), 'utf8');
 		const legacyCastModeRe = new RegExp('cast' + 'Mode');
-		assert.equal(/overload/i.test(arenaSrc), false, 'ArenaTable.svelte must not mention overload');
+		assert.equal(/overload/i.test(arenaSrc), false, 'the table UI must not mention overload');
 		assert.equal(/overload/i.test(aiSrc), false, 'ai.ts must not mention overload');
-		assert.equal(legacyCastModeRe.test(arenaSrc), false, 'ArenaTable.svelte must not use legacy cast mode');
+		assert.equal(legacyCastModeRe.test(arenaSrc), false, 'the table UI must not use legacy cast mode');
 		assert.equal(legacyCastModeRe.test(aiSrc), false, 'ai.ts must not use legacy cast mode');
 	});
 });
@@ -2497,10 +2495,10 @@ describe('Keyword: Flashback (CR 702.34)', () => {
 		assert.equal(hasAnyLegalInstantResponse(state, p1), false);
 	});
 
-	it('Keyword-blind UI and AI: zero overload/flashback string literals in ArenaTable.svelte and ai.ts', () => {
+	it('Keyword-blind UI and AI: zero overload/flashback string literals in the table UI and ai.ts', () => {
 		const magicDir = path.resolve(process.cwd(), 'src/lib/magic');
-		for (const file of ['ArenaTable.svelte', 'ai.ts']) {
-			const src = fs.readFileSync(path.join(magicDir, file), 'utf8');
+		for (const file of [...TABLE_UI_FILES, path.join(magicDir, 'ai.ts')]) {
+			const src = uiCode(file);
 			assert.equal(
 				/\b(overload|flashback)\b/i.test(src),
 				false,
@@ -3959,8 +3957,8 @@ describe('Keywords: Cycling & Typecycling (CR 702.29)', () => {
 		assert.equal(p2.graveyard.some((c) => c.instanceId === botCycler.instanceId), true);
 		assert.equal(state.stack.length, 1);
 
-		// 4. Hard gate: ArenaTable.svelte and ai.ts contain zero cycling/typecycling string literals
-		const arenaSrc = fs.readFileSync(path.resolve('src/lib/magic/ArenaTable.svelte'), 'utf8');
+		// 4. Hard gate: the table UI and ai.ts contain zero cycling/typecycling string literals
+		const arenaSrc = TABLE_UI_FILES.map(uiCode).join('\n');
 		const aiSrc = fs.readFileSync(path.resolve('src/lib/magic/ai.ts'), 'utf8');
 		assert.equal(/\bcycling\b|\btypecycling\b/i.test(arenaSrc), false);
 		assert.equal(/\bcycling\b|\btypecycling\b/i.test(aiSrc), false);

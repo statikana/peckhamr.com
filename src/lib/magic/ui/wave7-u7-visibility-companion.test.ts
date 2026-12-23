@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { TABLE_UI_FILES, uiCode } from '../test/tableSources.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -860,17 +861,12 @@ describe('Wave 7 Track U7: Visibility, Companion Pedestal, GY/Library Playabilit
 			});
 		});
 
-		it('keeps ArenaTable and owned UI files free of oracleText reads and Wave 4–7 keyword string literals', () => {
+		it('keeps the table and owned UI files free of oracleText reads and Wave 4–7 keyword string literals', () => {
 			const uiDir = path.dirname(fileURLToPath(import.meta.url));
 			const filesToScan = [
-				path.resolve(uiDir, '../ArenaTable.svelte'),
 				path.join(uiDir, 'boardViewModel.ts'),
 				path.join(uiDir, 'targetingController.ts'),
-				path.join(uiDir, 'PermanentCard.svelte'),
-				path.join(uiDir, 'CardInspector.svelte'),
-				path.join(uiDir, 'ZoneBrowserModal.svelte'),
-				path.join(uiDir, 'PlayerVitals.svelte'),
-				path.join(uiDir, 'OpponentPod.svelte')
+				...TABLE_UI_FILES
 			];
 			const forbiddenQuotedKeywords = [
 				'companion',
@@ -893,7 +889,7 @@ describe('Wave 7 Track U7: Visibility, Companion Pedestal, GY/Library Playabilit
 
 			for (const filePath of filesToScan) {
 				const rel = path.basename(filePath);
-				const src = fs.readFileSync(filePath, 'utf8');
+				const src = uiCode(filePath);
 				assert.equal(
 					/\.oracleText\b/.test(src),
 					false,

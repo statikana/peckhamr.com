@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { TABLE_UI_FILES, uiCode } from '../test/tableSources.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -1130,13 +1131,8 @@ describe('UI Track U6 — Wave 4–6 Frames, Merged/Melded/Flipped Permanents, &
 		it('keeps UI source files free of oracleText reads and Wave 4–6 keyword string branching', () => {
 			const uiDir = path.dirname(fileURLToPath(import.meta.url));
 			const uiFiles = [
-				'boardViewModel.ts',
-				'PermanentCard.svelte',
-				'CardInspector.svelte',
-				'ZoneBrowserModal.svelte',
-				'ModePickerModal.svelte',
-				'PlayerVitals.svelte',
-				'OpponentPod.svelte'
+				path.join(uiDir, 'boardViewModel.ts'),
+				...TABLE_UI_FILES
 			];
 			const forbiddenQuotedKeywords = [
 				'soulbond',
@@ -1153,7 +1149,7 @@ describe('UI Track U6 — Wave 4–6 Frames, Merged/Melded/Flipped Permanents, &
 			];
 
 			for (const rel of uiFiles) {
-				const src = fs.readFileSync(path.join(uiDir, rel), 'utf8');
+				const src = uiCode(rel);
 				assert.equal(
 					/\.oracleText\b/.test(src),
 					false,

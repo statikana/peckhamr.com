@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { TABLE_UI_FILES, uiCode } from '../test/tableSources.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -783,16 +784,11 @@ describe('Wave 8 Track U8: Arbitrary PT/Keyword Counters, ETB Anchors, Source-Li
 			}, 'monarchPlayerId');
 		});
 
-		it('keeps ArenaTable and owned UI files free of oracleText reads and forbidden keyword string literals', () => {
+		it('keeps the table and owned UI files free of oracleText reads and forbidden keyword string literals', () => {
 			const rootDir = path.resolve(import.meta.dirname, '..');
 			const filesToScan = [
-				path.join(rootDir, 'ArenaTable.svelte'),
 				path.join(rootDir, 'ui', 'boardViewModel.ts'),
-				path.join(rootDir, 'ui', 'PermanentCard.svelte'),
-				path.join(rootDir, 'ui', 'CardInspector.svelte'),
-				path.join(rootDir, 'ui', 'PlayerVitals.svelte'),
-				path.join(rootDir, 'ui', 'OpponentPod.svelte'),
-				path.join(rootDir, 'ui', 'HudBar.svelte')
+				...TABLE_UI_FILES
 			];
 
 			const forbiddenQuotedKeywords = [
@@ -829,7 +825,7 @@ describe('Wave 8 Track U8: Arbitrary PT/Keyword Counters, ETB Anchors, Source-Li
 			];
 
 			for (const filePath of filesToScan) {
-				const src = fs.readFileSync(filePath, 'utf8');
+				const src = uiCode(filePath);
 				assert.equal(
 					/\.oracleText\b/.test(src),
 					false,

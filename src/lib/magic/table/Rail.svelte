@@ -90,7 +90,7 @@
 			onpointerleave={() => t.unhover()}
 		>
 			<span class="art" style:background={cardTint(companion.card.colors)}></span>
-			<span class="cap"><b>{shortName(companion.card.name)}</b>{mine && companion.canMoveToHand ? 'Pay 3 for hand' : 'Companion'}</span>
+			<span class="cap"><b>{shortName(companion.card.name)}</b>{#if mine && companion.canMoveToHand}Pay 3 for hand{:else}Companion{/if}</span>
 		</button>
 	{/if}
 	<div class="piles">

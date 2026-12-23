@@ -26,4 +26,4 @@ Canonical reference documentation for the TypeScript Magic: The Gathering engine
 - `table/` is the game table (`GameTable.svelte`). `table/tableController.svelte.ts` holds all UI state and is the only place that calls the engine; the components just draw it.
 - `table/*.ts` (turn button, focus, layout, combat aiming, arrows, prompts, text) is plain logic, tested in `table/table.test.ts`.
 - `smartPass.ts` decides when a player's priority is passed for them. Full Control turns it off.
-- `ui/ArenaTable.svelte` and its dialogs are the classic table, still reachable from the table menu. Remove them once the new table has proven itself, but keep the `ui/*.ts` logic the new table imports.
+- `ui/*.ts` is the logic under the table: board view model, targeting, combat drafts, prompts, auto-tap preview.

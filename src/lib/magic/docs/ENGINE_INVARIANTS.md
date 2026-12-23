@@ -10,7 +10,7 @@ Identifiers are from `ir.ts`, `types.ts` and `runtime/`; CR numbers are from [`s
 
 ## 1. The IR Wall: Complete Separation of Cards and Runtime
 
-> **If it's a rule, it lives in the IR (`ir.ts`).** The runtime engine (`engine.ts`, `runtime/*.ts`, `ai.ts`, `ArenaTable.svelte`) must have zero awareness of specific cards or raw English Oracle text.
+> **If it's a rule, it lives in the IR (`ir.ts`).** The runtime engine (`engine.ts`, `runtime/*.ts`, `ai.ts`) and the table UI (`table/`) must have zero awareness of specific cards or raw English Oracle text.
 
 1. **Zero Runtime `oracleText` Reads (`oracleTextRead = 0`)**
    - Only `src/lib/magic/compiler/` may read `card.oracleText` or parse rules text.

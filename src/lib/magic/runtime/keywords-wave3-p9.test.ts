@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test';
+import { TABLE_UI_FILES } from '../test/tableSources.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1279,7 +1280,7 @@ describe('Wave 3 Track P9 — Additional CR Corner Cases (Layer 6 Death Grants, 
 });
 
 describe('Wave 3 Track P9 — UI & AI Keyword-Agnostic Purity Guard', () => {
-	it('keeps ArenaTable.svelte, src/lib/magic/ui/, and ai.ts free of Wave 3 keyword string literals', () => {
+	it('keeps the table UI, src/lib/magic/ui/, and ai.ts free of Wave 3 keyword string literals', () => {
 		const wave3Keywords = [
 			'commander ninjutsu',
 			'bloodthirst',
@@ -1300,7 +1301,7 @@ describe('Wave 3 Track P9 — UI & AI Keyword-Agnostic Purity Guard', () => {
 		];
 		const filesToCheck = [
 			path.join(MAGIC_DIR, 'ai.ts'),
-			path.join(REPO_ROOT, 'src/routes/magic/components/ArenaTable.svelte')
+			...TABLE_UI_FILES
 		];
 		const uiDir = path.join(MAGIC_DIR, 'ui');
 		if (fs.existsSync(uiDir)) {

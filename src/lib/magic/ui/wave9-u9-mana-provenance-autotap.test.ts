@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { TABLE_UI_FILES, uiCode } from '../test/tableSources.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -859,18 +860,12 @@ describe('Wave 9 Track U9: Auto-Tap Provenance Immutability, Mana Provenance Tel
 			}, 'in-place layer6.removeAllAbilities');
 		});
 
-		it('keeps ArenaTable and owned U9 UI files free of oracleText reads and forbidden keyword string literals', () => {
+		it('keeps the table and owned U9 UI files free of oracleText reads and forbidden keyword string literals', () => {
 			const rootDir = path.resolve(import.meta.dirname, '..');
 			const filesToScan = [
-				path.join(rootDir, 'ArenaTable.svelte'),
 				path.join(rootDir, 'ui', 'autoTapPreview.ts'),
 				path.join(rootDir, 'ui', 'boardViewModel.ts'),
-				path.join(rootDir, 'ui', 'PermanentCard.svelte'),
-				path.join(rootDir, 'ui', 'CardInspector.svelte'),
-				path.join(rootDir, 'ui', 'RightDock.svelte'),
-				path.join(rootDir, 'ui', 'PlayerVitals.svelte'),
-				path.join(rootDir, 'ui', 'OpponentPod.svelte'),
-				path.join(rootDir, 'ui', 'CastOptionsModal.svelte')
+				...TABLE_UI_FILES
 			];
 
 			const forbiddenQuotedKeywords = [
@@ -907,7 +902,7 @@ describe('Wave 9 Track U9: Auto-Tap Provenance Immutability, Mana Provenance Tel
 			];
 
 			for (const filePath of filesToScan) {
-				const src = fs.readFileSync(filePath, 'utf8');
+				const src = uiCode(filePath);
 				assert.equal(
 					/\.oracleText\b/.test(src),
 					false,
