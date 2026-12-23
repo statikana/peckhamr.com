@@ -9,3 +9,10 @@ Canonical reference documentation for the TypeScript Magic: The Gathering engine
 | [`COVERAGE.md`](./COVERAGE.md) | **Generated card compiler coverage report** (`COMPILER_VERSION = 46`): precon decks (`2,188/2,188` across `41` `PRECON_DECKS`, `100.0%`), full Scryfall corpus (`25,417/35,062`, `72.5%`; `76.6%` ignoring statics; `0` errors), unsupported reasons, and top unparsed templates. Regenerate with `node scripts/magic-coverage.ts /home/ryan/data/scryfall/oracle-cards.jsonl.gz --out src/lib/magic/docs/COVERAGE.md`. |
 
 *(Historical phase logs, superseded rules audits, and completed Track/Wave specs were pruned in favor of git history.)*
+
+## Game table UI
+
+- `table/` is the game table (`GameTable.svelte`). `table/tableController.svelte.ts` holds all UI state and is the only place that calls the engine; the components just draw it.
+- `table/*.ts` (turn button, focus, layout, combat aiming, arrows, prompts, text) is plain logic, tested in `table/table.test.ts`.
+- `smartPass.ts` decides when a player's priority is passed for them. Full Control turns it off.
+- `ui/ArenaTable.svelte` and its dialogs are the classic table, still reachable from the table menu. Remove them once the new table has proven itself, but keep the `ui/*.ts` logic the new table imports.

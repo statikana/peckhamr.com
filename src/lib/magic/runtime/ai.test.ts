@@ -111,6 +111,8 @@ describe('Phase 9: Bot AI on compiled IR and evaluated permanents', () => {
 		const { state, p1Id, p2Id } = makeTwoPlayerState();
 		const bot = state.players[1];
 		bot.isBot = true;
+		// Step through the turn by hand: smart pass would otherwise run ahead to the next decision.
+		state.players[0].fullControl = true;
 
 		const infiltrator = putInZone(
 			state,
@@ -263,6 +265,8 @@ describe('Phase 9: Bot AI on compiled IR and evaluated permanents', () => {
 		const { state, p1Id, p2Id } = makeTwoPlayerState();
 		const bot = state.players[1];
 		bot.isBot = true;
+		// Step through the turn by hand: smart pass would otherwise run ahead to the next decision.
+		state.players[0].fullControl = true;
 
 		const attacker = putInZone(
 			state,

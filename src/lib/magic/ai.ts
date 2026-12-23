@@ -34,8 +34,13 @@ import {
 	specTargetCandidates,
 	spellSpendContext
 } from './engine.ts';
+import { canBlock } from './runtime/combat.ts';
+import { clearExpiredYield, mustDeclareBlockers, shouldAutoPassPriority } from './smartPass.ts';
 import type { EffectStep, ModalDef, RestrictionKind, TargetSpec } from './ir.ts';
 import { chooseBotAnswer, effectivePromptChoice, effectivePromptPurpose } from './runtime/choices.ts';
+import { isCantAttackThisTurn } from './runtime/copyPreventionAndEffects.ts';
+import { creatureCanAttackDespiteDefender } from './runtime/staticsAndCostsWave5.ts';
+import { canAttackIgnoringSummoningSicknessWave9 } from './runtime/staticsWave9.ts';
 import { withStableLayerInputs } from './runtime/layerCache.ts';
 // --- Track P7 ---
 import { evaluateAmount, evaluateCondition, matchesObjectFilter } from './runtime/objectFilter.ts';
@@ -350,6 +355,36 @@ export function chooseBotModalTriggerModes(
 	if (modal.min === 0) return [];
 	const fallback = chooseBotModesForModal(state, bot, item.card, srcInst, modal, usedModes, () => true, false);
 	return fallback?.modes ?? [];
+}
+
+/** Whether any of the player's creatures could block one of the creatures attacking them. */
+export function hasPotentialBlocker(state: GameState, player: PlayerGameState): boolean {
+	return withStableLayerInputs(state, () => {
+		const attackers = state.combat.attackers
+			.filter((a) => a.defenderPlayerId === player.playerId)
+			.flatMap((a) => state.players.flatMap((p) => p.battlefield.filter((c) => c.instanceId === a.attackerInstanceId)));
+		return player.battlefield.some(
+			(c) => !c.phasedOut && !c.tapped && evaluatePermanent(state, c).isCreature && attackers.some((a) => canBlock(state, c, a))
+		);
+	});
+}
+
+/** Whether `player` controls a creature that could be declared as an attacker (ignoring who it attacks). */
+export function hasPotentialAttacker(state: GameState, player: PlayerGameState): boolean {
+	return withStableLayerInputs(state, () =>
+		player.battlefield.some(
+			(c) =>
+				!c.phasedOut &&
+				!c.tapped &&
+				evaluatePermanent(state, c).isCreature &&
+				(!c.summoningSick || hasKeyword(c, 'Haste', state) || canAttackIgnoringSummoningSicknessWave9(state, c)) &&
+				(!hasKeyword(c, 'Defender', state) ||
+					Boolean(c.canAttackAsThoughNoDefenderThisTurn) ||
+					creatureCanAttackDespiteDefender(state, c)) &&
+				!hasRestriction(state, c, 'cantAttack') &&
+				!isCantAttackThisTurn(state, c)
+		)
+	);
 }
 
 export function hasAnyLegalInstantResponse(state: GameState, player: PlayerGameState): boolean {
@@ -726,30 +761,27 @@ export function runAutomatedPriorityAndBots(
 			continue;
 		}
 
-		// Human player holds priority:
-		// Just like MTG Arena, if Full Control is OFF and the human does not need to declare blockers:
-		// 1) If it is NOT the human's turn and the Stack is empty, auto-pass priority.
-		// 2) If opponent spell(s)/abilities are on the Stack and the human has ZERO legal instant-speed
-		//    spells or non-mana activated abilities to respond with, auto-pass priority so AI turns don't freeze.
-		const isDefendingInBlockers =
-			state.phase === 'declare_blockers' &&
-			state.combat.attackers.some((a) => a.defenderPlayerId === priorityPlayer.playerId) &&
-			!(state.combat.declaredBlockersPlayerIds || []).includes(priorityPlayer.playerId);
-
-		if (!priorityPlayer.fullControl && priorityPlayer.autoPassEmptyStack && !isDefendingInBlockers) {
-			const hasStopInPhase = priorityPlayer.stopPhases?.includes(state.phase) ?? false;
-			const shouldAutoPassEmptyOffTurn =
-				priorityPlayer.playerId !== activePlayer.playerId &&
-				state.stack.length === 0 &&
-				!hasStopInPhase;
-			// Steps C+D: the player's own triggered abilities don't stop auto-pass either (MTG Arena
-			// resolves them unless Full Control is on); their own spells still do.
-			const shouldAutoPassUnrespondableOpponentStack =
-				state.stack.length > 0 &&
-				state.stack.every((s) => s.controllerId !== priorityPlayer.playerId || s.kind === 'triggered') &&
-				!hasAnyLegalInstantResponse(state, priorityPlayer);
-
-			if (shouldAutoPassEmptyOffTurn || shouldAutoPassUnrespondableOpponentStack) {
+		// A human holds priority: pass for them unless they have a real decision (smartPass.ts).
+		clearExpiredYield(state, priorityPlayer);
+		if (
+			!priorityPlayer.fullControl &&
+			priorityPlayer.autoPassEmptyStack &&
+			state.stack.length === 0 &&
+			mustDeclareBlockers(state, priorityPlayer.playerId) &&
+			!hasPotentialBlocker(state, priorityPlayer)
+		) {
+			// Nothing can block, so there's no decision to make. Tricks still get their stop afterwards.
+			const res = applyGameAction(state, priorityPlayer.playerId, { type: 'declare_blockers', assignments: [] });
+			if (res.ok) continue;
+		}
+		{
+			const human = priorityPlayer;
+			if (
+				shouldAutoPassPriority(state, human, {
+					hasResponse: () => hasAnyLegalInstantResponse(state, human),
+					hasPotentialAttacker: () => hasPotentialAttacker(state, human)
+				})
+			) {
 				const combatBefore = pace ? captureCombatSnapshot(state) : undefined;
 				const res = applyGameAction(state, priorityPlayer.playerId, { type: 'pass_priority' });
 				if (!res.ok) break;

@@ -170,6 +170,8 @@ describe('ai.ts bot pacing mode', () => {
 		attacker.summoningSick = false;
 		const sword = inst(state, SHORT_SWORD, liliana.playerId, 'battlefield');
 		liliana.battlefield = [f1, f2, attacker, sword];
+		// Something that could block, so the block step is a real decision for Alice.
+		alice.battlefield = [inst(state, GRIZZLY_BEARS, alice.playerId, 'battlefield')];
 
 		const handLand = inst(state, BASIC_FOREST, liliana.playerId, 'hand');
 		const handBear = inst(state, GRIZZLY_BEARS, liliana.playerId, 'hand');
@@ -280,6 +282,8 @@ describe('ai.ts bot pacing mode', () => {
 		}
 		alice.hand = [];
 
+		// Step through the turn by hand: smart pass would otherwise run ahead to the next decision.
+		alice.fullControl = true;
 		// Case A: Liliana has NO creatures -> 0 blockers declared -> quiet!
 		const atkBear = inst(state, GRIZZLY_BEARS, alice.playerId, 'battlefield');
 		atkBear.summoningSick = false;
@@ -357,6 +361,8 @@ describe('ai.ts bot pacing mode', () => {
 		const liliana = state.players[1];
 		alice.hand = [];
 		liliana.hand = [];
+		// Step through the turn by hand: smart pass would otherwise run ahead to the next decision.
+		alice.fullControl = true;
 
 		const attacker = inst(state, GRIZZLY_BEARS, alice.playerId, 'battlefield');
 		attacker.summoningSick = false;

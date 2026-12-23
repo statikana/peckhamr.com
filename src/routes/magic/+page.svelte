@@ -95,6 +95,20 @@
 	// engine code over gameState, which is far slower through deep reactive proxies.
 	let activeLobby = $state.raw<MagicLobby | null>(null);
 	let ArenaTableComponent = $state.raw<Component<any> | null>(null);
+	let GameTableComponent = $state.raw<Component<any> | null>(null);
+	/** The old table stays available from the menu until the new one has proven itself. */
+	let useClassicTable = $state(false);
+	function setClassicTable(on: boolean): void {
+		useClassicTable = on;
+		try {
+			localStorage.setItem('magic-table-ui', on ? 'classic' : 'new');
+		} catch {}
+	}
+	$effect(() => {
+		try {
+			useClassicTable = localStorage.getItem('magic-table-ui') === 'classic';
+		} catch {}
+	});
 	let DeckManagerPanelComponent = $state.raw<Component<any> | null>(null);
 	let DeckInspectorModalComponent = $state.raw<Component<any> | null>(null);
 	let inspectContinuousFn = $state.raw<
@@ -110,7 +124,13 @@
 	let inMatchView = $state(false);
 
 	$effect(() => {
-		if (inMatchView && activeLobby?.gameState && user && !ArenaTableComponent) {
+		if (!inMatchView || !activeLobby?.gameState || !user) return;
+		if (!useClassicTable && !GameTableComponent) {
+			void import('../../lib/magic/table/GameTable.svelte').then((m) => {
+				GameTableComponent = m.default;
+			});
+		}
+		if (useClassicTable && !ArenaTableComponent) {
 			void import('../../lib/magic/ArenaTable.svelte').then((m) => {
 				ArenaTableComponent = m.default;
 			});
@@ -1014,13 +1034,36 @@
 {/if}
 
 {#if inMatchView && activeLobby?.gameState && user}
-	{#if errorMsg}
+	{#if errorMsg && useClassicTable}
 		<div class="floating-err">
 			<span>Error: {errorMsg}</span>
 			<button type="button" onclick={() => (errorMsg = '')}>Close</button>
 		</div>
 	{/if}
-	{#if ArenaTableComponent}
+	{#if !useClassicTable && GameTableComponent}
+		<svelte:boundary onerror={(e) => console.error('[magic] table failed', e)}>
+			<GameTableComponent
+				gameState={activeLobby.gameState}
+				{user}
+				lobbyCode={activeLobby.code}
+				chatMessages={lobbyChat}
+				error={errorMsg}
+				onGameAction={dispatchGameAction}
+				onSendChat={sendPodChat}
+				onLeaveMatch={() => (inMatchView = false)}
+				onUseClassic={() => setClassicTable(true)}
+				onClearError={() => (errorMsg = '')}
+			/>
+			{#snippet failed(_error, reset)}
+				<div class="loading-box table-failed">
+					<p>The table hit a display problem. Your game is safe.</p>
+					<button type="button" class="new-table-btn" onclick={reset}>Show the table again</button>
+					<button type="button" class="new-table-btn" onclick={() => setClassicTable(true)}>Use the classic table</button>
+				</div>
+			{/snippet}
+		</svelte:boundary>
+	{:else if useClassicTable && ArenaTableComponent}
+		<button type="button" class="new-table-btn" onclick={() => setClassicTable(false)}>Use the new table</button>
 		<ArenaTableComponent
 			gameState={activeLobby.gameState}
 			{user}
@@ -1034,7 +1077,7 @@
 			onLeaveMatch={() => (inMatchView = false)}
 		/>
 	{:else}
-		<div class="loading-box">Loading Commander Arena engine...</div>
+		<div class="loading-box">Setting up the table...</div>
 	{/if}
 {:else}
 	<div class="magic-shell">
@@ -1205,6 +1248,23 @@
 		color: var(--mp-green);
 	}
 	.banner.err,
+	.new-table-btn {
+		position: fixed;
+		right: 13rem;
+		top: 2.3rem;
+		z-index: 190;
+		padding: 0.4rem 0.9rem;
+		border: 0;
+		border-radius: 999px;
+		background: var(--grad);
+		color: #fff;
+		font: 600 0.8rem var(--sans);
+		cursor: pointer;
+	}
+	.table-failed .new-table-btn {
+		position: static;
+		margin: 0.3rem;
+	}
 	.floating-err {
 		background: rgba(225, 71, 117, 0.16);
 		border: 1px solid var(--mp-red);

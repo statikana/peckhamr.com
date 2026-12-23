@@ -2583,6 +2583,16 @@ export interface GameLogEntry {
 	text: string;
 }
 
+/**
+ * `turn_end`: skip this turn's remaining empty-stack stops, but still stop to respond to opponents.
+ * `my_turn`: pass everything except blocks and prompts until the player's next turn begins.
+ */
+export interface PriorityYield {
+	until: 'turn_end' | 'my_turn';
+	/** Turn the request was made in, from `priorityTurnKey`. */
+	turnKey: string;
+}
+
 export interface PlayerGameState {
 	playerId: string;
 	seatIndex: number;
@@ -2608,6 +2618,8 @@ export interface PlayerGameState {
 	autoPassEmptyStack: boolean;
 	fullControl: boolean;
 	stopPhases: GamePhase[];
+	/** "Pass until…" request, cleared once it runs out (see smartPass.ts). */
+	priorityYield?: PriorityYield;
 	library: CardInstance[];
 	hand: CardInstance[];
 	battlefield: CardInstance[];
@@ -3698,6 +3710,7 @@ export type GameActionPayload =
 	 */
 	| { type: 'resolve_manually'; instanceId: string; abilityIndex?: number }
 	| { type: 'toggle_full_control'; enabled: boolean }
+	| { type: 'set_yield'; until: PriorityYield['until'] | null }
 	| { type: 'toggle_stop_phase'; phase: GamePhase }
 	| { type: 'concede' }
 	// --- Track P18b ---

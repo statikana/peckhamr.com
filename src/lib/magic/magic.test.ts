@@ -2174,12 +2174,7 @@ describe('14. End Turn Action & 1v1 AI Turn Progression', () => {
 		assert.equal(state.turnNumber, 2);
 		assert.equal(state.activePlayerIndex, 0);
 		assert.equal(state.priorityPlayerIndex, 0);
-		assert.equal(state.phase, 'upkeep');
-		assert.equal(applyGameAction(state, 'human_1', { type: 'pass_priority' }).ok, true);
-		runAutomatedPriorityAndBots(state);
-		assert.equal(state.phase, 'draw');
-		assert.equal(applyGameAction(state, 'human_1', { type: 'pass_priority' }).ok, true);
-		runAutomatedPriorityAndBots(state);
+		// Smart pass runs upkeep and draw by itself.
 		assert.equal(state.phase, 'main1');
 		assert.equal(
 			state.players[1].battlefield.some((c) => c.card.name === 'Forest'),
@@ -4646,6 +4641,13 @@ describe('28. Stage E: AI Evaluator — Effective Layer Types & Phased-Out Perma
 			'battlefield'
 		);
 		shrine.summoningSick = false;
+		// Something that could block, so the game waits for P1's blocks.
+		addCardToZone(
+			state,
+			p1Id,
+			makeTestCard({ name: 'Small Wall', typeLine: 'Creature — Wall', power: '0', toughness: '1' }),
+			'battlefield'
+		);
 
 		runAutomatedPriorityAndBots(state);
 
@@ -4674,6 +4676,8 @@ describe('28. Stage E: AI Evaluator — Effective Layer Types & Phased-Out Perma
 		const { state, p1Id, p2Id } = createActiveTwoPlayerGame();
 		const p2 = state.players.find((p) => p.playerId === p2Id)!;
 		p2.isBot = true;
+		// Step through the turn by hand: smart pass would otherwise run ahead to the next decision.
+		state.players.find((p) => p.playerId === p1Id)!.fullControl = true;
 
 		const attacker = addCardToZone(
 			state,
@@ -4746,6 +4750,8 @@ describe('28. Stage E: AI Evaluator — Effective Layer Types & Phased-Out Perma
 		const { state, p1Id, p2Id } = createActiveTwoPlayerGame();
 		const p2 = state.players.find((p) => p.playerId === p2Id)!;
 		p2.isBot = true;
+		// Step through the turn by hand: smart pass would otherwise run ahead to the next decision.
+		state.players.find((p) => p.playerId === p1Id)!.fullControl = true;
 
 		const unblockableAttacker = addCardToZone(
 			state,

@@ -1,0 +1,198 @@
+/*
+ * "Bloom at dusk": the game table's own colours. Set on .gt instead of :root so the table stays dark
+ * by default whatever the site theme is.
+ */
+.gt {
+	--t-bg: #1b1325;
+	--t-bg-2: #251a33;
+	--t-wash-1: rgba(255, 112, 160, 0.2);
+	--t-wash-2: rgba(138, 99, 255, 0.24);
+	--t-wash-3: rgba(255, 190, 130, 0.12);
+	--t-ink: #fbf3ff;
+	--t-body: #dccfe8;
+	--t-soft: #ab9abb;
+	--t-line: rgba(247, 232, 255, 0.13);
+	--t-card: rgba(58, 42, 78, 0.62);
+	--t-solid: #2d2040;
+	--t-raise: #3a2a50;
+	--t-hot: #ff7faa;
+	--t-violet: #b196ff;
+	--t-gold: #ffd48f;
+	--t-mint: #8fe3c0;
+	--t-sky: #8fc3ff;
+	--t-red: #ff6f7f;
+	--t-grad: linear-gradient(100deg, #ff5d92, #9470ff);
+	--t-shadow: 0 10px 26px -10px rgba(6, 2, 14, 0.75);
+	--r: 12px;
+	/* ManaText and shared pieces read these. */
+	--mono-font: var(--sans);
+	color: var(--t-ink);
+	font-family: var(--sans);
+}
+.gt[data-mode='light'] {
+	--t-bg: #f6e9ee;
+	--t-bg-2: #eadff6;
+	--t-wash-1: rgba(255, 150, 180, 0.36);
+	--t-wash-2: rgba(170, 145, 255, 0.34);
+	--t-wash-3: rgba(255, 205, 150, 0.38);
+	--t-ink: #2a2233;
+	--t-body: #4a4052;
+	--t-soft: #75687f;
+	--t-line: rgba(60, 36, 80, 0.17);
+	--t-card: rgba(255, 255, 255, 0.66);
+	--t-solid: #fffafc;
+	--t-raise: #ffffff;
+	--t-hot: #d9336f;
+	--t-violet: #7048e8;
+	--t-gold: #b8700a;
+	--t-mint: #17825a;
+	--t-sky: #2f6fd0;
+	--t-red: #cf2f45;
+	--t-grad: linear-gradient(100deg, #e8386f, #7a50f0);
+	--t-shadow: 0 10px 24px -12px rgba(60, 30, 80, 0.45);
+}
+.gt *,
+.gt *::before,
+.gt *::after {
+	box-sizing: border-box;
+}
+.gt button {
+	font-family: inherit;
+	color: inherit;
+}
+.gt :focus-visible {
+	outline: 2px solid var(--t-gold);
+	outline-offset: 2px;
+}
+.gt .t-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem;
+	min-height: 2.3rem;
+	padding: 0.35rem 0.95rem;
+	border: 1px solid var(--t-line);
+	border-radius: 999px;
+	background: var(--t-card);
+	font-size: 0.86rem;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background 0.15s, transform 0.1s;
+}
+.gt .t-btn:hover:not(:disabled) {
+	background: var(--t-raise);
+}
+.gt .t-btn:active:not(:disabled) {
+	transform: scale(0.97);
+}
+.gt .t-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.gt .t-btn.main {
+	border-color: transparent;
+	background: var(--t-grad);
+	color: #fff;
+}
+.gt .t-btn.main:hover:not(:disabled) {
+	filter: brightness(1.1);
+	background: var(--t-grad);
+}
+.gt .t-btn.quiet {
+	background: transparent;
+	border-color: transparent;
+	color: var(--t-body);
+}
+.gt .t-chip {
+	display: inline-block;
+	padding: 0.05rem 0.45rem;
+	border-radius: 999px;
+	border: 1px solid var(--t-line);
+	background: var(--t-solid);
+	color: var(--t-body);
+	font-size: 0.7rem;
+	font-weight: 600;
+	line-height: 1.5;
+	white-space: nowrap;
+}
+.gt .t-chip.good {
+	color: var(--t-mint);
+}
+.gt .t-chip.bad {
+	color: var(--t-red);
+}
+.gt .t-chip.gold {
+	color: var(--t-gold);
+}
+.gt .t-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	align-items: center;
+}
+.gt .t-choice {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.8rem;
+	width: 100%;
+	min-height: 2.8rem;
+	padding: 0.55rem 0.9rem;
+	border: 1px solid var(--t-line);
+	border-radius: var(--r);
+	background: var(--t-card);
+	font-size: 0.92rem;
+	line-height: 1.35;
+	text-align: left;
+	cursor: pointer;
+}
+.gt .t-choice:hover:not(:disabled) {
+	border-color: var(--t-violet);
+	background: var(--t-raise);
+}
+.gt .t-choice.on {
+	border-color: var(--t-hot);
+	box-shadow: inset 0 0 0 1px var(--t-hot);
+}
+.gt .t-choice:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.gt .t-choice small {
+	display: block;
+	color: var(--t-soft);
+	font-size: 0.78rem;
+}
+.gt .t-note {
+	margin: 0;
+	color: var(--t-body);
+	font-size: 0.88rem;
+	line-height: 1.45;
+}
+.gt input[type='search'],
+.gt input[type='text'],
+.gt input[type='number'],
+.gt select {
+	min-height: 2.4rem;
+	padding: 0.35rem 0.75rem;
+	border: 1px solid var(--t-line);
+	border-radius: var(--r);
+	background: var(--t-bg);
+	color: var(--t-ink);
+	/* 16px stops iOS zooming in on focus. */
+	font: 16px var(--sans);
+}
+.gt input[type='checkbox'] {
+	width: 1.1rem;
+	height: 1.1rem;
+	accent-color: var(--t-hot);
+}
+@media (prefers-reduced-motion: reduce) {
+	.gt *,
+	.gt *::before,
+	.gt *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}

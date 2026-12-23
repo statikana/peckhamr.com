@@ -1,4 +1,5 @@
 import { chooseBotModalTriggerModes, chooseBotTriggerTargets } from './ai.ts';
+import { priorityTurnKey } from './smartPass.ts';
 import { compileCard, getAbilityModal } from './compiler/index.ts';
 import { cardAbilityDisplayText } from './compiler/support.ts';
 import type { CostDef, TargetSpec } from './ir.ts';
@@ -806,6 +807,14 @@ export function applyGameActionInner(
 	// Handle UI toggles anytime
 	if (action.type === 'toggle_full_control') {
 		actor.fullControl = action.enabled;
+		return { ok: true };
+	}
+	if (action.type === 'set_yield') {
+		if (action.until === 'turn_end' || action.until === 'my_turn') {
+			actor.priorityYield = { until: action.until, turnKey: priorityTurnKey(state) };
+		} else {
+			delete actor.priorityYield;
+		}
 		return { ok: true };
 	}
 	if (action.type === 'toggle_stop_phase') {
@@ -3331,6 +3340,8 @@ export function applyGameActionInner(
 			}
 
 			addLog(state, 'rule', `${actor.username} ended their turn.`, actorId);
+			// If a trigger or an opponent interrupts the turn below, keep heading for its end afterwards.
+			actor.priorityYield = { until: 'turn_end', turnKey: priorityTurnKey(state) };
 
 			// CR 500.2 / 513.1: Advance step-by-step through remaining phases/steps of the turn, running
 			// turn-based actions and step-begin triggers and passing priority around the table in each step.
