@@ -51,7 +51,7 @@ npm run preview             # build, then run it on ./.data (port 3000)
 git push && npm run deploy  # deploys the pushed master to the rig (scripts/deploy-rig.sh)
 ```
 
-`npm run deploy` pins the new commit in `~/nixos` (`nix flake update peckhamr --refresh`) and runs `reb-rig`, which builds the site on the rig and restarts it. The edge Worker changes rarely: `cd ops/edge && npx wrangler deploy`.
+`npm run deploy` waits for GitHub Actions to pass on the pushed commit (`DEPLOY_SKIP_CI=1` to skip), pins it in `~/nixos` (`nix flake update peckhamr --refresh`) and runs `reb-rig`, which builds the site on the rig and restarts it. The edge Worker changes rarely: `cd ops/edge && npx wrangler deploy`.
 
 ### Database Migrations
 

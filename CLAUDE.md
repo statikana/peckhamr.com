@@ -9,7 +9,7 @@ Personal site and multi-app platform: SvelteKit 3 + Svelte 5 (runes). It runs se
 - `node --test 'src/lib/magic/**/*.test.ts'`: Magic engine tests (separate CI job)
 - `node --test src/lib/magic/architecture.test.ts`: Magic architecture ratchet (CI runs it)
 - `npm run courses:validate`: validates `static/courses-data/` (CI runs it)
-- `npm run deploy`: deploy the pushed `master` to the rig (`scripts/deploy-rig.sh`: pins it in `~/nixos`, then `reb-rig`). Migrations run when the site starts.
+- `npm run deploy`: deploy the pushed `master` to the rig (`scripts/deploy-rig.sh`: waits for that commit's CI to pass, pins it in `~/nixos`, then `reb-rig`). Migrations run when the site starts. `DEPLOY_SKIP_CI=1` skips the CI wait; `DEPLOY_CHECK_ONLY=1` only checks CI.
 - `npm run build`: the production build (`node build/server.mjs` runs it); `npm run preview` builds and runs it on `./.data`
 
 ## "commit" means commit + push + deploy
@@ -17,7 +17,7 @@ When I say commit: commit, `git push`, then `npm run deploy`, without stopping t
 
 ## Layout
 - `src/routes/`: one folder per app (`cosmo`, `magic`, `notes`, `studio` (was `media`; `/media` redirects), `tex`, `courses`, `convert`, `terminal`, `resume`) plus `keys` (all access keys) and `api/`
-- Rig runner: `~/statikana/rig-runner` (Rust, its own repo) runs signed jobs from the Studio queue (`op=tex` today) in a sandbox. Needs the same secret on both sides: `RIG_RUNNER_SECRET` for the site (sops `peckhamr-env`), `RUNNER_SECRET`/`RUNNER_SECRET_FILE` for the runner (sops `rig-runner-secret`).
+- Rig runner: `~/statikana/rig-runner` (Rust, its own repo) runs signed jobs from the Studio queue (`op=tex` today) in a sandbox. It runs on the rig as a system service talking to the site on localhost (`~/nixos/modules/rig/runner.nix`; logs: `journalctl -u rig-runner`). Needs the same secret on both sides: `RIG_RUNNER_SECRET` for the site (sops `peckhamr-env`), `RUNNER_SECRET`/`RUNNER_SECRET_FILE` for the runner (sops `rig-runner-secret`).
 - `src/lib/<app>/`: app logic. `src/lib/apps.ts` is the app registry (path-based apps).
 - `src/lib/server/`: server-only code: custom Google/GitHub OAuth (`oauth.ts`; sessions live in `src/lib/magic/db.ts`), `platform.ts` (databases, file bucket, background tasks), `cf.ts` (the accessors: `getAuthDb`, `getDriveBucket`, `getEnvVar`...), `sqliteD1.ts` (async API over `node:sqlite`, D1-shaped), `migrations.ts`
 - `migrations/<domain>/*.sql`: migrations for the four DBs (`auth`, `drive`, `notes`, `magic`), read from disk and applied at startup
