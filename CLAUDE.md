@@ -21,7 +21,7 @@ When I say commit: commit, `git push`, then `npm run deploy`, without stopping t
 - `src/routes/`: one folder per app (`cosmo`, `magic`, `notes`, `studio` (was `media`; `/media` redirects), `tex`, `courses`, `convert`, `terminal`, `resume`) plus `keys` (all access keys) and `api/`
 - Rig runner: `~/statikana/rig-runner` (Rust, its own repo) runs signed jobs from the Studio queue (`op=tex` today) in a sandbox. Needs the same secret on both sides: `RIG_RUNNER_SECRET` for the site (sops `peckhamr-env`), `RUNNER_SECRET`/`RUNNER_SECRET_FILE` for the runner (sops `rig-runner-secret`).
 - `src/lib/<app>/`: app logic. `src/lib/apps.ts` is the app registry (path-based apps).
-- `src/lib/server/`: server-only code: auth/OAuth (`better-auth`), `sqliteD1.ts` (D1-compatible SQLite wrapper used off-Cloudflare), generated migrations
+- `src/lib/server/`: server-only code: custom Google/GitHub OAuth (`oauth.ts`; sessions live in `src/lib/magic/db.ts`), `sqliteD1.ts` (D1-compatible SQLite wrapper used off-Cloudflare), generated migrations
 - `migrations/<domain>/*.sql`: D1 migrations for the four DBs (`auth`, `drive`, `notes`, `magic`)
 - `server/site/`: the Node entry for the self-hosted site. `ops/edge/`: the Worker on peckhamr.com (proxy + offline page, runbook in its README)
 - `server/magic-backend/`, `ops/magic-backend`: the older split where only Magic ran at home (`MAGIC_MODE = "homelab"`); unused now that the whole site, Magic included, runs on the rig
