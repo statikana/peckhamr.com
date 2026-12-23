@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { recordHit, type HitPayload } from '../../../../lib/server/metrics.ts';
+import { waitUntil } from '../../../../lib/server/platform.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -21,7 +22,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		console.error('[metrics] failed to record hit', err);
 		return false;
 	});
-	if (platform?.ctx?.waitUntil) platform.ctx.waitUntil(work);
-	else await work;
+	waitUntil(work);
 	return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 };

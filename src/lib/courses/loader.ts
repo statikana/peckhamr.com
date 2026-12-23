@@ -13,21 +13,6 @@ export interface AssetsBindingLike {
 	fetch(input: any, init?: any): Promise<Response>;
 }
 
-let cfAssetsBinding: AssetsBindingLike | null | undefined = undefined;
-
-async function getCloudflareAssetsBinding(): Promise<AssetsBindingLike | null> {
-	if (cfAssetsBinding !== undefined) return cfAssetsBinding;
-	try {
-		const mod = (await import('cloudflare:workers')) as unknown as {
-			env?: { ASSETS?: AssetsBindingLike };
-		};
-		cfAssetsBinding = mod?.env?.ASSETS ?? null;
-	} catch {
-		cfAssetsBinding = null;
-	}
-	return cfAssetsBinding;
-}
-
 const DATA_PREFIX = '/courses-data';
 
 let programsCache: ShardedProgramsPayload | null = null;
@@ -54,30 +39,25 @@ async function readStaticJson<T>(
 	relPath: string,
 	assets?: AssetsBindingLike | null
 ): Promise<T | null> {
-	// 1. Cloudflare Workers Static Assets binding (via explicit param OR cloudflare:workers env.ASSETS)
-	const resolvedAssets = assets ?? (await getCloudflareAssetsBinding());
-	if (resolvedAssets && typeof resolvedAssets.fetch === 'function') {
+	// An explicit assets binding (tests can pass one) wins.
+	if (assets && typeof assets.fetch === 'function') {
 		try {
-			const res = await resolvedAssets.fetch(
-				new Request(`https://assets.local${DATA_PREFIX}/${relPath}`)
-			);
-			if (res.ok) {
-				return (await res.json()) as T;
-			}
+			const res = await assets.fetch(new Request(`https://assets.local${DATA_PREFIX}/${relPath}`));
+			if (res.ok) return (await res.json()) as T;
 			if (res.status === 404) return null;
 		} catch {
-			// Fall through to filesystem fallback in local dev/tests
+			// fall through to the file on disk
 		}
 	}
-
-	// 2. Node.js filesystem fallback (local Vite dev & `node --test`)
+	// The static files on disk: static/ in the repo, build/client/ in production (same rule as
+	// staticDir in src/lib/server/platform.ts). Imported lazily so this module still loads in
+	// the browser.
 	try {
 		const fs = await import('node:fs/promises');
+		const { existsSync } = await import('node:fs');
 		const path = await import('node:path');
-		const url = await import('node:url');
-		const dir = path.dirname(url.fileURLToPath(import.meta.url));
-		const staticPath = path.resolve(dir, '../../../static/courses-data', relPath);
-		const raw = await fs.readFile(staticPath, 'utf-8');
+		const root = process.env.PECKHAMR_STATIC || (existsSync('static') ? 'static' : 'build/client');
+		const raw = await fs.readFile(path.join(root, DATA_PREFIX, relPath), 'utf-8');
 		return JSON.parse(raw) as T;
 	} catch {
 		return null;

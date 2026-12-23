@@ -51,12 +51,6 @@ export function getMagicAuthDb(platform: App.Platform | undefined): D1Database |
 	return getAuthDb(platform) || getMagicDb(platform);
 }
 
-export function isProxyIdentityMode(
-	platform: App.Platform | undefined
-): platform is App.Platform & { magicProxyUser: MagicUser | null } {
-	return !!platform && 'magicProxyUser' in platform;
-}
-
 export function getEnvVar(platform: App.Platform | undefined, key: string): string {
 	return getServerEnvVar(platform, key);
 }
@@ -98,11 +92,6 @@ export async function getAuthenticatedUser(
 	request: Request,
 	platform: App.Platform | undefined
 ): Promise<MagicUser | null> {
-	// Homelab backend: identity was already resolved by the Cloudflare Worker.
-	if (isProxyIdentityMode(platform)) {
-		return platform.magicProxyUser ?? null;
-	}
-
 	const authDb = getMagicAuthDb(platform);
 	if (authDb) {
 		const effectivePlatform = getAuthDb(platform)
@@ -131,11 +120,6 @@ export async function upsertUserAndCreateSession(
 	},
 	userAgent = ''
 ): Promise<{ user: MagicUser; token: string }> {
-	if (isProxyIdentityMode(platform)) {
-		// Sessions live in Cloudflare AUTH_DB; the Worker creates them before proxying.
-		throw new Error('Sessions cannot be created on the homelab backend.');
-	}
-
 	const authDb = getMagicAuthDb(platform);
 	const now = Date.now();
 

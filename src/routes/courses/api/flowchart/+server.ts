@@ -20,7 +20,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (proxied) return proxied;
 
 	try {
-		const res = await buildFlowchartAsync(body, platform?.env?.ASSETS);
+		const res = await buildFlowchartAsync(body);
 		return json(res);
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : 'Failed to build flowchart';

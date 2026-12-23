@@ -57,7 +57,7 @@ function normalizeHttpMetadata(m: unknown): HttpMetadata {
 	return out;
 }
 
-class FsObject {
+export class FsObject {
 	readonly key: string;
 	readonly version: string;
 	readonly size: number;
@@ -89,7 +89,7 @@ class FsObject {
 	}
 }
 
-class FsObjectBody extends FsObject {
+export class FsObjectBody extends FsObject {
 	readonly #path: string;
 	readonly #start: number;
 	readonly #end: number; // inclusive; -1 when empty

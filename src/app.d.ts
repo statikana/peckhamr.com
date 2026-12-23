@@ -5,17 +5,14 @@ declare global {
 	const __RESUME_PDF_VERSION__: string;
 
 	namespace App {
+		/**
+		 * adapter-node passes { req }. `cf` is Cloudflare's geo data from the edge Worker
+		 * (hooks.server.ts). Tests may pass `env` with their own bindings (lib/server/cf.ts).
+		 */
 		interface Platform {
-			env: Env;
-			ctx: ExecutionContext;
-			caches: CacheStorage;
+			req?: import('node:http').IncomingMessage;
 			cf?: IncomingRequestCfProperties;
-			/**
-			 * Set only by the homelab magic-backend: the user the Cloudflare Worker
-			 * resolved for this request (null = anonymous). When present, Magic
-			 * routes trust it instead of reading sessions from AUTH_DB.
-			 */
-			magicProxyUser?: import('./lib/magic/types.ts').MagicUser | null;
+			env?: Env;
 		}
 
 		// interface Error {}

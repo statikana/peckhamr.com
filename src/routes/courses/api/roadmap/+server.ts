@@ -40,7 +40,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				maxCreditsPerTerm: Number.isFinite(body.max_credits_per_term)
 					? Math.min(Math.max(Number(body.max_credits_per_term), 9), 20)
 					: 16,
-				assets: platform?.env?.ASSETS
 			});
 			return json(res);
 		}
@@ -53,7 +52,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			targetCourses: Array.isArray(body.target_courses) ? body.target_courses : [],
 			customPrereqs: body.custom_prereqs ?? {},
 			atlasOverrides: body.atlas_overrides ?? {},
-			assets: platform?.env?.ASSETS
 		});
 		return json({ report });
 	} catch (err) {

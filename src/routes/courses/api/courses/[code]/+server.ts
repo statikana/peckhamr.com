@@ -13,7 +13,7 @@ export const GET: RequestHandler = async ({ params, url, platform }) => {
 
 	const program = url.searchParams.get('program');
 	const track = url.searchParams.get('track');
-	const detail = await getCourseDetailAsync(code, program, track, platform?.env?.ASSETS);
+	const detail = await getCourseDetailAsync(code, program, track);
 	if (!detail) {
 		return json({ detail: `Course "${code}" not found` }, { status: 404 });
 	}

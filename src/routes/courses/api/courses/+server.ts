@@ -16,10 +16,7 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 	const limitRaw = Number(url.searchParams.get('limit') ?? 60);
 	const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 250) : 60;
 
-	const results = await searchCoursesAsync(
-		{ program, q, school, subject, offered, category, limit },
-		platform?.env?.ASSETS
-	);
+	const results = await searchCoursesAsync({ program, q, school, subject, offered, category, limit });
 	return json({
 		count: results.length,
 		courses: results.map((r) => ({

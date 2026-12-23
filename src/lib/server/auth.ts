@@ -106,7 +106,7 @@ const authInitPromises = new WeakMap<object, Promise<void>>();
 /**
  * Idempotently seeds the canonical owner account and its linked identities
  * (INSERT OR IGNORE), once per isolate per database. Tables themselves are
- * defined in migrations/auth/ and applied by `wrangler d1 migrations apply`.
+ * defined in migrations/auth/ and applied when the server starts.
  */
 export async function ensureOwnerSeed(db: D1Database | undefined): Promise<void> {
 	if (!db || initializedAuthDbs.has(db)) return;

@@ -1,52 +1,42 @@
-let cfEnv: Record<string, unknown> | undefined;
-try {
-	const mod = (await import('cloudflare:workers')) as unknown as {
-		env?: Record<string, unknown>;
-	};
-	cfEnv = mod?.env;
-} catch {
-	cfEnv = undefined;
-}
+import { getBucket, getDb } from './platform.ts';
 
-function resolveBinding<T>(platform: App.Platform | undefined, key: string): T | undefined {
-	const pEnv = platform?.env as unknown as Record<string, unknown> | undefined;
-	if (pEnv && pEnv[key]) return pEnv[key] as T;
-	if (cfEnv && cfEnv[key]) return cfEnv[key] as T;
-	return undefined;
+/**
+ * Bindings and settings. Tests pass their own `platform.env` (in-memory databases, fake keys);
+ * otherwise these are the real resources from platform.ts and the process environment.
+ */
+function testEnv(platform: App.Platform | undefined): Record<string, unknown> | undefined {
+	return platform?.env as Record<string, unknown> | undefined;
 }
 
 export function getAuthDb(platform: App.Platform | undefined): D1Database | undefined {
-	return resolveBinding<D1Database>(platform, 'AUTH_DB');
+	const env = testEnv(platform);
+	return env ? (env.AUTH_DB as D1Database | undefined) : getDb('auth');
 }
 
 export function getDriveDb(platform: App.Platform | undefined): D1Database | undefined {
-	return resolveBinding<D1Database>(platform, 'DRIVE_DB');
+	const env = testEnv(platform);
+	return env ? (env.DRIVE_DB as D1Database | undefined) : getDb('drive');
 }
 
 export function getNotesDb(platform: App.Platform | undefined): D1Database | undefined {
-	return resolveBinding<D1Database>(platform, 'NOTES_DB');
+	const env = testEnv(platform);
+	return env ? (env.NOTES_DB as D1Database | undefined) : getDb('notes');
 }
 
 export function getMagicDb(platform: App.Platform | undefined): D1Database | undefined {
-	return resolveBinding<D1Database>(platform, 'MAGIC_DB');
+	const env = testEnv(platform);
+	return env ? (env.MAGIC_DB as D1Database | undefined) : getDb('magic');
 }
 
 export function getDriveBucket(platform: App.Platform | undefined): R2Bucket | undefined {
-	return resolveBinding<R2Bucket>(platform, 'DRIVE_BUCKET');
+	const env = testEnv(platform);
+	return env ? (env.DRIVE_BUCKET as R2Bucket | undefined) : getBucket();
 }
 
 export function getEnvVar(platform: App.Platform | undefined, key: string): string {
-	try {
-		const pEnv = platform?.env as unknown as Record<string, unknown> | undefined;
-		if (pEnv && typeof pEnv[key] === 'string' && pEnv[key]) return pEnv[key];
-		if (cfEnv && typeof cfEnv[key] === 'string' && cfEnv[key]) return cfEnv[key];
-	} catch {
-		// ignore
-	}
-	if (typeof process !== 'undefined' && process.env && process.env[key]) {
-		return process.env[key] || '';
-	}
-	return '';
+	const value = testEnv(platform)?.[key];
+	if (typeof value === 'string' && value) return value;
+	return process.env[key] || '';
 }
 
 export function timingSafeEqualStr(a: string, b: string): boolean {

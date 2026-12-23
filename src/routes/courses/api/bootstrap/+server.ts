@@ -9,7 +9,7 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 
 	const program = url.searchParams.get('program');
 	try {
-		return json(await getBootstrapAsync(program, platform?.env?.ASSETS), {
+		return json(await getBootstrapAsync(program), {
 			headers: { 'Cache-Control': 'public, max-age=300' }
 		});
 	} catch (err) {

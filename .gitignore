@@ -4,7 +4,6 @@ node_modules
 .output
 .vercel
 .netlify
-.wrangler
 /.svelte-kit
 /build
 responses.txt
@@ -23,8 +22,6 @@ Thumbs.db
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# cloudflare runs build already
-dist
 
 # Local SQLite databases
 *.sqlite
@@ -38,3 +35,9 @@ dist
 *.synctex.gz
 static/*.log
 static/*.out
+
+# Local dev data (PECKHAMR_DATA default; see src/lib/server/platform.ts)
+/.data
+
+# wrangler state (ops/edge deploys, and old local Workers dev data)
+.wrangler

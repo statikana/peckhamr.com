@@ -93,21 +93,14 @@ export function createHandle(): Handle {
 	return async (input) => withHsts(await handleInner(input), input.event.url);
 
 	async function handleInner({ event, resolve }: Parameters<Handle>[0]): Promise<Response> {
-		// Self-hosted under Node (server/site/main.ts): adapter-node's platform is just { req };
-		// add the bindings the Worker would get (SQLite D1s, the on-disk bucket, env vars).
-		const nodePlatform = (globalThis as { __peckhamrPlatform?: Partial<App.Platform> })
-			.__peckhamrPlatform;
-		if (nodePlatform && event.platform && !event.platform.env) {
-			Object.assign(event.platform, nodePlatform);
-			// The edge Worker forwards request.cf (country, city, ...) for metrics; the Node
-			// server drops this header unless the request really came from the edge.
-			const cf = event.request.headers.get('x-peckhamr-cf');
-			if (cf) {
-				try {
-					(event.platform as { cf?: unknown }).cf = JSON.parse(cf);
-				} catch {
-					// ignore malformed
-				}
+		// The edge Worker forwards Cloudflare's request.cf (country, city, ...) for metrics;
+		// server/site/main.ts drops this header unless the request really came from the edge.
+		const cf = event.request.headers.get('x-peckhamr-cf');
+		if (cf && event.platform) {
+			try {
+				Object.assign(event.platform, { cf: JSON.parse(cf) });
+			} catch {
+				// ignore malformed
 			}
 		}
 

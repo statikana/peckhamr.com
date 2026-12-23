@@ -1,5 +1,5 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { MIGRATIONS, type MigrationDomain } from './migrations.generated.ts';
+import { loadMigrations, type MigrationDomain } from './migrations.ts';
 
 export type SqliteD1Database = D1Database & {
 	close(): void;
@@ -118,11 +118,9 @@ export interface CreateSqliteD1Options {
 }
 
 /**
- * Node-side equivalent of `wrangler d1 migrations apply`: runs any pending
- * migrations for `domain`, each in its own transaction. Applied migrations are
- * tracked per domain in `_peckhamr_migrations`, so one SQLite file can host
- * several domains (as tests do). Production D1 is migrated by wrangler instead.
- * Returns the names applied.
+ * Runs any pending migrations for `domain` (migrations/<domain>/*.sql), each in its own
+ * transaction. Applied migrations are tracked per domain in `_peckhamr_migrations`, so one
+ * SQLite file can host several domains (as tests do). Returns the names applied.
  */
 export function applyMigrations(db: SqliteD1Database, domain: MigrationDomain): string[] {
 	const sqlite = db.sqlite;
@@ -139,7 +137,7 @@ export function applyMigrations(db: SqliteD1Database, domain: MigrationDomain): 
 			.map((r) => String(r.name))
 	);
 	const ran: string[] = [];
-	for (const migration of MIGRATIONS[domain]) {
+	for (const migration of loadMigrations(domain)) {
 		if (applied.has(migration.name)) continue;
 		sqlite.exec('BEGIN;');
 		try {
@@ -164,8 +162,9 @@ export function applyMigrations(db: SqliteD1Database, domain: MigrationDomain): 
 }
 
 /**
- * Create a Cloudflare D1Database-compatible wrapper over Node 24's built-in `node:sqlite`
- * (`DatabaseSync`), implementing the D1 surface the app uses.
+ * A small async database API over Node 24's built-in `node:sqlite` (`DatabaseSync`). It keeps
+ * the shape of Cloudflare D1's (prepare/bind/first/all/run, batch), which the app was written
+ * against; the types are in src/server-types.d.ts.
  */
 export function createSqliteD1(path: string, options: CreateSqliteD1Options = {}): SqliteD1Database {
 	const sqlite = new DatabaseSync(path, { timeout: 5000 });

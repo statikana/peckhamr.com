@@ -1,105 +1,43 @@
 /**
- * The whole site under Node (self-hosted on the rig), in place of the Cloudflare Worker.
+ * The site under Node, self-hosted on the rig (~/nixos/modules/rig/website.nix).
  *
- * `npm run build:node` builds the SvelteKit app with adapter-node into build/ and bundles this
- * file next to it as build/server.mjs. It gives every request the same `platform` the Worker
- * gets (src/hooks.server.ts picks it up from globalThis):
- *   AUTH_DB, DRIVE_DB, NOTES_DB, MAGIC_DB  SQLite files (sqliteD1), migrated on start
- *   DRIVE_BUCKET                           files on disk (src/lib/server/node/fsBucket.ts)
- *   ASSETS                                 the built static files (course data)
- *   everything in the environment          secrets and vars, as on the Worker
- * and runs the nightly maintenance (the Worker's cron) at 09:17 UTC.
+ * `npm run build` builds the SvelteKit app with adapter-node into build/ and bundles this file
+ * next to it as build/server.mjs. This entry opens the databases and the file bucket
+ * (src/lib/server/platform.ts; migrations run here, so a bad one stops the start), runs the
+ * nightly maintenance at 09:17 UTC, and decides who may connect (`admit` below).
  *
- * Environment: PECKHAMR_DATA (default /var/lib/peckhamr), PORT (3000), HOST (127.0.0.1),
+ * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), PORT (3000), HOST (127.0.0.1),
  * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT.
  *
- * Who may connect (see `admit` below): requests through Cloudflare (they carry cf-ray) must come
- * from the edge Worker (ops/edge), which proves itself with X-Origin-Auth = ORIGIN_SECRET and
- * passes the visitor's host, IP and Cloudflare geo data along. Anything else through Cloudflare,
- * e.g. someone opening origin.peckhamr.com directly, gets a redirect to peckhamr.com. Requests
- * that don't come through Cloudflare (the Tailscale test address) are served as they are.
+ * Who may connect: requests through Cloudflare (they carry cf-ray) must come from the edge
+ * Worker (ops/edge), which proves itself with X-Origin-Auth = ORIGIN_SECRET and passes the
+ * visitor's host, IP and Cloudflare geo data along. Anything else through Cloudflare, e.g.
+ * someone opening origin.peckhamr.com directly, gets a redirect to peckhamr.com. Requests that
+ * don't come through Cloudflare (the Tailscale test address) are served as they are.
  * Run adapter-node with HOST_HEADER=x-peckhamr-host and ADDRESS_HEADER=x-peckhamr-client-ip.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { dirname, extname, join, normalize, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runMaintenance } from '../../src/lib/server/maintenance.ts';
-import { FsBucket } from '../../src/lib/server/node/fsBucket.ts';
-import { applyMigrations, createSqliteD1 } from '../../src/lib/server/sqliteD1.ts';
-import type { MigrationDomain } from '../../src/lib/server/migrations.generated.ts';
+import { dataDir, getBucket, getDb, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const dataDir = resolve(process.env.PECKHAMR_DATA || '/var/lib/peckhamr');
-const clientDir = join(here, 'client');
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
 
-mkdirSync(join(dataDir, 'db'), { recursive: true });
+openAll();
 
-const databases: Record<string, MigrationDomain> = {
-	AUTH_DB: 'auth',
-	DRIVE_DB: 'drive',
-	NOTES_DB: 'notes',
-	MAGIC_DB: 'magic'
-};
-const env: Record<string, unknown> = {};
-for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string') env[k] = v;
-for (const [binding, domain] of Object.entries(databases)) {
-	const db = createSqliteD1(join(dataDir, 'db', `${domain}.sqlite`));
-	const ran = applyMigrations(db, domain);
-	if (ran.length) log(`${domain}: applied ${ran.join(', ')}`);
-	env[binding] = db;
-}
-const bucket = new FsBucket(join(dataDir, 'files'));
-env.DRIVE_BUCKET = bucket;
-
-const MIME: Record<string, string> = {
-	'.json': 'application/json',
-	'.js': 'text/javascript',
-	'.css': 'text/css',
-	'.html': 'text/html',
-	'.svg': 'image/svg+xml',
-	'.txt': 'text/plain'
-};
-env.ASSETS = {
-	async fetch(input: Request | string | URL): Promise<Response> {
-		const url = new URL(input instanceof Request ? input.url : String(input));
-		const rel = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
-		const file = join(clientDir, rel);
-		if (!file.startsWith(clientDir + '/')) return new Response('Not found', { status: 404 });
-		try {
-			if (!(await stat(file)).isFile()) throw new Error('not a file');
-			return new Response(await readFile(file), {
-				headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' }
-			});
-		} catch {
-			return new Response('Not found', { status: 404 });
-		}
-	}
-};
-
-const pending = new Set<Promise<unknown>>();
-const ctx = {
-	waitUntil(p: Promise<unknown>) {
-		const tracked = Promise.resolve(p)
-			.catch((err) => console.error('[peckhamr] background task failed:', err))
-			.finally(() => pending.delete(tracked));
-		pending.add(tracked);
-	},
-	passThroughOnException() {}
-};
-(globalThis as { __peckhamrPlatform?: unknown }).__peckhamrPlatform = { env, ctx };
-
-// The Worker's cron (wrangler.toml: "17 9 * * *").
 function scheduleMaintenance() {
 	const now = new Date();
 	const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9, 17));
 	if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
 	setTimeout(async () => {
 		try {
-			const steps = await runMaintenance(env as Parameters<typeof runMaintenance>[0]);
+			const steps = await runMaintenance({
+				AUTH_DB: getDb('auth'),
+				DRIVE_DB: getDb('drive'),
+				NOTES_DB: getDb('notes'),
+				MAGIC_DB: getDb('magic'),
+				DRIVE_BUCKET: getBucket()
+			} as Parameters<typeof runMaintenance>[0]);
 			log(`maintenance: ${JSON.stringify(steps)}`);
 		} catch (err) {
 			console.error('[peckhamr] maintenance failed:', err);
@@ -151,14 +89,13 @@ const server = createServer((req, res) => {
 		res.end('Not found');
 	});
 });
-server.listen(port, host, () => log(`listening on http://${host}:${port}, data in ${dataDir}`));
+server.listen(port, host, () => log(`listening on http://${host}:${port}, data in ${dataDir()}`));
 
 async function shutdown(signal: string) {
-	log(`${signal}: finishing ${pending.size} background task(s)`);
+	log(`${signal}: shutting down`);
 	server.close();
-	await Promise.race([Promise.allSettled([...pending]), new Promise((r) => setTimeout(r, 10_000))]);
-	for (const binding of Object.keys(databases)) (env[binding] as { close(): void }).close();
-	bucket.close();
+	const waited = await closePlatform();
+	if (waited) log(`waited for ${waited} background task(s)`);
 	process.exit(0);
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

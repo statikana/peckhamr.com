@@ -6,7 +6,7 @@ import {
 } from '../../../../lib/courses/dualProgram.ts';
 
 export const GET: RequestHandler = async ({ platform }) => {
-	const catalog = await getSecondaryCatalogAsync(platform?.env?.ASSETS);
+	const catalog = await getSecondaryCatalogAsync();
 	return json(catalog, {
 		headers: { 'Cache-Control': 'public, max-age=300' }
 	});
@@ -42,7 +42,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			completed: Array.isArray(body.completed) ? body.completed : [],
 			inProgress: Array.isArray(body.in_progress) ? body.in_progress : [],
 			planned: Array.isArray(body.planned) ? body.planned : [],
-			assets: platform?.env?.ASSETS
 		});
 		return json(evaluation);
 	} catch (err) {

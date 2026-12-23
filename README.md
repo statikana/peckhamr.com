@@ -10,12 +10,12 @@ visitor -> peckhamr.com            Cloudflare Worker `peckhamr-edge` (ops/edge):
         -> rig, 127.0.0.1:3000     node build/server.mjs (server/site/main.ts)
 ```
 
-- **App:** SvelteKit 3 + Svelte 5 (runes), built with `adapter-node` (`npm run build:node`). `server/site/main.ts` gives every request the same `platform.env` a Cloudflare Worker would get, so app code is the same either way.
-- **Databases:** four SQLite files (`auth`, `drive`, `notes`, `magic`) through [`sqliteD1.ts`](src/lib/server/sqliteD1.ts), a D1-compatible wrapper over `node:sqlite`. Migrations apply when the server starts.
-- **Files:** Cosmo drive, note images, uploads and Studio jobs live in a folder through [`fsBucket.ts`](src/lib/server/node/fsBucket.ts), which implements the part of the R2 API the app uses.
+- **App:** SvelteKit 3 + Svelte 5 (runes), built with `adapter-node` (`npm run build`). [`platform.ts`](src/lib/server/platform.ts) owns the databases, the file bucket and background tasks; code reaches them through the accessors in [`cf.ts`](src/lib/server/cf.ts) (`getAuthDb`, `getDriveBucket`, `getEnvVar`...).
+- **Databases:** four SQLite files (`auth`, `drive`, `notes`, `magic`) through [`sqliteD1.ts`](src/lib/server/sqliteD1.ts), a small async API over `node:sqlite` (it keeps Cloudflare D1's shape, which the code was first written against). Migrations apply when the server starts.
+- **Files:** Cosmo drive, note images, uploads and Studio jobs live in a folder through [`fsBucket.ts`](src/lib/server/node/fsBucket.ts) (an R2-shaped API over files plus a SQLite index).
 - **Server:** NixOS on the rig builds and runs it (`~/nixos/modules/rig/website.nix`), with data in `/var/lib/peckhamr` and secrets in sops (`~/nixos/secrets/rig.yaml`, `peckhamr-env`).
 - **Access:** the server only answers Cloudflare traffic that carries the edge Worker's `X-Origin-Auth` secret. Anything else is redirected to peckhamr.com. When the rig is off, the edge Worker serves a "Back soon" page (JSON for API calls).
-- **Rollback:** the Cloudflare build (`adapter-cloudflare` with D1 and R2) still works. The old `peckhamr` Worker is the rollback copy, holding the data as of the 2026-12-23 move ([`ops/edge/README.md`](ops/edge/README.md)).
+- **No Cloudflare build:** the site ran as a Cloudflare Worker (D1, R2) until 2026-12-23. That build was removed the same day; git history has it.
 
 ## Apps & Routes
 
@@ -38,11 +38,11 @@ Path-based apps, registered in [`src/lib/apps.ts`](src/lib/apps.ts):
 
 ```bash
 npm install
-npm run dev                 # local Vite dev server
-npm run check               # migration staleness + wrangler types --check + svelte-check
+npm run dev                 # local Vite dev server, data in ./.data (PECKHAMR_DATA to change)
+npm run check               # svelte-check
 npm run test:core           # core unit tests (node --test)
-npm run build:node          # the production build: build/ + build/server.mjs
-PECKHAMR_DATA=/tmp/pk node build/server.mjs   # run it locally on empty data (port 3000)
+npm run build               # the production build: build/ + build/server.mjs
+npm run preview             # build, then run it on ./.data (port 3000)
 ```
 
 ## Deploy
@@ -55,7 +55,7 @@ git push && npm run deploy  # deploys the pushed master to the rig (scripts/depl
 
 ### Database Migrations
 
-Each database has its schema in `migrations/<domain>/NNNN_name.sql` (`auth`, `drive`, `notes`, `magic`). The server applies pending ones at start (`applyMigrations()`, tracked in `_peckhamr_migrations`). To change a schema, add a new numbered file (never edit an applied one), then run `npm run db:gen` to re-embed them into `src/lib/server/migrations.generated.ts`. `npm run check` fails if that's stale.
+Each database has its schema in `migrations/<domain>/NNNN_name.sql` (`auth`, `drive`, `notes`, `magic`). The server applies pending ones at start (`applyMigrations()`, tracked in `_peckhamr_migrations`). They're read from disk ([`migrations.ts`](src/lib/server/migrations.ts)); the rig's Nix build ships `migrations/` next to `build/`. To change a schema, add a new numbered file (never edit an applied one).
 
 ### Nightly Maintenance & Backups
 

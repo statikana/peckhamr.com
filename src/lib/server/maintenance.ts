@@ -7,9 +7,8 @@
  * Each step runs even if an earlier one fails; the outcome is written to _backups/last-run.json.
  *
  * Restore a backup:
- *   wrangler r2 object get cosmo-drive/_backups/d1/<date>/<db>.sql.gz --remote --file b.sql.gz
- *   gunzip b.sql.gz && sqlite3 restored.db < b.sql          (or: wrangler d1 execute <db> --file b.sql
- *                                                             against an empty database)
+ *   node scripts/fs-bucket-get.mjs <data>/files _backups/d1/<date>/<db>.sql.gz b.sql.gz
+ *   gunzip b.sql.gz && sqlite3 restored.db < b.sql        (README.md: Backups)
  */
 import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type MultipartBucket } from './driveKeys.ts';
 import { purgeOldJobs } from './studioApi.ts';

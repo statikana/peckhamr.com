@@ -30,8 +30,8 @@ A one-time script (`cutover.sh`, removed afterwards; see git history) copied the
 to the rig, restarted the site there, moved the domain from the old `peckhamr` Worker to this one, and
 switched the TeX runner's secret.
 
-## Rollback
+## No rollback to Workers
 
-Move the `peckhamr.com` custom domain back to the `peckhamr` Worker (dashboard: Workers > peckhamr >
-Domains & Routes). Its D1 and R2 data are as of the move, so anything written on the rig since is
-missing there.
+The site's Cloudflare build was removed on 2026-12-23. The old `peckhamr` Worker on workers.dev, its
+D1 databases and R2 bucket still exist with data as of the move, but nothing deploys to them. If the
+rig is down for long, this Worker's offline page is what visitors get.

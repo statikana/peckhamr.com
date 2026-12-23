@@ -26,7 +26,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				targetCourses: Array.isArray(body.target_courses) ? body.target_courses : [],
 				completed: Array.isArray(body.completed) ? body.completed : [],
 				inProgress: Array.isArray(body.in_progress) ? body.in_progress : [],
-				assets: platform?.env?.ASSETS
 			});
 			return json(report);
 		}
@@ -34,7 +33,6 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const majors = await evaluateWhatIfMajorsAsync({
 			completed: Array.isArray(body.completed) ? body.completed : [],
 			inProgress: Array.isArray(body.in_progress) ? body.in_progress : [],
-			assets: platform?.env?.ASSETS
 		});
 		return json({ majors });
 	} catch (err) {

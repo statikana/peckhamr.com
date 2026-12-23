@@ -19,7 +19,7 @@ export const MEDIA_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];
 export const TEX_ENGINES = ['pdflatex', 'xelatex', 'lualatex'] as const;
 /** TeX sources are small; a .zip project with images stays well under this. */
 export const TEX_MAX_BYTES = 50 * MB;
-/** Cloudflare caps a request body at 100 MB on this plan; owner uploads go in one request. */
+/** Cloudflare (in front of the rig) caps a request body at 100 MB; owner uploads go in one request. */
 export const OWNER_MAX_BYTES = 100 * MB;
 export const JOB_RETENTION_MS = 7 * 24 * 3600 * 1000;
 

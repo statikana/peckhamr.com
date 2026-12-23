@@ -2,13 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { createSqliteD1 } from '../src/lib/server/sqliteD1.ts';
-import { DOMAINS, GENERATED_PATH, renderGeneratedModule } from './gen-migrations.mjs';
+import { DOMAINS } from '../src/lib/server/migrations.ts';
 
-describe('D1 migrations', () => {
-	it('migrations.generated.ts matches migrations/<domain>/*.sql (run `npm run db:gen`)', () => {
-		assert.equal(readFileSync(GENERATED_PATH, 'utf8'), renderGeneratedModule());
-	});
-
+describe('migrations', () => {
 	it('0001 baselines only use IF NOT EXISTS, so applying them to existing production DBs is a no-op', () => {
 		for (const domain of DOMAINS) {
 			const sql = readFileSync(new URL(`../migrations/${domain}/0001_initial.sql`, import.meta.url), 'utf8');

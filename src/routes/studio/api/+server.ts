@@ -158,9 +158,9 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 			body = await request.arrayBuffer();
 			if (body.byteLength !== length) throw new KeyError('Body length didn’t match Content-Length', 400);
 		} else {
-			body = typeof FixedLengthStream === 'function' ? request.body.pipeThrough(new FixedLengthStream(length)) : await request.arrayBuffer();
+			body = await request.arrayBuffer();
 		}
-		// Either name works on the Worker (production has it as RIG_RUNNER_SECRET).
+		// Either name works (production has it as RIG_RUNNER_SECRET).
 		const runnerSecret = getEnvVar(platform, 'RUNNER_SECRET') || getEnvVar(platform, 'RIG_RUNNER_SECRET');
 		const id = await queueJob(db, bucket, { ownerId: who.ownerId, key: who.key, op, name, mime, options, saveFolderId, runnerSecret }, body, now);
 		const keyParam = who.key ? `&key=${who.key.token}` : '';

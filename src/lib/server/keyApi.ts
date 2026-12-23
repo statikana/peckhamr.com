@@ -36,6 +36,7 @@ import {
 } from './driveKeys.ts';
 import { streamR2File } from './r2Stream.ts';
 import { notifyUpload } from './webPush.ts';
+import { waitUntil } from './platform.ts';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
@@ -55,7 +56,7 @@ function bindings(platform: App.Platform | undefined) {
 /** Push to the owner's devices after the response is sent; a failed push never fails the upload. */
 function notifyLater(platform: App.Platform | undefined, db: D1Database, fileId: string, updated = false) {
 	const work = notifyUpload(db, fileId, updated).catch((err) => console.warn('upload notification failed', err));
-	if (platform?.ctx?.waitUntil) platform.ctx.waitUntil(work);
+	waitUntil(work);
 }
 
 /** Key info plus its files when it can view. */
@@ -135,10 +136,8 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 		const token = (url.searchParams.get('token') || '').trim();
 		const fileId = (url.searchParams.get('file_id') || '').trim();
 		const key = await getKey(db, token);
-		// Workers: stream straight into R2 (FixedLengthStream gives R2 the length it needs).
-		// Elsewhere (vite dev, Node) buffer it; a request carries at most one part.
-		const body = async () =>
-			typeof FixedLengthStream === 'function' ? request.body!.pipeThrough(new FixedLengthStream(length)) : await request.arrayBuffer();
+		// Buffered: a request carries at most one part.
+		const body = async () => await request.arrayBuffer();
 
 		if (!fileId) {
 			const now = Date.now();

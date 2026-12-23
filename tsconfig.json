@@ -12,7 +12,7 @@
 		// worker-configuration.d.ts; checking it only produces noise. Hand-written code is TypeScript.
 		"checkJs": false,
 		"moduleResolution": "bundler",
-		"types": [ "$app/types", "./worker-configuration.d.ts" ]
+		"types": [ "$app/types", "node" ]
 	},
 	"include": ["src", "test", "*"],
 	"exclude": ["src/service-worker"]
