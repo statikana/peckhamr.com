@@ -1,6 +1,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
+import { bucketFreeBytes } from '../../../lib/server/platform.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
 import { saveJobResult } from '../../../lib/server/studioApi.ts';
@@ -444,7 +445,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			file_count: Number(statsRow?.file_count || 0),
 			folder_count: (allFoldersRes.results || []).length,
 			trash_count: Number(trashRow?.cnt || 0),
-			quota_bytes: 10 * 1024 * 1024 * 1024 // 10 GB R2 free tier reference
+			quota_bytes: Number(statsRow?.used_bytes || 0) + (await bucketFreeBytes()) // what the drive could grow to
 		},
 		device: buildDeviceSummary(dev, now, true)
 	});

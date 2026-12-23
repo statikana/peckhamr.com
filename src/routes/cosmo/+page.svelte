@@ -75,7 +75,7 @@
 	let keysList = $state<KeyRow[]>([]);
 	/** The link dialog, when open. */
 	let keyDialog = $state<{ target: KeyTarget; preset: Preset; pickFolder: boolean; editing: KeyRow | null } | null>(null);
-	let storage = $state({ used_bytes: 0, file_count: 0, folder_count: 0, trash_count: 0, quota_bytes: 10 * 1024 ** 3 });
+	let storage = $state({ used_bytes: 0, file_count: 0, folder_count: 0, trash_count: 0, quota_bytes: 0 });
 	let device = $state<DeviceInfo>({
 		online: false,
 		last_heartbeat: 0,
@@ -827,7 +827,7 @@
 	}
 
 	const storagePct = $derived(
-		Math.min(100, Math.max(storage.used_bytes > 0 ? 1 : 0, (storage.used_bytes / storage.quota_bytes) * 100))
+		Math.min(100, Math.max(storage.used_bytes > 0 ? 1 : 0, (storage.used_bytes / (storage.quota_bytes || 1)) * 100))
 	);
 </script>
 
@@ -1586,7 +1586,7 @@
 	<div class="side-card">
 		<div class="side-card-head">
 			<span>R2 Storage</span>
-			<span>{fmtBytes(storage.used_bytes)} / 10 GB</span>
+			<span>{fmtBytes(storage.used_bytes)}{storage.quota_bytes ? ` / ${fmtBytes(storage.quota_bytes)}` : ''}</span>
 		</div>
 		<div class="meter-track">
 			<div class="meter-fill" style="width: {storagePct}%"></div>

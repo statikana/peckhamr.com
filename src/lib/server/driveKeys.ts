@@ -27,7 +27,8 @@ export const MAX_FILE_BYTES_CAP = 5 * 1024 * MB;
 export const MIN_FILE_BYTES = MB;
 export const MAX_FILES_CAP = 10_000;
 export const MAX_WINDOW_HOURS = 24 * 90;
-/** Same 10 GB reference the storage meter shows. Key uploads can't push the drive past it. */
+/** Key uploads can't push the whole drive past this. Far below the disk's size on purpose: anyone
+ *  with a link can upload, and the laptop mirrors every file. The owner's own uploads aren't limited. */
 export const DRIVE_QUOTA_BYTES = 10 * 1024 * MB;
 export const STALE_PENDING_MS = 12 * 3600 * 1000;
 
