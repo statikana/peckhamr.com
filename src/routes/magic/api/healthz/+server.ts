@@ -23,7 +23,6 @@ export const GET: RequestHandler = async ({ platform }) => {
 	return jsonResponse(
 		{
 			ok: dbOk,
-			mode: 'cloudflare',
 			version: ENGINE_VERSION,
 			dbOk
 		},

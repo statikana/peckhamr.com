@@ -337,10 +337,9 @@ Design notes:
   protocol.
 
 ### 2.6 Persistence and deployment
-- **Two deployment modes**, selected by `MAGIC_MODE` (`src/hooks.server.ts`, `db.ts`):
-  `cloudflare` (default) runs `/magic/api/*` in the Worker against D1; `homelab` proxies it to a
-  Node 24 service with `node:sqlite` and in-process per-lobby locking. Setup, migration and cutover:
-  [`ops/magic-backend/README.md`](../../../../ops/magic-backend/README.md).
+- `/magic/api/*` runs in the site process (Node 24 on the rig) against the `magic` SQLite
+  database. The older split, where only Magic ran at home behind a proxy (`MAGIC_MODE=homelab`),
+  was removed on 2026-12-23.
 - Games are saved as `MagicLobbies.game_state_json` (D1 or SQLite). Every `CardInstance.card` and
   `StackItem.card` embeds a full `ScryfallCard`. **Keep that for display, but never add IR to
   state.** The runtime looks up `CardDefinition` by `card.oracleId` (fall back to `card.id`) from

@@ -24,7 +24,6 @@ When I say commit: commit, `git push`, then `npm run deploy`, without stopping t
 - `src/lib/server/`: server-only code: custom Google/GitHub OAuth (`oauth.ts`; sessions live in `src/lib/magic/db.ts`), `sqliteD1.ts` (D1-compatible SQLite wrapper used off-Cloudflare), generated migrations
 - `migrations/<domain>/*.sql`: D1 migrations for the four DBs (`auth`, `drive`, `notes`, `magic`)
 - `server/site/`: the Node entry for the self-hosted site. `ops/edge/`: the Worker on peckhamr.com (proxy + offline page, runbook in its README)
-- `server/magic-backend/`, `ops/magic-backend`: the older split where only Magic ran at home (`MAGIC_MODE = "homelab"`); unused now that the whole site, Magic included, runs on the rig
 - `src/lib/magic/docs/`: Magic engine architecture and invariants. Read before touching the engine.
 
 ## Gotchas

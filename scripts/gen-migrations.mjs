@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Embeds migrations/<domain>/*.sql into src/lib/server/migrations.generated.ts so
- * Node contexts (tests, the homelab magic-backend bundle, migration scripts) can
+ * Node contexts (tests, the self-hosted server, scripts) can
  * apply exactly the files that `wrangler d1 migrations apply` runs in production.
  *
  * Usage:

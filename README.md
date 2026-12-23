@@ -75,10 +75,6 @@ gunzip drive.sql.gz && sqlite3 drive.sqlite < drive.sql
 # (owner peckhamr), systemctl start peckhamr
 ```
 
-### Moving data from Cloudflare
-
-`scripts/import-d1-export.mjs` turns a `wrangler d1 export` dump into one of these SQLite files (keeping D1's migration history), and `scripts/copy-r2-to-disk.mjs` copies the R2 objects the databases reference into a file bucket. `ops/edge/cutover.sh` used both for the move.
-
 ### Magic Engine Tests
 
 ```bash

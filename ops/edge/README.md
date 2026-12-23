@@ -26,9 +26,9 @@ Workers > peckhamr-edge > Domains & Routes.
 
 ## The move (2026-12-23)
 
-`cutover.sh` did it once: final copy of the live D1 and R2 data to the rig, restart the site there,
-move the domain from the old `peckhamr` Worker to this one, and switch the TeX runner's secret.
-Kept for reference; don't rerun it (it would overwrite the rig's data with the stale Cloudflare copy).
+A one-time script (`cutover.sh`, removed afterwards; see git history) copied the live D1 and R2 data
+to the rig, restarted the site there, moved the domain from the old `peckhamr` Worker to this one, and
+switched the TeX runner's secret.
 
 ## Rollback
 
