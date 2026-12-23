@@ -11,6 +11,8 @@
 	import { keyKind, keyUrl, permSummary, type KeyRow, type KeyTarget, type Preset } from '../../lib/cosmo/keys';
 	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
 	import { mediaKindOf } from '../../lib/studio/convertFile';
+	import MarkdownView from '../../lib/cosmo/MarkdownView.svelte';
+	import { isMarkdown } from '../../lib/cosmo/fileKinds';
 	import { extractSearchText, indexSourceFor, isSlowSource, type TextSource } from '../../lib/studio/extractText';
 
 	interface DriveFolder {
@@ -1499,6 +1501,8 @@
 					<iframe src={`/cosmo/api?action=download&id=${encodeURIComponent(previewFile.id)}`} title={previewFile.name}></iframe>
 				{:else if previewLoading}
 					<div class="empty-box">Loading preview…</div>
+				{:else if previewText && isMarkdown(previewFile.mime_type, previewFile.name)}
+					<MarkdownView source={previewText} />
 				{:else if previewText}
 					<pre>{previewText}</pre>
 				{:else}

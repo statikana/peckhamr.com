@@ -1,5 +1,7 @@
 <script lang="ts">
 	import SiteBar from '../../../../lib/bloom/SiteBar.svelte';
+	import MarkdownView from '../../../../lib/cosmo/MarkdownView.svelte';
+	import { isMarkdown } from '../../../../lib/cosmo/fileKinds';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 
@@ -429,6 +431,8 @@
 								<audio src={fileUrl(single.id)} controls></audio>
 							{:else if single.mime_type === 'application/pdf'}
 								<iframe src={fileUrl(single.id)} title={single.name}></iframe>
+							{:else if textPreview && isMarkdown(single.mime_type, single.name)}
+								<MarkdownView source={textPreview} />
 							{:else if textPreview}
 								<pre>{textPreview}</pre>
 							{:else}
