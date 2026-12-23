@@ -33,6 +33,7 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 |---|---|
 | "Back soon" page | Is the rig on? Then `systemctl status peckhamr cloudflared-rig` |
 | Site errors | `journalctl -u peckhamr -e` |
+| `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
 | TeX builds stuck | `journalctl -u rig-runner -e` |
 | Studio's Rig GPU not available | The laptop has to be on: `systemctl --user status auto-cosmo-daemon` there |
 | Domain not attached after an edge deploy | Attach it under Workers > peckhamr-edge > Domains & Routes |
@@ -51,10 +52,12 @@ TeX jobs are signed by the site and checked by the runner. The limits in `src/li
 
 Everything is in `/var/lib/peckhamr` on the rig:
 
-| Path | Holds |
-|---|---|
-| `db/{auth,drive,notes,magic}.sqlite` | The four databases |
-| `files/` | Drive files, note images, Studio jobs, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
+| Path | Disk | Holds |
+|---|---|---|
+| `db/{auth,drive,notes,magic}.sqlite` | NVMe | The four databases |
+| `files/` | 4 TB hard disk (632 GiB partition `rig-hdd`) | Drive files, note images, Studio jobs, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
+
+The mount is declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without it, so a missing disk can't look like an empty drive.
 
 To change a schema, add the next numbered file to `migrations/<database>/`. Never edit one that has been applied. Applied ones are tracked in each database's `_peckhamr_migrations` table.
 
@@ -63,7 +66,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 | Copy | When | Kept |
 |---|---|---|
 | SQL dump of every database, in `files/` under `_backups/d1/<date>/` | Nightly, 09:17 UTC | 30 days |
-| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop | Daily, when both are on | Latest only |
+| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop | Daily, when both are on. Skipped if the rig's hard disk isn't mounted | Latest only |
 
 The nightly run ([`maintenance.ts`](../src/lib/server/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.
 
@@ -87,10 +90,10 @@ install -o peckhamr -g peckhamr -m 640 /tmp/drive.sqlite drive.sqlite
 systemctl start peckhamr
 ```
 
-To restore everything after a reinstall, stop the site, copy the laptop's mirror back, and fix the owner. The mirrored databases can be mid-write, so if one won't open, restore it from its dump as above.
+To restore everything (a reinstall leaves `files/` alone, a dead hard disk doesn't), check that `files/` is mounted, stop the site, copy the laptop's mirror back, and fix the owner. The mirrored databases can be mid-write, so if one won't open, restore it from its dump as above.
 
 ```bash
-ssh root@rig systemctl stop peckhamr
+ssh root@rig 'mountpoint /var/lib/peckhamr/files && systemctl stop peckhamr'
 rsync -a ~/backups/peckhamr/ root@rig:/var/lib/peckhamr/
 ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr; systemctl start peckhamr'
 ```
