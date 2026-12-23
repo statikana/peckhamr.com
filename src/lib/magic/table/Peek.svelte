@@ -36,7 +36,7 @@
 		const right = r.right + 14;
 		const left = right + W < window.innerWidth - 8 ? right : r.left - W - 14;
 		const tall = W * 1.4 + statuses.length * 26 + 16;
-		return { left: Math.max(8, left), top: Math.max(8, Math.min(window.innerHeight - tall - 8, r.top + r.height / 2 - tall / 2)) };
+		return { left: Math.max(8, left), top: Math.max(8, Math.min(window.innerHeight - tall - (t.raisedId ? 120 : 8), r.top + r.height / 2 - tall / 2)) };
 	});
 </script>
 

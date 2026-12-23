@@ -101,12 +101,34 @@
 			<button type="button" class="go" onclick={() => t.answer({ kind: 'chooseNumber', n: number })}>Choose {number}</button>
 		{/if}
 		{#if t.promptCancellable}<button type="button" class="t-btn" onclick={() => t.cancelPrompt()}>Cancel</button>{/if}
+	{:else if t.raised}
+		{@const up = t.raised}
+		{@const can = t.canPlay(up.inst, up.zone)}
+		<p class="hint">{can ? shortName(up.inst.card.name) : t.whyNot(up.inst, up.zone)}</p>
+		<button type="button" class="go" disabled={!can || t.busy} onclick={() => t.play(up.inst, up.zone)}>{t.isLand(up.inst) ? 'Play' : 'Cast'}</button>
+		<div class="t-row">
+			{#if up.zone === 'hand' && t.holdable.has(up.inst.instanceId)}
+				<button type="button" class="t-btn" class:held={t.isHeld(up.inst)} aria-pressed={t.isHeld(up.inst)} aria-label="Hold for this card" onclick={() => t.toggleHold(up.inst)}>
+					{t.isHeld(up.inst) ? 'Holding' : 'Hold'}
+				</button>
+			{/if}
+			<button type="button" class="t-btn back" onclick={() => t.lower()}>Put back</button>
+		</div>
 	{:else if t.panelPrompt || t.isMulligan}
 		<p class="hint">{plain(t.prompt?.title)}</p>
 	{:else}
-		<p class="hint">{plain(a.primary.hint)}</p>
+		{#if t.asking.length}
+			<p class="hint"><b>Cast {t.asking.length === 1 ? shortName(t.asking[0].card.name) : 'a held card'}?</b>{t.gs.stack.length ? `Before ${plain(t.gs.stack[t.gs.stack.length - 1].title)}` : plain(a.primary.hint)}</p>
+			<div class="t-row casts">
+				{#each t.asking.slice(0, 3) as c (c.instanceId)}
+					<button type="button" class="t-btn yes" disabled={t.busy} onclick={() => t.play(c, 'hand')}>Cast {shortName(c.card.name)}</button>
+				{/each}
+			</div>
+		{:else}
+			<p class="hint">{plain(a.primary.hint)}</p>
+		{/if}
 		<button type="button" class="go {a.primary.kind}" disabled={!a.primary.enabled || t.busy} onclick={() => t.primary()}>
-			{a.primary.label}
+			{t.asking.length && a.primary.enabled ? 'Not now' : a.primary.label}
 			{#if secondsLeft !== null && secondsLeft <= 20 && a.primary.enabled}<small>{secondsLeft}s</small>{/if}
 		</button>
 		<div class="t-row">
@@ -176,6 +198,17 @@
 		cursor: pointer;
 		transition: transform 0.1s, filter 0.15s, opacity 0.2s;
 	}
+	.held {
+		border-color: var(--t-gold) !important;
+		color: var(--t-gold) !important;
+	}
+	.yes {
+		border-color: var(--t-violet) !important;
+	}
+	.back {
+		min-width: 7rem;
+		background: var(--t-raise);
+	}
 	.go:hover:not(:disabled) {
 		filter: brightness(1.1);
 	}
@@ -233,6 +266,13 @@
 			flex-direction: row;
 			flex-wrap: wrap;
 			align-items: center;
+		}
+		.dock:not(.asking) .hint b {
+			display: inline;
+			margin-right: 0.4rem;
+		}
+		.casts {
+			order: 1;
 		}
 		.dock:not(.asking) .hint {
 			flex: 1 1 100%;

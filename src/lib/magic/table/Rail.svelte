@@ -38,21 +38,28 @@
 		class:gone={t.leavingId === c.instanceId || t.drag?.inst.instanceId === c.instanceId}
 		data-game-id={c.instanceId}
 		aria-label="{c.card.name}, {note}"
-		onpointerdown={(e) =>
+		onpointerdown={(e) => {
+			const el = e.currentTarget;
 			t.press(e, {
 				inst: c,
 				fromZone: zone,
 				card: c.card,
 				drag: playable ? 'card' : null,
-				onClick: () => (mine && !c.isEmblem && !c.isDungeon ? t.play(c, zone) : t.inspect(c.card, c))
-			})}
+				onClick: (type) => {
+					if (!mine || c.isEmblem || c.isDungeon) t.inspect(c.card, c);
+					else if (type === 'mouse') void t.play(c, zone);
+					else t.raise(c, zone, el);
+				}
+			});
+		}}
 		onclick={(e) => e.detail === 0 && (mine ? t.play(c, zone) : t.inspect(c.card, c))}
 		onpointerenter={(e) => {
 			if (e.pointerType !== 'mouse') return;
 			t.hover(c.card, c, e.currentTarget);
 			if (playable) t.previewCost(c);
 		}}
-		onpointerleave={() => {
+		onpointerleave={(e) => {
+			if (e.pointerType !== 'mouse') return;
 			t.unhover();
 			if (!t.drag) t.tapPreview = null;
 		}}

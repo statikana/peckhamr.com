@@ -387,14 +387,26 @@ export function hasPotentialAttacker(state: GameState, player: PlayerGameState):
 	);
 }
 
-export function hasAnyLegalInstantResponse(state: GameState, player: PlayerGameState): boolean {
+export function hasAnyLegalInstantResponse(
+	state: GameState,
+	player: PlayerGameState,
+	hand: readonly CardInstance[] = player.hand
+): boolean {
 	// Read-only (Phase 6d).
-	return withStableLayerInputs(state, () => hasAnyLegalInstantResponseInner(state, player));
+	return withStableLayerInputs(
+		state,
+		() => canRespondFromHand(state, player, hand) || canRespondFromElsewhere(state, player)
+	);
 }
 
-function hasAnyLegalInstantResponseInner(state: GameState, player: PlayerGameState): boolean {
+function heldCards(player: PlayerGameState): CardInstance[] {
+	const ids = player.heldCardIds;
+	return ids?.length ? player.hand.filter((c) => ids.includes(c.instanceId)) : [];
+}
+
+function canRespondFromHand(state: GameState, player: PlayerGameState, hand: readonly CardInstance[]): boolean {
 	const cmdId = getPlayerCommanderIdentity(player);
-	for (const cardInst of player.hand) {
+	for (const cardInst of hand) {
 		const handAbs = getEffectiveActivatedAbilities(state, player, cardInst, cmdId).filter(
 			(ab) => !ab.isManaAbility && Boolean(ab.activationZones?.includes('hand'))
 		);
@@ -414,6 +426,11 @@ function hasAnyLegalInstantResponseInner(state: GameState, player: PlayerGameSta
 			return true;
 		}
 	}
+	return false;
+}
+
+function canRespondFromElsewhere(state: GameState, player: PlayerGameState): boolean {
+	const cmdId = getPlayerCommanderIdentity(player);
 	for (const exInst of player.exile) {
 		if (getCastOptions(state, player.playerId, exInst, 'exile').length > 0) {
 			return true;
@@ -778,7 +795,11 @@ export function runAutomatedPriorityAndBots(
 			const human = priorityPlayer;
 			if (
 				shouldAutoPassPriority(state, human, {
-					hasResponse: () => hasAnyLegalInstantResponse(state, human),
+					canCastHeld: () => {
+						const held = heldCards(human);
+						return held.length > 0 && withStableLayerInputs(state, () => canRespondFromHand(state, human, held));
+					},
+					hasResponse: () => hasAnyLegalInstantResponse(state, human, heldCards(human)),
 					hasPotentialAttacker: () => hasPotentialAttacker(state, human)
 				})
 			) {

@@ -817,6 +817,16 @@ export function applyGameActionInner(
 		}
 		return { ok: true };
 	}
+	if (action.type === 'hold_card') {
+		const inHand = new Set(actor.hand.map((c) => c.instanceId));
+		if (!inHand.has(action.instanceId)) return { ok: false, error: "That card isn't in your hand." };
+		// Also forgets cards that have left the hand since.
+		const held = (actor.heldCardIds ?? []).filter((id) => inHand.has(id) && id !== action.instanceId);
+		if (action.hold) held.push(action.instanceId);
+		if (held.length) actor.heldCardIds = held;
+		else delete actor.heldCardIds;
+		return { ok: true };
+	}
 	if (action.type === 'toggle_stop_phase') {
 		const idx = actor.stopPhases.indexOf(action.phase);
 		if (idx >= 0) {
@@ -3388,7 +3398,11 @@ export function applyGameActionInner(
 					const wantsPriority =
 						isDefendingInBlockers ||
 						(!opp.isBot &&
-							(opp.fullControl || !opp.autoPassEmptyStack || hasExplicitPhaseStop));
+							(opp.fullControl ||
+								!opp.autoPassEmptyStack ||
+								hasExplicitPhaseStop ||
+								// Whether the held card can be cast right now is smartPass.ts's call.
+								opp.hand.some((c) => opp.heldCardIds?.includes(c.instanceId))));
 
 					if (wantsPriority) {
 						state.priorityPlayerIndex = oppIdx;

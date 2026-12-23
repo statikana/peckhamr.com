@@ -25,7 +25,9 @@ export function mustDeclareBlockers(state: GameState, playerId: string): boolean
 }
 
 export interface SmartPassProbes {
-	/** Has a legal instant-speed spell or ability right now. Only called when it matters. */
+	/** A card the player is holding for can be cast right now. */
+	canCastHeld: () => boolean;
+	/** Has another legal instant-speed play right now; cards in hand they aren't holding for don't count. */
 	hasResponse: () => boolean;
 	hasPotentialAttacker: () => boolean;
 }
@@ -53,8 +55,10 @@ function concerns(state: GameState, player: PlayerGameState, item: StackItem): b
  * - their own main phases, and attackers if something can attack
  * - after blocks in a combat they're part of, if they have something to cast or activate
  * - any phase stop they set
+ * - any time a card they're holding for can be cast
  *
- * Their own spells pass straight away, as in MTG Arena. Full Control turns all of this off.
+ * Other instants in hand never stop the game. Their own spells pass straight away, as in MTG Arena.
+ * Full Control turns all of this off.
  */
 export function shouldAutoPassPriority(
 	state: GameState,
@@ -69,10 +73,12 @@ export function shouldAutoPassPriority(
 	if (yielding === 'my_turn') return true;
 
 	const top = state.stack[state.stack.length - 1];
+	if (top && probes.canCastHeld()) return false;
 	if (top) return top.controllerId === player.playerId || !concerns(state, player, top) || !probes.hasResponse();
 
 	if (player.stopPhases?.includes(state.phase)) return false;
 	if (yielding === 'turn_end') return true;
+	if (probes.canCastHeld()) return false;
 
 	if (
 		state.phase === 'declare_blockers' &&

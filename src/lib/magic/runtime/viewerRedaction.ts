@@ -180,6 +180,8 @@ export function sanitizeGameStateForViewer(state: GameState, viewerId: string | 
 		p.handCount = p.hand.length;
 		p.libraryCount = p.library.length;
 		if (p.playerId !== viewerId) {
+			// Would give away that there's an instant in hand.
+			delete p.heldCardIds;
 			// --- Track P17a: CR 400.2, 402 static hand reveal ("play with their hands revealed") ---
 			const handRevealedByStatic = isPlayerHandRevealedToViewer(state, p.playerId, viewerId);
 			// --- End Track P17a ---

@@ -49,8 +49,12 @@
 				? `translate(calc(-50% + ${keepIn(slot?.x ?? 0)}px), ${viewportW < 700 ? -92 : -14}px) scale(${zoom})`
 				: `translate(calc(-50% + ${(slot?.x ?? 0) + nudge}px), ${(slot?.y ?? 0) + (glow === 'chosen' ? -26 : playable ? -7 : 0)}px) rotate(${slot?.angle ?? 0}deg)`}
 			data-game-id={id}
-			aria-label="{c.card.name}{playable ? ', playable' : ''}{glow === 'chosen' ? ', chosen' : ''}"
-			onpointerdown={(e) =>
+			aria-label="{c.card.name}{playable ? ', playable' : ''}{t.isHeld(c) ? ', holding for it' : ''}{glow === 'chosen' ? ', chosen' : ''}"
+			onpointerdown={(e) => {
+				if (up && (e.target as HTMLElement).closest('.hold')) {
+					void t.toggleHold(c);
+					return;
+				}
 				t.press(e, {
 					inst: c,
 					fromZone: 'hand',
@@ -58,12 +62,11 @@
 					drag: t.canPlay(c, 'hand') ? 'card' : null,
 					onClick: (type) => {
 						if (t.pickIds) t.togglePick(id);
-						else if (isTouch(type) && t.raisedId !== id) {
-							t.raisedId = id;
-							if (t.canPlay(c, 'hand')) t.previewCost(c);
-						} else t.play(c, 'hand');
+						else if (isTouch(type)) t.raise(c, 'hand');
+						else t.play(c, 'hand');
 					}
-				})}
+				});
+			}}
 			onclick={(e) => {
 				if (e.detail === 0) t.pickIds ? t.togglePick(id) : t.play(c, 'hand');
 			}}
@@ -88,6 +91,10 @@
 			}}
 		>
 			<CardFace card={c.card} />
+			{#if t.isHeld(c) || (up && t.holdable.has(id))}
+				<!-- The keyboard and screen readers get the same switch in the card's details. -->
+				<span class="hold" class:on={t.isHeld(c)} aria-hidden="true">{t.isHeld(c) ? (up ? 'Holding for this card' : 'Holding') : 'Hold for this card'}</span>
+			{/if}
 		</button>
 	{/each}
 	{#if t.hand.length === 0}<p>No cards in hand</p>{/if}
@@ -127,6 +134,37 @@
 		content: '';
 		position: absolute;
 		inset: 0 0 -40px;
+	}
+	.hold {
+		position: absolute;
+		top: -0.65rem;
+		left: 50%;
+		z-index: 3;
+		translate: -50% 0;
+		padding: 0.16rem 0.5rem;
+		border: 1px solid var(--t-violet);
+		border-radius: 999px;
+		background: var(--t-solid);
+		color: var(--t-ink);
+		font-size: 0.5rem;
+		font-weight: 700;
+		line-height: 1.3;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	/* A bigger target than it looks. */
+	.hold::before {
+		content: '';
+		position: absolute;
+		inset: -0.35rem;
+	}
+	.hold.on {
+		border-color: transparent;
+		background: var(--t-gold);
+		color: #2a1c3a;
+	}
+	.card:not(.up) .hold {
+		font-size: 0.68rem;
 	}
 	.playable {
 		box-shadow: 0 0 0 2px var(--t-violet), 0 0 18px rgba(177, 150, 255, 0.6);

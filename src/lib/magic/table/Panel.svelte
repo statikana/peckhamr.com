@@ -6,6 +6,7 @@
 	let {
 		title,
 		wide = false,
+		overTable = true,
 		onClose,
 		closeLabel = 'Close',
 		children,
@@ -13,6 +14,8 @@
 	}: {
 		title: string;
 		wide?: boolean;
+		/** Off outside a game, where there's no table behind to look at. */
+		overTable?: boolean;
 		onClose?: () => void;
 		closeLabel?: string;
 		children: Snippet;
@@ -30,6 +33,13 @@
 	});
 </script>
 
+<svelte:window
+	onkeydown={(e) => {
+		// The table has its own Escape handling.
+		if (!overTable && e.key === 'Escape' && onClose) onClose();
+	}}
+/>
+
 {#if aside}
 	<button type="button" class="back t-btn main" onclick={() => (aside = false)}>Back to: {plain(title)}</button>
 {:else}
@@ -43,7 +53,9 @@
 		<div class="panel" class:wide role="dialog" aria-modal="true" aria-label={plain(title)} tabindex="-1" bind:this={box}>
 			<header>
 				<h2>{plain(title)}</h2>
-				<button type="button" class="t-btn quiet" onclick={() => (aside = true)}>See the table</button>
+				{#if overTable}
+					<button type="button" class="t-btn quiet" onclick={() => (aside = true)}>See the table</button>
+				{/if}
 			</header>
 			<div class="body">{@render children()}</div>
 			{#if actions || onClose}

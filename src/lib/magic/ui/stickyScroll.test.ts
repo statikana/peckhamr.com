@@ -96,13 +96,13 @@ describe('UI sticky-bottom scroll controller for Pod Chat & Rules Log', () => {
 		assert.equal(isNearBottom({ scrollTop: 270, scrollHeight: 500, clientHeight: 200 }), false);
 	});
 
-	it('wires both Pod Chat and Rules Log chronologically with stickyBottom in RightDock and ActivePodPanel', () => {
+	it('wires both Pod Chat and Rules Log chronologically with stickyBottom in RightDock and Room', () => {
 		const dockSrc = fs.readFileSync(
 			path.resolve('src/lib/magic/ui/RightDock.svelte'),
 			'utf8'
 		);
 		const lobbySrc = fs.readFileSync(
-			path.resolve('src/lib/magic/ui/lobby/ActivePodPanel.svelte'),
+			path.resolve('src/lib/magic/lobby/Room.svelte'),
 			'utf8'
 		);
 
@@ -112,6 +112,6 @@ describe('UI sticky-bottom scroll controller for Pod Chat & Rules Log', () => {
 		assert.match(dockSrc, /chatForceNonce \+= 1/);
 
 		assert.equal(lobbySrc.match(/use:stickyBottom=/g)?.length, 1);
-		assert.match(lobbySrc, /lobbyChatForceNonce \+= 1/);
+		assert.match(lobbySrc, /chatForceNonce \+= 1/);
 	});
 });

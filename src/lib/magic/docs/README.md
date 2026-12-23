@@ -10,6 +10,17 @@ Canonical reference documentation for the TypeScript Magic: The Gathering engine
 
 *(Historical phase logs, superseded rules audits, and completed Track/Wave specs were pruned in favor of git history.)*
 
+
+### Holding for a card
+
+`hold_card` marks a hand card in `PlayerGameState.heldCardIds` (removed from what other players receive). `smartPass.ts` stops its owner whenever the card can be cast; other cards in hand never stop the game. Full Control still stops everywhere, and "Skip to my turn" passes over held cards until that turn starts.
+
+## Lobby and deck screens
+
+- `lobby/magicClient.svelte.ts` holds the page's state and makes every server call (accounts, games, polling, bot turns, decks). `src/routes/magic/+page.svelte` only switches between the lobby and the table.
+- `lobby/*.svelte` are the screens: `Welcome`, `Home`, `Room`, `Decks`, `DeckPage`. `lobby/lobbyView.ts` is their plain logic, tested in `lobby/lobbyView.test.ts`.
+- They share the table's colours and buttons (`table/table.css`) and its dark or light setting (`table/tableMode.svelte.ts`).
+
 ## Game table UI
 
 - `table/` is the game table (`GameTable.svelte`). `table/tableController.svelte.ts` holds all UI state and is the only place that calls the engine; the components just draw it.

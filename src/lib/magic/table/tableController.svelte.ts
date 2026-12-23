@@ -14,7 +14,8 @@ import {
 	getHandSpecialActions,
 	getLandPlayOptions,
 	getModalDisabledIndices,
-	getPlayerCommanderIdentity
+	getPlayerCommanderIdentity,
+	hasKeyword
 } from '../engine.ts';
 import type { ModalDef } from '../ir.ts';
 import { canBlock } from '../runtime/combat.ts';
@@ -194,11 +195,14 @@ export class TableController {
 	tapPreview = $state.raw<AutoTapPreviewResult | null>(null);
 	drag = $state.raw<DragState | null>(null);
 	#dragProbe = $state.raw<TargetingSession | null>(null);
-	/** Hand card raised by a tap on a touch screen; a second tap plays it. */
+	/** Card raised by a tap on a touch screen, to read before deciding. Tapping never casts it. */
 	raisedId = $state<string | null>(null);
 	/** Card on its way to the server, kept out of the hand meanwhile. */
 	leavingId = $state<string | null>(null);
 	busy = $state(false);
+	/** Hold switches flipped here that the server hasn't confirmed yet. */
+	#wantHeld = $state<Record<string, boolean>>({});
+	#syncingHolds = false;
 	notice = $state<{ id: number; text: string } | null>(null);
 	pinnedId = $state<string | null>(null);
 	focusId = $state<string | null>(null);
@@ -445,7 +449,7 @@ export class TableController {
 		this.zonePanel = null;
 		this.playerPanelId = null;
 		this.inspected = null;
-		this.raisedId = null;
+		if (this.raisedId) this.lower();
 		this.tapPreview = null;
 		this.#endDrag();
 		if (this.combat.selectedBlockerId) this.combat = { ...this.combat, selectedBlockerId: null };
@@ -726,6 +730,54 @@ export class TableController {
 		return compileCard(effectiveCardForObject(inst)).faces[0]?.characteristics.types.includes('Land') ?? false;
 	}
 
+	/** Hand cards that can be used outside your own main phase, so holding for them makes sense. */
+	readonly holdable = $derived.by(() => {
+		const identity = getPlayerCommanderIdentity(this.me);
+		return new Set(
+			this.me.hand
+				.filter(
+					(c) =>
+						compileCard(effectiveCardForObject(c)).faces.some((f) => f.characteristics.types.includes('Instant')) ||
+						hasKeyword(c, 'Flash', this.gs) ||
+						getHandSpecialActions(this.gs, this.me.playerId, c).length > 0 ||
+						getEffectiveActivatedAbilities(this.gs, this.me, c, identity).some((a) => !a.isManaAbility && a.activationZones?.includes('hand'))
+				)
+				.map((c) => c.instanceId)
+		);
+	});
+	isHeld(inst: CardInstance): boolean {
+		return this.#wantHeld[inst.instanceId] ?? this.#heldOnServer(inst.instanceId);
+	}
+	#heldOnServer(id: string): boolean {
+		return this.me.heldCardIds?.includes(id) ?? false;
+	}
+	/** Held: the game stops whenever this card can be cast. Not held: it never stops for it. */
+	async toggleHold(inst: CardInstance): Promise<void> {
+		const id = inst.instanceId;
+		// The switch moves at once; the server catches up, including with a tap made meanwhile.
+		this.#wantHeld = { ...this.#wantHeld, [id]: !this.isHeld(inst) };
+		if (this.#syncingHolds) return;
+		this.#syncingHolds = true;
+		try {
+			for (let tries = 0; tries < 4; tries++) {
+				while (this.busy) await new Promise((r) => setTimeout(r, 60));
+				const next = Object.entries(this.#wantHeld).find(([k, on]) => on !== this.#heldOnServer(k));
+				if (!next) break;
+				await this.send({ type: 'hold_card', instanceId: next[0], hold: next[1] });
+			}
+		} finally {
+			this.#wantHeld = {};
+			this.#syncingHolds = false;
+		}
+	}
+	/** Held cards to ask about now, when that's the reason for the stop. */
+	readonly asking = $derived.by((): CardInstance[] => {
+		if (!this.hasPriority || this.prompt || this.targeting || this.me.fullControl) return [];
+		const ownMain = this.isMyTurn && this.gs.stack.length === 0 && (this.gs.phase === 'main1' || this.gs.phase === 'main2');
+		if (ownMain || this.turn.isConfirmingAttackers || this.turn.isConfirmingBlockers) return [];
+		return this.hand.filter((c) => this.isHeld(c) && this.canPlay(c, 'hand'));
+	});
+
 	/** Plain-language reason a card can't be played, for when someone tries. */
 	whyNot(inst: CardInstance, zone: CastableZone): string {
 		if (this.prompt || this.targeting) return 'Finish the current choice first.';
@@ -767,9 +819,37 @@ export class TableController {
 		this.tapPreview = p.canAutoTap ? p : null;
 	}
 
+	/** The raised card and where it is, unless the game is asking for something else. */
+	get raised(): { inst: CardInstance; zone: CastableZone } | null {
+		if (!this.raisedId || this.targeting || this.prompt) return null;
+		const inHand = this.hand.find((c) => c.instanceId === this.raisedId);
+		if (inHand) return { inst: inHand, zone: 'hand' };
+		const commander = this.me.command.find((c) => c.instanceId === this.raisedId);
+		if (commander) return { inst: commander, zone: 'command' };
+		const top = this.board.topOfLibraryView?.topCard;
+		return top?.instanceId === this.raisedId ? { inst: top, zone: 'library' } : null;
+	}
+	/** Touch: a tap lifts the card up to read, another tap puts it back. */
+	raise(inst: CardInstance, zone: CastableZone, el: HTMLElement | null = null): void {
+		const again = this.raisedId === inst.instanceId;
+		this.lower();
+		if (again) return;
+		this.raisedId = inst.instanceId;
+		if (el) this.hover(inst.card, inst, el);
+		if (this.canPlay(inst, zone)) this.previewCost(inst);
+	}
+	lower(): void {
+		this.raisedId = null;
+		this.tapPreview = null;
+		this.hovered = null;
+	}
+
 	/** Plays a card from any zone, asking only for what isn't already decided. */
 	async play(inst: CardInstance, fromZone: CastableZone): Promise<void> {
-		this.raisedId = null;
+		if (this.raisedId) {
+			this.raisedId = null;
+			this.hovered = null;
+		}
 		if (!this.canPlay(inst, fromZone)) {
 			this.say(this.whyNot(inst, fromZone));
 			return;

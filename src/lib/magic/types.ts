@@ -2620,6 +2620,8 @@ export interface PlayerGameState {
 	stopPhases: GamePhase[];
 	/** "Pass until…" request, cleared once it runs out (see smartPass.ts). */
 	priorityYield?: PriorityYield;
+	/** Hand cards the player asked to be stopped for whenever they can be cast. Hidden from others. */
+	heldCardIds?: string[];
 	library: CardInstance[];
 	hand: CardInstance[];
 	battlefield: CardInstance[];
@@ -3711,6 +3713,7 @@ export type GameActionPayload =
 	| { type: 'resolve_manually'; instanceId: string; abilityIndex?: number }
 	| { type: 'toggle_full_control'; enabled: boolean }
 	| { type: 'set_yield'; until: PriorityYield['until'] | null }
+	| { type: 'hold_card'; instanceId: string; hold: boolean }
 	| { type: 'toggle_stop_phase'; phase: GamePhase }
 	| { type: 'concede' }
 	// --- Track P18b ---

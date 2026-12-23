@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { runAutomatedPriorityAndBots } from './ai.ts';
 import { applyGameAction, createCardInstance, createInitialGameState } from './engine.ts';
 import { PRECON_DECKS } from './precons.ts';
+import { sanitizeGameStateForViewer } from './runtime/viewerRedaction.ts';
 import { shouldAutoPassPriority } from './smartPass.ts';
 import { DEFAULT_LOBBY_RULES, type GamePhase, type GameState, type LobbySeat, type ScryfallCard, type StackItem } from './types.ts';
 
@@ -54,6 +55,11 @@ function act(state: GameState, idx: number, action: Parameters<typeof applyGameA
 	const res = applyGameAction(state, state.players[idx].playerId, action);
 	assert.equal(res.error, undefined);
 	runAutomatedPriorityAndBots(state);
+}
+
+function hold(state: GameState, idx: number, inst: { instanceId: string }) {
+	const res = applyGameAction(state, state.players[idx].playerId, { type: 'hold_card', instanceId: inst.instanceId, hold: true });
+	assert.equal(res.error, undefined);
 }
 
 describe('smart pass', () => {
@@ -120,12 +126,15 @@ describe('smart pass', () => {
 		const state = game('declare_attackers');
 		state.combat.awaitingAttackersDeclaration = true;
 		const bear = give(state, 0, 'battlefield', BEAR);
-		give(state, 0, 'hand', TRICK);
+		hold(state, 0, give(state, 0, 'hand', TRICK));
 		give(state, 1, 'battlefield', BEAR);
 		act(state, 0, {
 			type: 'declare_attackers',
 			assignments: [{ attackerInstanceId: bear.instanceId, defenderPlayerId: state.players[1].playerId }]
 		});
+		// Asked once before blocks, and again after them.
+		assert.equal(state.phase, 'declare_attackers');
+		act(state, 0, { type: 'pass_priority' });
 		act(state, 1, { type: 'declare_blockers', assignments: [] });
 		assert.equal(state.phase, 'declare_blockers');
 		assert.equal(state.priorityPlayerIndex, 0);
@@ -140,7 +149,7 @@ describe('smart pass', () => {
 		assert.equal(state.players[0].life, life + 3);
 
 		const next = give(state, 0, 'hand', TRICK);
-		give(state, 1, 'hand', TRICK);
+		hold(state, 1, give(state, 1, 'hand', TRICK));
 		act(state, 0, { type: 'cast_spell', instanceId: next.instanceId });
 		assert.equal(state.stack.length, 1);
 		assert.equal(state.priorityPlayerIndex, 1);
@@ -159,7 +168,7 @@ describe('smart pass', () => {
 			state.stack = [item];
 			const p = state.players[0];
 			p.autoPassEmptyStack = true;
-			return !shouldAutoPassPriority(state, p, { hasResponse: () => true, hasPotentialAttacker: () => false });
+			return !shouldAutoPassPriority(state, p, { canCastHeld: () => false, hasResponse: () => true, hasPotentialAttacker: () => false });
 		};
 		assert.equal(stops('triggered', false), false);
 		assert.equal(stops('triggered', true), true);
@@ -181,9 +190,56 @@ describe('smart pass', () => {
 		assert.equal(state.phase, 'draw');
 	});
 
+	it("an instant you aren't holding for never stops the game", () => {
+		const state = game('main1', 1);
+		const life = state.players[1].life;
+		give(state, 0, 'hand', TRICK);
+		act(state, 1, { type: 'cast_spell', instanceId: give(state, 1, 'hand', TRICK).instanceId });
+		assert.equal(state.stack.length, 0);
+		assert.equal(state.players[1].life, life + 3);
+		act(state, 1, { type: 'end_turn' });
+		assert.equal(state.activePlayerIndex, 0);
+		assert.equal(state.phase, 'main1');
+	});
+
+	it('a held card stops you in every step it can be cast, until you let go', () => {
+		const state = game('main1', 1);
+		const trick = give(state, 0, 'hand', TRICK);
+		hold(state, 0, trick);
+		act(state, 1, { type: 'end_turn' });
+		assert.equal(state.activePlayerIndex, 1);
+		assert.equal(state.priorityPlayerIndex, 0);
+		const first = state.phase;
+		act(state, 0, { type: 'pass_priority' });
+		assert.equal(state.priorityPlayerIndex, 0);
+		assert.notEqual(state.phase, first);
+		act(state, 0, { type: 'hold_card', instanceId: trick.instanceId, hold: false });
+		assert.equal(state.players[0].heldCardIds, undefined);
+		assert.equal(state.activePlayerIndex, 0);
+		assert.equal(state.phase, 'main1');
+	});
+
+	it("a held card that can't be cast doesn't stop you", () => {
+		const state = game('main1', 1);
+		hold(state, 0, give(state, 0, 'hand', card('Dear Trick', 'Instant', { manaCost: '{5}', cmc: 5, oracleText: 'You gain 3 life.' })));
+		act(state, 1, { type: 'end_turn' });
+		assert.equal(state.activePlayerIndex, 0);
+	});
+
+	it("only cards in hand can be held, and opponents can't see which", () => {
+		const state = game('main1');
+		const bear = give(state, 0, 'battlefield', BEAR);
+		assert.equal(applyGameAction(state, state.players[0].playerId, { type: 'hold_card', instanceId: bear.instanceId, hold: true }).ok, false);
+		const trick = give(state, 0, 'hand', TRICK);
+		hold(state, 0, trick);
+		assert.deepEqual(sanitizeGameStateForViewer(state, state.players[0].playerId).players[0].heldCardIds, [trick.instanceId]);
+		assert.equal(sanitizeGameStateForViewer(state, state.players[1].playerId).players[0].heldCardIds, undefined);
+		assert.equal(sanitizeGameStateForViewer(state, null).players[0].heldCardIds, undefined);
+	});
+
 	it('"until my turn" passes over responses, still stops for blocks, and ends on your turn', () => {
 		const state = game('main1', 1);
-		give(state, 0, 'hand', TRICK);
+		hold(state, 0, give(state, 0, 'hand', TRICK));
 		give(state, 0, 'battlefield', BEAR);
 		const bear = give(state, 1, 'battlefield', BEAR);
 		act(state, 0, { type: 'set_yield', until: 'my_turn' });
@@ -200,7 +256,8 @@ describe('smart pass', () => {
 		act(state, 0, { type: 'declare_blockers', assignments: [] });
 		act(state, 1, { type: 'end_turn' });
 		assert.equal(state.activePlayerIndex, 0);
-		assert.equal(state.phase, 'main1');
+		// The held card counts again as soon as the turn is yours.
+		assert.equal(state.phase, 'upkeep');
 		assert.equal(state.players[0].priorityYield, undefined);
 	});
 

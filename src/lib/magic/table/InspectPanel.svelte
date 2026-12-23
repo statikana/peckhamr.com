@@ -48,6 +48,12 @@
 				</p>
 			{/if}
 			<p class="text"><ManaText text={cardAbilityDisplayText(shown)} size={16} /></p>
+			{#if inst && t.holdable.has(inst.instanceId)}
+				<label class="hold">
+					<input type="checkbox" checked={t.isHeld(inst)} onchange={() => t.toggleHold(inst)} />
+					<span>Hold for this card <small>Stops the game whenever you could cast it. When off, the game never waits for it.</small></span>
+				</label>
+			{/if}
 			{#if counters.length || statuses.length || granted.length}
 				<dl>
 					{#each counters as c}<dt>{plain(c.label)}</dt><dd>{plain(c.description)}</dd>{/each}
@@ -96,6 +102,20 @@
 		display: grid;
 		gap: 0.7rem;
 		align-content: start;
+	}
+	.hold {
+		display: flex;
+		gap: 0.6rem;
+		align-items: flex-start;
+		font-size: 0.95rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.hold small {
+		display: block;
+		color: var(--t-body);
+		font-size: 0.82rem;
+		font-weight: 400;
 	}
 	.type {
 		font-weight: 600;

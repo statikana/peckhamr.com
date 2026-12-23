@@ -315,14 +315,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		await saveLobby(platform, lobby);
 		await addChatMessage(platform, {
-			id: `msg_${now}_sys`,
+			id: `msg_${now}_sys_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
 			username: 'Pod System',
 			avatarUrl: '',
 			seatIdx: -1,
 			kind: 'system',
-			message: `${user.username} created private Commander pod ${code}. Share invite code "${code}" with friends or add AI Bots to start!`,
+			message: `${user.username} set up this game. Share the code ${code} to invite people.`,
 			createdAt: now
 		});
 
@@ -345,7 +345,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return jsonResponse(
 			{
 				ok: false,
-				error: `No lobby found with invite code "${code}".`,
+				error: `No game found with the code ${code}.`,
 				user,
 				token: newSessionToken
 			},
@@ -418,7 +418,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				avatarUrl: '',
 				seatIdx: openSeat.seatIndex,
 				kind: 'system',
-				message: `${user.username}${isGuestUser ? ' (Guest)' : ''} joined Seat #${openSeat.seatIndex + 1}!`,
+				message: `${user.username} joined.`,
 				createdAt: now
 			});
 		} else if (existingSeat) {
@@ -477,7 +477,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			const nextHostSeat =
 				remainingHumans.find((s) => !s.isGuest) || remainingHumans[0];
 			lobby.hostUserId = nextHostSeat.userId!;
-			hostTransferredMsg = ` ${nextHostSeat.username} is now the lobby Host.`;
+			hostTransferredMsg = ` ${nextHostSeat.username} is now the host.`;
 		}
 
 		lobby.version += 1;
@@ -488,14 +488,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await saveLobby(platform, lobby);
 
 		await addChatMessage(platform, {
-			id: `msg_${now}_leave`,
+			id: `msg_${now}_leave_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
 			username: 'Pod System',
 			avatarUrl: '',
 			seatIdx,
 			kind: 'system',
-			message: `${user.username} left the pod.${hostTransferredMsg}`,
+			message: `${user.username} left.${hostTransferredMsg}`,
 			createdAt: now
 		});
 
@@ -548,14 +548,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await saveLobby(platform, lobby);
 
 		await addChatMessage(platform, {
-			id: `msg_${now}_host`,
+			id: `msg_${now}_host_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
 			username: 'Pod System',
 			avatarUrl: '',
 			seatIdx: targetSeat.seatIndex,
 			kind: 'system',
-			message: `${user.username} transferred lobby Host ownership to ${targetSeat.username}.`,
+			message: `${user.username} made ${targetSeat.username} the host.`,
 			createdAt: now
 		});
 
@@ -614,7 +614,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			return jsonResponse({ ok: false, error: 'No open seat available for an AI Bot.' }, 400);
 		}
 
-		const precon = PRECON_DECKS[targetSeatIdx % PRECON_DECKS.length];
+		// The seat's usual deck, or the next one nobody at the table is playing.
+		const inUse = new Set(lobby.seats.map((s) => s.deckId));
+		const order = PRECON_DECKS.map((_, i) => PRECON_DECKS[(targetSeatIdx + i) % PRECON_DECKS.length]);
+		const precon = order.find((d) => !inUse.has(d.id)) ?? order[0];
 		seat.userId = null;
 		seat.isBot = true;
 		seat.username = BOT_NAMES[targetSeatIdx % BOT_NAMES.length];
@@ -628,14 +631,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await saveLobby(platform, lobby);
 
 		await addChatMessage(platform, {
-			id: `msg_${now}_bot`,
+			id: `msg_${now}_bot_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
 			username: 'Pod System',
 			avatarUrl: '',
 			seatIdx: targetSeatIdx,
 			kind: 'system',
-			message: `Added ${seat.username} piloting ${precon.name} to Seat #${targetSeatIdx + 1}.`,
+			message: `${seat.username} joined with ${precon.name}.`,
 			createdAt: now
 		});
 
@@ -698,14 +701,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await saveLobby(platform, lobby);
 
 		await addChatMessage(platform, {
-			id: `msg_${now}_rules`,
+			id: `msg_${now}_rules_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
 			username: 'Pod System',
 			avatarUrl: '',
 			seatIdx: -1,
 			kind: 'system',
-			message: `Host updated rules: ${nextRules.startingLife} Life, ${nextRules.commanderDamageLethal || 'Off'} Cmdr Damage, +${nextRules.commanderTaxIncrement} Cmdr Tax, ${nextRules.mulliganRule === 'friendly_unlimited' ? 'Friendly Mulligans' : 'London Mulligan'}, ${nextRules.allowUnsupportedCards === false ? 'Unsupported Cards Blocked' : 'Unsupported Cards Allowed'}.`,
+			message: 'The host changed the rules.',
 			createdAt: now
 		});
 
@@ -773,14 +776,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		await saveLobby(platform, lobby);
 
 		await addChatMessage(platform, {
-			id: `msg_${now}_start`,
+			id: `msg_${now}_start_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
 			username: 'Pod System',
 			avatarUrl: '',
 			seatIdx: -1,
 			kind: 'system',
-			message: `Match started! Check your opening 7-card hand for London Mulligans.`,
+			message: `The game has started.`,
 			createdAt: now
 		});
 

@@ -532,6 +532,7 @@ describe('ai.ts bot pacing mode', () => {
 		const cs = inst(state, COUNTERSPELL, alice.playerId, 'hand');
 		alice.battlefield = [i1, i2];
 		alice.hand = [cs];
+		assert.equal(applyGameAction(state, 'u_human', { type: 'hold_card', instanceId: cs.instanceId, hold: true }).ok, true);
 
 		const f1 = inst(state, BASIC_FOREST, liliana.playerId, 'battlefield');
 		const f2 = inst(state, BASIC_FOREST, liliana.playerId, 'battlefield');
@@ -555,7 +556,7 @@ describe('ai.ts bot pacing mode', () => {
 		});
 		assert.equal(state.stack.length, 1);
 
-		// 3) Next advance: Liliana passes priority on her spell, and because Alice can cast Counterspell,
+		// 3) Next advance: Liliana passes priority on her spell, and because Alice is holding for Counterspell,
 		//    the loop MUST stop at Alice's priority with { paused: false }!
 		const stopForAlice = runAutomatedPriorityAndBots(state, { pace: true });
 		assert.deepEqual(stopForAlice, { paused: false });

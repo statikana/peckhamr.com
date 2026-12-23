@@ -26,6 +26,7 @@
 	import { floatingMana } from './status.ts';
 	import './table.css';
 	import { TableController } from './tableController.svelte.ts';
+	import { switchTableMode, tableMode } from './tableMode.svelte.ts';
 	import { plain } from './text.ts';
 	import TurnTrack from './TurnTrack.svelte';
 	import XPanel from './XPanel.svelte';
@@ -56,20 +57,6 @@
 	} = $props();
 
 	const t = new TableController({ gameState: () => gameState, viewerId: () => user.id, send: (a) => onGameAction(a) });
-
-	const MODE_KEY = 'magic-table-theme';
-	let mode = $state<'dark' | 'light'>('dark');
-	$effect(() => {
-		try {
-			if (localStorage.getItem(MODE_KEY) === 'light') mode = 'light';
-		} catch {}
-	});
-	function switchMode(): void {
-		mode = mode === 'dark' ? 'light' : 'dark';
-		try {
-			localStorage.setItem(MODE_KEY, mode);
-		} catch {}
-	}
 
 	let menuOpen = $state(false);
 	let conceding = $state(false);
@@ -150,16 +137,13 @@
 <div
 	class="gt"
 	class:dragging={t.drag !== null}
-	data-mode={mode}
+	data-mode={tableMode.value}
 	role="application"
 	aria-label="Game table"
 	onpointerdown={(e) => {
 		const el = e.target as HTMLElement;
 		if (menuOpen && !el.closest('.menu-wrap')) menuOpen = false;
-		if (t.raisedId && !el.closest('[data-hand-zone]')) {
-			t.raisedId = null;
-			t.tapPreview = null;
-		}
+		if (t.raisedId && !t.raised && !el.closest('[data-hand-zone]')) t.lower();
 	}}
 >
 	<header>
@@ -176,7 +160,7 @@
 					<div class="menu">
 						<p>Game {lobbyCode}</p>
 						<label><input type="checkbox" checked={t.me.fullControl} onchange={() => t.toggleFullControl()} /> Full control <small>Stop at every step</small></label>
-						<label><input type="checkbox" checked={mode === 'light'} onchange={switchMode} /> Light table</label>
+						<label><input type="checkbox" checked={tableMode.value === 'light'} onchange={switchTableMode} /> Light table</label>
 						<label>
 							Sort hand
 							<select bind:value={t.handSort}>
@@ -214,7 +198,12 @@
 		{#if banner > 0}{#key banner}<div class="banner" aria-hidden="true">Your turn</div>{/key}{/if}
 	</main>
 
-	<footer>
+	{#if t.raised}
+		<!-- Takes the tap, so putting a card back never presses what's underneath. -->
+		<button type="button" class="putback" aria-label="Put the card back" onclick={() => t.lower()}></button>
+	{/if}
+
+	<footer class:raised={t.raised !== null}>
 		<div class="self">
 			<Plate {t} player={t.me} />
 			{#if mana.length > 0}
@@ -268,6 +257,23 @@
 </div>
 
 <style>
+	.putback {
+		position: fixed;
+		inset: 0;
+		z-index: 45;
+		border: 0;
+		background: rgba(14, 7, 22, 0.42);
+		animation: dim 0.15s;
+	}
+	@keyframes dim {
+		from {
+			opacity: 0;
+		}
+	}
+	footer.raised {
+		position: relative;
+		z-index: 46;
+	}
 	.gt {
 		position: fixed;
 		inset: 0;
