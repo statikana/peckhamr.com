@@ -57,7 +57,7 @@ Everything is in `/var/lib/peckhamr` on the rig:
 | Path | Disk | Holds |
 |---|---|---|
 | `db/{auth,drive,notes,magic}.sqlite` | NVMe | The four databases |
-| `files/` | 4 TB hard disk (632 GiB partition `rig-hdd`) | Drive files, note images, Studio jobs, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
+| `files/` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Drive files, note images, Studio jobs, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
 
 The mount is declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without it, so a missing disk can't look like an empty drive.
 
@@ -117,7 +117,7 @@ Outside access can only be turned on over Tailscale, and it turns itself off aft
 | Symptom | Check |
 |---|---|
 | "The rig file service isn't running" | `journalctl -u rig-files -e`. It also logs every file it hands out |
-| A disk says "Not mounted" | `systemctl status mnt-steam.mount` (or `code`, `games`, `windows`) |
+| A disk says "Not mounted" | `systemctl status mnt-games.mount` (or `code`, `windows`) |
 | The Tailscale address doesn't load | `systemctl status tailscale-serve-site`. The device needs MagicDNS on |
 
 ## Room in Cosmo
