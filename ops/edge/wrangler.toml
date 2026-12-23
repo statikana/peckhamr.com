@@ -1,0 +1,17 @@
+# peckhamr-edge: the Worker on peckhamr.com once the site runs on the rig (README.md here).
+# It proxies every request through the Cloudflare Tunnel to the rig and shows an offline
+# page when the rig is off. Secret: ORIGIN_SECRET (wrangler secret put ORIGIN_SECRET), the
+# same value the rig's site has (sops, peckhamr-env).
+name = "peckhamr-edge"
+main = "worker.js"
+compatibility_date = "2026-10-17"
+workers_dev = true
+preview_urls = false
+
+[vars]
+ORIGIN_HOST = "origin.peckhamr.com"
+
+# Cutover: uncomment, deploy, and remove the same route from ../../wrangler.toml.
+# routes = [
+#     { pattern = "peckhamr.com", custom_domain = true }
+# ]

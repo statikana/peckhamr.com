@@ -352,6 +352,16 @@ export function createHandle(proxyOptions: ProxyOptions = {}): Handle {
 			.__peckhamrPlatform;
 		if (nodePlatform && event.platform && !event.platform.env) {
 			Object.assign(event.platform, nodePlatform);
+			// The edge Worker forwards request.cf (country, city, ...) for metrics; the Node
+			// server drops this header unless the request really came from the edge.
+			const cf = event.request.headers.get('x-peckhamr-cf');
+			if (cf) {
+				try {
+					event.platform.cf = JSON.parse(cf);
+				} catch {
+					// ignore malformed
+				}
+			}
 		}
 
 		const httpsRedirect = buildHttpsRedirect(event.url, event.request);
