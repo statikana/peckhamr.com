@@ -1,5 +1,7 @@
 # Magic Backend (`homelab` mode) — Host Setup, Cutover & Operations Runbook
 
+> **Historical.** This runbook is for the older split where only Magic's game routes ran at home behind the Worker. Since 2026-12-23 the whole site, Magic included, runs on the rig (see the top-level README), so `server/magic-backend` and `MAGIC_MODE = "homelab"` are unused.
+
 This runbook covers setting up the home-server Node 24 service (`magic-backend`) on the home desktop, exposing it privately behind Cloudflare Tunnel, migrating Magic data between Cloudflare D1 (`peckhamr_magic`) and SQLite, and switching the game routes (`peckhamr.com/magic/api/lobby`, `/decks`, `/healthz`) between `cloudflare` and `homelab` modes.
 
 > **Hybrid split:** Only the CPU-heavy game routes move. Sign-in, OAuth callbacks and sessions (`/magic/api/auth`, `/api/auth/*`) always stay on the Worker, because users and sessions live in Cloudflare `AUTH_DB`. For each proxied request the Worker resolves the caller's session and forwards the user in an `X-Magic-User` header (client-supplied copies are stripped); anonymous guest joins get their guest session created on the Worker before proxying. The backend only trusts that header after `X-Magic-Proxy-Secret` matches.

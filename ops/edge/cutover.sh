@@ -17,6 +17,9 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 step() { printf '\n== %s\n' "$*"; }
 
+# Done on 2026-12-23. Do not rerun: it would replace the rig's data with the stale Cloudflare copy.
+echo "cutover.sh already ran on 2026-12-23; rerunning would overwrite the rig's data. Edit the script to proceed." >&2
+exit 1
 read -rp "Move peckhamr.com to the rig now? [y/N] " ok
 [[ $ok == [yY]* ]] || exit 1
 cd "$SITE"

@@ -1,5 +1,7 @@
 # App Subdomains Runbook (`Part 0`)
 
+> **Historical.** The app subdomains were dropped for path-based apps (`peckhamr.com/<app>`), and the site no longer runs on Workers custom domains. `src/hooks.server.ts` still redirects old `<app>.peckhamr.com` links.
+
 This runbook covers the Cloudflare dashboard checks, OAuth callback updates, and post-deploy checks for moving each app from `peckhamr.com/<app>/` to `<app>.peckhamr.com`.
 
 ## 1. Pre-Deploy Cloudflare Dashboard Check (Step 0.5)

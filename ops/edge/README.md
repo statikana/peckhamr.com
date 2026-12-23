@@ -11,23 +11,27 @@ visitor -> peckhamr.com (this Worker) -> origin.peckhamr.com (Cloudflare Tunnel 
 
 ## Deploy
 
+Rarely needed (the site itself deploys to the rig with `npm run deploy`):
+
 ```bash
 cd ops/edge
-npx wrangler deploy                  # first time: creates peckhamr-edge on workers.dev only
+npx wrangler deploy
+# only if the secret changes; same value as the rig's (sops, peckhamr-env):
 sops -d --extract '["peckhamr-env"]' ~/nixos/secrets/rig.yaml | sed -n 's/^ORIGIN_SECRET=//p' | npx wrangler secret put ORIGIN_SECRET
 ```
 
-Test it on its workers.dev URL before moving the domain.
+`wrangler.toml` here holds the `peckhamr.com` custom domain. If a deploy ever leaves the domain
+unattached (it happened once, during the move), attach it to `peckhamr-edge` under
+Workers > peckhamr-edge > Domains & Routes.
 
-## Cutover
+## The move (2026-12-23)
 
-`./cutover.sh` (once): final copy of the live D1 and R2 data to the rig, restart the rig's site,
-move the peckhamr.com custom domain from the `peckhamr` Worker to this one, and switch the TeX
-runner to the new runner secret. The site's own `wrangler.toml` no longer claims the domain or
-runs the cron, so redeploying the old Worker can't take peckhamr.com back.
+`cutover.sh` did it once: final copy of the live D1 and R2 data to the rig, restart the site there,
+move the domain from the old `peckhamr` Worker to this one, and switch the TeX runner's secret.
+Kept for reference; don't rerun it (it would overwrite the rig's data with the stale Cloudflare copy).
 
 ## Rollback
 
 Move the `peckhamr.com` custom domain back to the `peckhamr` Worker (dashboard: Workers > peckhamr >
-Domains & Routes, or uncomment `routes` in the site's `wrangler.toml` and `npm run deploy:cloudflare`).
-Its D1 and R2 data are as they were at cutover, so anything written on the rig since is missing there.
+Domains & Routes). Its D1 and R2 data are as of the move, so anything written on the rig since is
+missing there.
