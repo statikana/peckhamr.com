@@ -346,6 +346,14 @@ export function createHandle(proxyOptions: ProxyOptions = {}): Handle {
 	return async (input) => withHsts(await handleInner(input), input.event.url);
 
 	async function handleInner({ event, resolve }: Parameters<Handle>[0]): Promise<Response> {
+		// Self-hosted under Node (server/site/main.ts): adapter-node's platform is just { req };
+		// add the bindings the Worker would get (SQLite D1s, the on-disk bucket, env vars).
+		const nodePlatform = (globalThis as { __peckhamrPlatform?: Partial<App.Platform> })
+			.__peckhamrPlatform;
+		if (nodePlatform && event.platform && !event.platform.env) {
+			Object.assign(event.platform, nodePlatform);
+		}
+
 		const httpsRedirect = buildHttpsRedirect(event.url, event.request);
 		if (httpsRedirect) {
 			return httpsRedirect;

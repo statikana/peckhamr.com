@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite dev",
     "build": "npm run types:check && vite build && node scripts/add-scheduled-handler.mjs",
+    "build:node": "node scripts/build-node.mjs",
+    "start:node": "node build/server.mjs",
     "build:magic-backend": "node scripts/build-magic-backend.mjs",
     "preview": "wrangler dev .svelte-kit/cloudflare/_worker.js --port 4173",
     "deploy": "npm run build && npm run db:migrate:remote && wrangler deploy",
@@ -14,7 +16,7 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
     "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
-    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/studio/*.test.ts src/lib/cosmo/*.test.ts src/lib/tex/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts scripts/*.test.ts",
+    "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/studio/*.test.ts src/lib/cosmo/*.test.ts src/lib/tex/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts src/lib/server/node/*.test.ts scripts/*.test.ts",
     "gen": "rm -rf .svelte-kit/cloudflare && CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types",
     "types:check": "rm -rf .svelte-kit/cloudflare && CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler types --check",
     "db:gen": "node scripts/gen-migrations.mjs",
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@sveltejs/adapter-cloudflare": "^8.0.1",
+    "@sveltejs/adapter-node": "^6.0.8",
     "@sveltejs/kit": "^3.1.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/qrcode": "^1.5.6",
