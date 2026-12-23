@@ -1,7 +1,9 @@
 /**
- * Nightly maintenance, run by the Worker's cron trigger (see scripts/add-scheduled-handler.mjs):
- *   1. Back up every D1 database as gzipped SQL to R2 at _backups/d1/<YYYY-MM-DD>/<db>.sql.gz,
+ * Nightly maintenance, run at 09:17 UTC by server/site/main.ts:
+ *   1. Back up every database as gzipped SQL to the file bucket at _backups/d1/<YYYY-MM-DD>/<db>.sql.gz,
  *      keeping BACKUP_RETENTION_DAYS days of copies.
+ *   1b. Restore each dump into an empty database to prove it loads (verify_backup); old days
+ *       are pruned only after that passes.
  *   2. Permanently delete Drive files and folders that have been in the trash for TRASH_RETENTION_MS.
  *   3. Release abandoned upload-link uploads, and drop expired sessions, pairing codes and metrics grants.
  * Each step runs even if an earlier one fails; the outcome is written to _backups/last-run.json.
@@ -10,6 +12,8 @@
  *   node scripts/fs-bucket-get.mjs <data>/files _backups/d1/<date>/<db>.sql.gz b.sql.gz
  *   gunzip b.sql.gz && sqlite3 restored.db < b.sql        (README.md: Backups)
  */
+import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync } from 'node:zlib';
 import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type MultipartBucket } from './driveKeys.ts';
 import { purgeOldJobs } from './studioApi.ts';
 
@@ -23,6 +27,7 @@ export const LAST_RUN_KEY = '_backups/last-run.json';
 export interface MaintenanceBucket extends MultipartBucket {
 	put(key: string, value: ArrayBuffer | Uint8Array | string, options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
 	delete(keys: string | string[]): Promise<void>;
+	get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; customMetadata?: Record<string, string> } | null>;
 	list(options: { prefix?: string; delimiter?: string; cursor?: string; limit?: number }): Promise<{
 		objects: Array<{ key: string }>;
 		delimitedPrefixes: string[];
@@ -60,7 +65,11 @@ export function sqlLiteral(v: unknown): string {
 	if (ArrayBuffer.isView(v)) return `X'${toHex(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))}'`;
 	// D1 returns BLOB columns as arrays of byte values.
 	if (Array.isArray(v)) return `X'${toHex(Uint8Array.from(v as number[]))}'`;
-	return `'${String(v).replace(/'/g, "''")}'`;
+	const s = String(v);
+	// A NUL inside a quoted literal ends the statement for SQLite's parser, so the dump wouldn't
+	// load. Write such text as its UTF-8 bytes cast back to TEXT (same value, NULs included).
+	if (s.includes('\0')) return `CAST(X'${toHex(new TextEncoder().encode(s))}' AS TEXT)`;
+	return `'${s.replace(/'/g, "''")}'`;
 }
 
 interface SchemaRow {
@@ -140,6 +149,44 @@ export async function backupDatabases(
 		done[name] = { bytes: body.byteLength, rows: total };
 	}
 	return done;
+}
+
+/**
+ * Restores each of the day's dumps into an empty in-memory database: the SQL must load, pass
+ * SQLite's integrity check, and hold as many rows as the backup recorded. A backup nobody has
+ * restored isn't known to be one.
+ */
+export async function verifyBackups(bucket: MaintenanceBucket, now: number): Promise<Record<string, { rows: number; tables: number }>> {
+	const date = backupDate(now);
+	const { objects } = await listAll(bucket, `${BACKUP_PREFIX}${date}/`);
+	const dumps = objects.filter((k) => k.endsWith('.sql.gz'));
+	if (!dumps.length) throw new Error(`no backups for ${date}`);
+	const out: Record<string, { rows: number; tables: number }> = {};
+	for (const key of dumps) {
+		const name = key.slice(key.lastIndexOf('/') + 1, -'.sql.gz'.length);
+		const obj = await bucket.get(key);
+		if (!obj) throw new Error(`${name}: missing`);
+		const sql = gunzipSync(new Uint8Array(await obj.arrayBuffer())).toString('utf8');
+		const db = new DatabaseSync(':memory:');
+		try {
+			db.exec(sql);
+			const check = db.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
+			if (check?.integrity_check !== 'ok') throw new Error(`${name}: integrity check says ${check?.integrity_check}`);
+			const tables = db
+				.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
+				.all() as Array<{ name: string }>;
+			let rows = 0;
+			for (const t of tables) rows += Number((db.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(t.name)}`).get() as { n: number }).n);
+			const expected = Number(obj.customMetadata?.rows);
+			if (Number.isFinite(expected) && obj.customMetadata?.rows !== undefined && expected !== rows) {
+				throw new Error(`${name}: restored ${rows} rows, the backup recorded ${expected}`);
+			}
+			out[name] = { rows, tables: tables.length };
+		} finally {
+			db.close();
+		}
+	}
+	return out;
 }
 
 async function listAll(bucket: MaintenanceBucket, prefix: string, delimiter?: string) {
@@ -264,7 +311,9 @@ export async function runMaintenance(env: MaintenanceEnv, now = Date.now()): Pro
 			now
 		)
 	);
-	if (results[0].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'DRIVE_BUCKET'), now));
+	if (results[0].ok) await step('verify_backup', () => verifyBackups(need(bucket, 'DRIVE_BUCKET'), now));
+	// Old backups go only once today's are known to restore.
+	if (results[0].ok && results[1].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'DRIVE_BUCKET'), now));
 	await step('purge_trash', () => purgeTrash(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('stale_uploads', () => releaseAllStale(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('old_studio_jobs', () => purgeOldJobs(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));

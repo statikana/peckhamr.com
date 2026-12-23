@@ -14,6 +14,8 @@ import {
 	pruneBackups,
 	purgeTrash,
 	runMaintenance,
+	verifyBackups,
+	gzip,
 	sqlLiteral,
 	type MaintenanceBucket
 } from './maintenance.ts';
@@ -21,10 +23,18 @@ import { STALE_PENDING_MS } from './driveKeys.ts';
 
 function fakeBucket() {
 	const objects = new Map<string, Uint8Array | string>();
+	const meta = new Map<string, Record<string, string>>();
 	const aborted: string[] = [];
 	const bucket: MaintenanceBucket = {
-		async put(key, value) {
+		async put(key, value, options) {
 			objects.set(key, typeof value === 'string' ? value : new Uint8Array(value as ArrayBuffer));
+			meta.set(key, options?.customMetadata ?? {});
+		},
+		async get(key) {
+			const v = objects.get(key);
+			if (v === undefined) return null;
+			const bytes = typeof v === 'string' ? new TextEncoder().encode(v) : v;
+			return { arrayBuffer: async () => bytes.slice().buffer as ArrayBuffer, customMetadata: meta.get(key) };
 		},
 		async delete(keys) {
 			for (const k of Array.isArray(keys) ? keys : [keys]) objects.delete(k);
@@ -214,6 +224,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 		results.map((r) => [r.step, r.ok]),
 		[
 			['backup', true],
+			['verify_backup', true],
 			['prune_backups', true],
 			['purge_trash', true],
 			['stale_uploads', true],
@@ -237,4 +248,57 @@ test('a failing backup skips pruning but still runs cleanup', async () => {
 	assert.equal(results[0].ok, false);
 	assert.ok(!results.some((r) => r.step === 'prune_backups'));
 	assert.ok(results.find((r) => r.step === 'expired_auth')?.ok);
+});
+
+test('verify_backup restores the day\'s dumps and catches broken ones', async () => {
+	const { bucket } = fakeBucket();
+	const db = driveDb();
+	await addFile(db, 'a', '', 0);
+	const now = Date.parse('2026-12-13T09:17:00Z');
+	const done = await backupDatabases(bucket, { peckhamr_drive: db }, now);
+	const ok = await verifyBackups(bucket, now);
+	assert.equal(ok.peckhamr_drive.rows, done.peckhamr_drive.rows);
+	assert.ok(ok.peckhamr_drive.tables > 0);
+
+	await assert.rejects(verifyBackups(bucket, Date.parse('2026-12-14T09:17:00Z')), /no backups/);
+
+	const key = `${BACKUP_PREFIX}2026-12-13/peckhamr_drive.sql.gz`;
+	await bucket.put(key, await gzip('CREATE TABLE t (a);\nINSERT INTO t VALUES (1);'), { customMetadata: { rows: '5' } });
+	await assert.rejects(verifyBackups(bucket, now), /restored 1 rows, the backup recorded 5/);
+
+	await bucket.put(key, await gzip('CREATE TABLE t (a;'));
+	await assert.rejects(verifyBackups(bucket, now));
+});
+
+test('old backups are kept when today\'s don\'t verify', async () => {
+	const { bucket, objects } = fakeBucket();
+	const drive = driveDb();
+	const auth = createSqliteD1(':memory:');
+	applyMigrations(auth, 'auth');
+	const notes = createSqliteD1(':memory:');
+	applyMigrations(notes, 'notes');
+	const magic = createSqliteD1(':memory:');
+	applyMigrations(magic, 'magic');
+	const now = Date.parse('2026-12-13T09:17:00Z');
+	await bucket.put(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`, 'old');
+	// A stray broken file in today's folder makes verification fail.
+	await bucket.put(`${BACKUP_PREFIX}2026-12-13/zz_broken.sql.gz`, await gzip('not sql at all'));
+	const results = await runMaintenance({ AUTH_DB: auth, DRIVE_DB: drive, NOTES_DB: notes, MAGIC_DB: magic, DRIVE_BUCKET: bucket }, now);
+	assert.equal(results.find((r) => r.step === 'verify_backup')?.ok, false);
+	assert.ok(!results.some((r) => r.step === 'prune_backups'));
+	assert.ok(objects.has(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`));
+});
+
+test('text with NUL characters survives a dump and restore', async () => {
+	const db = createSqliteD1(':memory:');
+	await db.prepare('CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT)').run();
+	const tricky = "page one\u0000page two, it's 'quoted' é";
+	await db.prepare('INSERT INTO t (id, body) VALUES (1, ?)').bind(tricky).run();
+	const { sql } = await dumpDatabase(db);
+	const fresh = new DatabaseSync(':memory:');
+	fresh.exec(sql);
+	const row = fresh.prepare('SELECT body, typeof(body) AS type FROM t WHERE id = 1').get() as { body: string; type: string };
+	assert.equal(row.type, 'text');
+	assert.equal(row.body, tricky);
+	assert.equal(sqlLiteral('plain'), "'plain'");
 });
