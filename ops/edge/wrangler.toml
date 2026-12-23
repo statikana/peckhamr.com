@@ -1,4 +1,4 @@
-# peckhamr-edge: the Worker on peckhamr.com once the site runs on the rig (README.md here).
+# peckhamr-edge: the Worker on peckhamr.com (docs/operations.md, "Edge Worker").
 # It proxies every request through the Cloudflare Tunnel to the rig and shows an offline
 # page when the rig is off. Secret: ORIGIN_SECRET (wrangler secret put ORIGIN_SECRET), the
 # same value the rig's site has (sops, peckhamr-env).

@@ -8,9 +8,7 @@
  *   3. Release abandoned upload-link uploads, and drop expired sessions, pairing codes and metrics grants.
  * Each step runs even if an earlier one fails; the outcome is written to _backups/last-run.json.
  *
- * Restore a backup:
- *   node scripts/fs-bucket-get.mjs <data>/files _backups/d1/<date>/<db>.sql.gz b.sql.gz
- *   gunzip b.sql.gz && sqlite3 restored.db < b.sql        (README.md: Backups)
+ * Restoring a backup: docs/operations.md.
  */
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
