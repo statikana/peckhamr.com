@@ -21,26 +21,25 @@ else
     echo "deploy: waiting for CI on ${sha:0:7}"
     start=$SECONDS
     while :; do
-        # One line per workflow run on this commit: "<status> <conclusion> <name>"
-        runs=$(gh run list --commit "$sha" --limit 20 --json status,conclusion,workflowName \
-            --jq '.[] | "\(.status) \(.conclusion // "-") \(.workflowName)"')
-        if [[ -z "$runs" ]]; then
+        # "<runs> <still running> <failed workflow names...>" for this commit's workflow runs
+        read -r total running failed < <(gh run list --commit "$sha" --limit 20 --json status,conclusion,workflowName --jq '
+            [length,
+             (map(select(.status != "completed")) | length),
+             (map(select(.status == "completed" and ((.conclusion | IN("success", "skipped", "neutral")) | not)))
+                | map(.workflowName + ":" + .conclusion) | join(","))]
+            | map(tostring) | join(" ")')
+        if [[ "$total" == 0 ]]; then
             # GitHub can take a few seconds to register the push.
             if (( SECONDS - start > 120 )); then
                 echo "deploy: no CI runs found for ${sha:0:7} after 2 minutes (DEPLOY_SKIP_CI=1 to deploy anyway)" >&2
                 exit 1
             fi
-        else
-            failed=$(grep -vE '^(queued|in_progress|waiting|pending|requested) ' <<<"$runs" | grep -vE '^completed (success|skipped|neutral) ' || true)
-            if [[ -n "$failed" ]]; then
-                echo "deploy: CI did not pass on ${sha:0:7}:" >&2
-                sed 's/^/  /' <<<"$failed" >&2
-                exit 1
-            fi
-            if ! grep -qvE '^completed ' <<<"$runs"; then
-                echo "deploy: CI passed ($(wc -l <<<"$runs") workflow(s), $((SECONDS - start))s)"
-                break
-            fi
+        elif [[ -n "$failed" ]]; then
+            echo "deploy: CI did not pass on ${sha:0:7}: ${failed//,/, }" >&2
+            exit 1
+        elif [[ "$running" == 0 ]]; then
+            echo "deploy: CI passed ($total workflow(s), $((SECONDS - start))s)"
+            break
         fi
         if (( SECONDS - start > 1500 )); then
             echo "deploy: CI still running after 25 minutes; giving up (DEPLOY_SKIP_CI=1 to deploy anyway)" >&2
