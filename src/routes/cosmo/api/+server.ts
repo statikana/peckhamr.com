@@ -567,6 +567,28 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const sourceDevice = (request.headers.get('x-source-device') || 'cli').slice(0, 40);
 		const mime = contentType.split(';')[0].trim() || 'application/octet-stream';
 
+		// X-Replace-Id: new contents for an existing file. It keeps its id, name, folder, star,
+		// description and share links (the `cosmo` CLI's put/write update files this way).
+		const replaceId = (request.headers.get('x-replace-id') || '').trim();
+		if (replaceId) {
+			const existing = await db
+				.prepare('SELECT id, name, folder_id, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0')
+				.bind(replaceId, ownerId)
+				.first<{ id: string; name: string; folder_id: string; r2_key: string }>();
+			if (!existing) return jsonResponse({ ok: false, error: 'File to replace not found' }, 404);
+			const buf = await request.arrayBuffer();
+			const hash = buf.byteLength <= 15 * 1024 * 1024 ? await sha256Hex(buf) : '';
+			await bucket.put(existing.r2_key, buf, { httpMetadata: { contentType: mime } });
+			await db.batch([
+				db
+					.prepare('UPDATE drive_files SET mime_type = ?, size_bytes = ?, sha256 = ?, source_device = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+					.bind(mime, buf.byteLength, hash, sourceDevice, now, existing.id, ownerId),
+				// The old extracted text (OCR, PDF, transcript) no longer matches; the browser re-indexes it.
+				db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(existing.id)
+			]);
+			return jsonResponse({ ok: true, id: existing.id, name: existing.name, size_bytes: buf.byteLength, folder_id: existing.folder_id, replaced: true });
+		}
+
 		if (!folderId && folderName) {
 			folderId = await ensureNamedFolder(db, ownerId, sanitizeName(folderName));
 		}
