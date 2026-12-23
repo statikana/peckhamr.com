@@ -357,7 +357,7 @@ export function createHandle(proxyOptions: ProxyOptions = {}): Handle {
 			const cf = event.request.headers.get('x-peckhamr-cf');
 			if (cf) {
 				try {
-					event.platform.cf = JSON.parse(cf);
+					(event.platform as { cf?: unknown }).cf = JSON.parse(cf);
 				} catch {
 					// ignore malformed
 				}
