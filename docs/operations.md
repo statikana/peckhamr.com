@@ -35,7 +35,7 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 |---|---|
 | "Back soon" page | Is the rig on? Then `systemctl status peckhamr cloudflared-rig` |
 | Site errors | `journalctl -u peckhamr -e` |
-| `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
+| `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status srv-cosmo.mount var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
 | TeX builds stuck | `journalctl -u rig-runner -e` |
 | Studio's Rig GPU not available | The laptop has to be on: `systemctl --user status auto-cosmo-daemon` there |
 | Domain not attached after an edge deploy | Attach it under Workers > peckhamr-edge > Domains & Routes |
@@ -52,23 +52,33 @@ TeX jobs are signed by the site and checked by the runner. The limits in `src/li
 
 ## Data and migrations
 
-Everything is in `/var/lib/peckhamr` on the rig:
+On the rig:
 
 | Path | Disk | Holds |
 |---|---|---|
-| `db/{auth,drive,notes,magic}.sqlite` | NVMe | The four databases |
-| `files/` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Drive files, note images, Studio jobs, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
+| `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
+| `/var/lib/peckhamr/db/{auth,drive,notes,magic}.sqlite` | NVMe | The four databases |
+| `/var/lib/peckhamr/files/` | The same hard disk | Note images, Studio jobs, uploads in progress, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
 
-The mount is declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without it, so a missing disk can't look like an empty drive.
+The mounts are declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without them, so a missing disk can't look like an empty drive.
 
 To change a schema, add the next numbered file to `migrations/<database>/`. Never edit one that has been applied. Applied ones are tracked in each database's `_peckhamr_migrations` table.
+
+## Cosmo's folder
+
+`/srv/cosmo` is the truth. The site, SSH (`ssh rig`, as `ryan`) and the laptop's `~/Cosmo` may all change it, and `drive.sqlite` follows within a minute, or as soon as someone opens the folder in Cosmo ([`cosmoTree.ts`](../src/lib/server/node/cosmoTree.ts)).
+
+- A file moved or renamed outside the site keeps its share links, star and searchable text.
+- A file deleted outside the site skips the trash. If it comes back to the same place within 30 days, its links do too.
+- `.trash` holds the site's trash, and `.incoming` holds files being written. Leave both alone. `.cosmo` marks the folder as set up: without it, the site refuses to touch anything.
+- **Undo:** snapshots are taken every hour (kept for a day) and every day (kept for 30). As root: `ls /srv/hdd/snapshots`, then copy what you need back with `cp -a`.
 
 ## Backups and restore
 
 | Copy | When | Kept |
 |---|---|---|
 | SQL dump of every database, in `files/` under `_backups/d1/<date>/` | Nightly, 09:17 UTC | 30 days |
-| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop | Daily, when both are on. Skipped if the rig's hard disk isn't mounted. Big files (over 100 MB, then 10 MB) are left out if they'd leave the laptop under 15 GB free | Latest only |
+| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop, and `/srv/cosmo` to `~/backups/cosmo` | Daily, when both are on. Skipped if the rig's hard disk isn't mounted. Big files (over 100 MB, then 10 MB) are left out if they'd leave the laptop under 15 GB free | Latest only |
 
 The nightly run ([`maintenance.ts`](../src/lib/server/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.
 
@@ -95,9 +105,10 @@ systemctl start peckhamr
 To restore everything (a reinstall leaves `files/` alone, a dead hard disk doesn't), check that `files/` is mounted, stop the site, copy the laptop's mirror back, and fix the owner. The mirrored databases can be mid-write, so if one won't open, restore it from its dump as above.
 
 ```bash
-ssh root@rig 'mountpoint /var/lib/peckhamr/files && systemctl stop peckhamr'
+ssh root@rig 'mountpoint /var/lib/peckhamr/files && mountpoint /srv/cosmo && systemctl stop peckhamr'
 rsync -a ~/backups/peckhamr/ root@rig:/var/lib/peckhamr/
-ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr; systemctl start peckhamr'
+rsync -a ~/backups/cosmo/ root@rig:/srv/cosmo/
+ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr /srv/cosmo; systemctl start peckhamr'
 ```
 
 ## Rig files

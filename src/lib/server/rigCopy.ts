@@ -44,7 +44,9 @@ export async function* copyToCosmo(
 	ownerId: string,
 	rig: RigSource,
 	paths: string[],
-	folderId: string
+	folderId: string,
+	/** Moves what has been copied into Cosmo's folder. */
+	settle: () => Promise<void> = async () => {}
 ): AsyncGenerator<CopyLine> {
 	if (folderId) {
 		const ok = await db.prepare('SELECT 1 AS ok FROM drive_folders WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(folderId, ownerId).first();
@@ -141,6 +143,11 @@ export async function* copyToCosmo(
 		.bind(ownerId, folderId, ownerId, folderId)
 		.all<{ name: string }>();
 	const taken = new Set(here.results.map((r) => r.name.toLowerCase()));
-	for (const r of roots) yield* put(r, folderId, taken);
+	try {
+		for (const r of roots) yield* put(r, folderId, taken);
+	} finally {
+		// Also when the visitor stops it partway.
+		await settle();
+	}
 	yield { done: true, copied, bytes: copiedBytes, skipped: skipped.slice(0, 100) };
 }

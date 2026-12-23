@@ -4,7 +4,8 @@
  *
  * Data lives in $PECKHAMR_DATA (/var/lib/peckhamr on the rig), else ./.data for local dev:
  *   db/{auth,drive,notes,magic}.sqlite   the databases
- *   files/                               Cosmo Drive, note images, uploads, nightly dumps
+ *   files/                               note images, uploads, Studio jobs, nightly dumps
+ *   cosmo/                               Cosmo Drive's files, a real folder ($COSMO_ROOT; /srv/cosmo on the rig)
  *
  * One instance per process, kept on globalThis: server/site/main.ts is bundled separately from
  * the SvelteKit app, and both must share the same connections.
@@ -14,7 +15,9 @@
  */
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { FsBucket } from './node/fsBucket.ts';
+import { CosmoBucket, CosmoTree } from './node/cosmoTree.ts';
+import type { FsBucket } from './node/fsBucket.ts';
+import { OWNER_USER_ID } from './owner.ts';
 import { DOMAINS, type MigrationDomain } from './migrations.ts';
 import { applyMigrations, createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
 
@@ -22,6 +25,7 @@ interface Runtime {
 	dataDir: string;
 	dbs: Partial<Record<MigrationDomain, SqliteD1Database>>;
 	bucket?: FsBucket;
+	tree?: CosmoTree;
 	pending: Set<Promise<unknown>>;
 }
 
@@ -61,7 +65,17 @@ export function openAll(): void {
 
 export function getBucket(): FsBucket {
 	const rt = runtime();
-	return (rt.bucket ??= new FsBucket(join(rt.dataDir, 'files')));
+	return (rt.bucket ??= new CosmoBucket(join(rt.dataDir, 'files'), cosmoRoot()));
+}
+
+export function cosmoRoot(): string {
+	return resolve(process.env.COSMO_ROOT || join(runtime().dataDir, 'cosmo'));
+}
+
+/** Cosmo's folder, and what keeps the drive database in step with it. */
+export function getTree(): CosmoTree {
+	const rt = runtime();
+	return (rt.tree ??= new CosmoTree(cosmoRoot(), getDb('drive'), getBucket(), OWNER_USER_ID));
 }
 
 /**
@@ -88,6 +102,7 @@ export async function shutdown(timeoutMs = 10_000): Promise<number> {
 	rt.bucket?.close();
 	rt.dbs = {};
 	rt.bucket = undefined;
+	rt.tree = undefined;
 	return waiting;
 }
 

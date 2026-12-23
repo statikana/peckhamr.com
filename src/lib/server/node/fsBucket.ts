@@ -18,8 +18,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 type HttpMetadata = Record<string, string | undefined>;
 type CustomMetadata = Record<string, string>;
-type PutValue = string | ArrayBuffer | ArrayBufferView | ReadableStream | Blob | null | undefined;
-type Range = { offset?: number; length?: number; suffix?: number };
+export type PutValue = string | ArrayBuffer | ArrayBufferView | ReadableStream | Blob | null | undefined;
+export type Range = { offset?: number; length?: number; suffix?: number };
 
 interface ObjectRow {
 	key: string;
@@ -155,7 +155,7 @@ export class FsObjectBody extends FsObject {
 	}
 }
 
-async function writeValue(path: string, value: PutValue): Promise<{ size: number; md5: string }> {
+export async function writeValue(path: string, value: PutValue): Promise<{ size: number; md5: string }> {
 	const hash = createHash('md5');
 	let size = 0;
 	const tmp = `${path}.${randomUUID()}.tmp`;
@@ -257,17 +257,16 @@ export class FsBucket {
 
 	async get(key: string, options?: { range?: Range | Headers }): Promise<FsObjectBody | null> {
 		const row = this.#row(key);
-		if (!row) return null;
-		let range = options?.range;
-		if (range instanceof Headers) {
-			const m = /^bytes=(\d*)-(\d*)$/.exec(range.get('range') ?? '');
-			range = m
-				? m[1] === ''
-					? { suffix: Number(m[2]) }
-					: { offset: Number(m[1]), length: m[2] === '' ? undefined : Number(m[2]) - Number(m[1]) + 1 }
-				: undefined;
-		}
-		return new FsObjectBody(row, this.blobPath(key), range as Range | undefined);
+		return row ? new FsObjectBody(row, this.blobPath(key), FsBucket.rangeOf(options?.range)) : null;
+	}
+
+	static rangeOf(range: Range | Headers | undefined): Range | undefined {
+		if (!(range instanceof Headers)) return range;
+		const m = /^bytes=(\d*)-(\d*)$/.exec(range.get('range') ?? '');
+		if (!m) return undefined;
+		return m[1] === ''
+			? { suffix: Number(m[2]) }
+			: { offset: Number(m[1]), length: m[2] === '' ? undefined : Number(m[2]) - Number(m[1]) + 1 };
 	}
 
 	async put(

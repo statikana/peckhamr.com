@@ -1,4 +1,5 @@
-import { getBucket, getDb } from './platform.ts';
+import type { CosmoTree } from './node/cosmoTree.ts';
+import { getBucket, getDb, getTree } from './platform.ts';
 
 /**
  * Bindings and settings. Tests pass their own `platform.env` (in-memory databases, fake keys);
@@ -31,6 +32,12 @@ export function getMagicDb(platform: App.Platform | undefined): D1Database | und
 export function getDriveBucket(platform: App.Platform | undefined): R2Bucket | undefined {
 	const env = testEnv(platform);
 	return env ? (env.DRIVE_BUCKET as R2Bucket | undefined) : getBucket();
+}
+
+/** Cosmo's folder. Tests that bring their own storage have none, unless they pass one. */
+export function getCosmoTree(platform: App.Platform | undefined): CosmoTree | undefined {
+	const env = testEnv(platform);
+	return env ? (env.COSMO_TREE as CosmoTree | undefined) : getTree();
 }
 
 export function getEnvVar(platform: App.Platform | undefined, key: string): string {

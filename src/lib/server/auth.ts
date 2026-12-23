@@ -9,8 +9,9 @@ import {
 	sha256Hex,
 	timingSafeEqualStr
 } from './cf.ts';
+import { OWNER_USER_ID } from './owner.ts';
 
-export const OWNER_USER_ID = 'usr_owner_ryan';
+export { OWNER_USER_ID };
 export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days sliding
 const SESSION_RENEW_THRESHOLD_MS = 60 * 24 * 60 * 60 * 1000; // renew if <60d left
 const PAIR_TTL_MS = 10 * 60 * 1000; // 10 minutes

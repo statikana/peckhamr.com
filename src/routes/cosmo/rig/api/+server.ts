@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { Readable } from 'node:stream';
 import { OWNER_USER_ID } from '../../../../lib/server/auth.ts';
-import { getDriveBucket, getDriveDb } from '../../../../lib/server/cf.ts';
+import { getCosmoTree, getDriveBucket, getDriveDb } from '../../../../lib/server/cf.ts';
 import { copyToCosmo, type RigSource } from '../../../../lib/server/rigCopy.ts';
 import { bodyOf, disposition, fileHeaders, plain, requireRigAccess, rigGet, rigJson, RigOffline, setOutsideAccess } from '../../../../lib/server/rigFiles.ts';
 
@@ -90,7 +90,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const paths = Array.isArray(body?.paths) ? body.paths.filter((p): p is string => typeof p === 'string') : [];
 	if (body?.action !== 'copy' || !paths.length || paths.length > 1000) return plain({ ok: false, error: 'Pick something to copy' }, 400);
 
-	const steps = copyToCosmo(db, bucket, OWNER_USER_ID, source, paths, String(body.folder_id ?? ''));
+	const steps = copyToCosmo(db, bucket, OWNER_USER_ID, source, paths, String(body.folder_id ?? ''), async () => getCosmoTree(platform)?.sync());
 	async function* lines() {
 		try {
 			for await (const s of steps) yield JSON.stringify(s) + '\n';

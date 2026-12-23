@@ -58,6 +58,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 |---|---|
 | Databases, file bucket, background tasks | `src/lib/server/platform.ts` |
 | How code reaches them (`getAuthDb`, `getDriveBucket`, `getEnvVar`...) | `src/lib/server/cf.ts` |
+| Cosmo's folder, and keeping the database in step with it | `src/lib/server/node/cosmoTree.ts` |
 | SQLite wrapper and file store | `src/lib/server/sqliteD1.ts`, `src/lib/server/node/fsBucket.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/oauth.ts`, `src/lib/server/auth.ts` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rigFiles.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |

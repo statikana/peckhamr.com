@@ -4,7 +4,8 @@
  *      keeping BACKUP_RETENTION_DAYS days of copies.
  *   1b. Restore each dump into an empty database to prove it loads (verify_backup); old days
  *       are pruned only after that passes.
- *   2. Permanently delete Drive files and folders that have been in the trash for TRASH_RETENTION_MS.
+ *   2. Permanently delete Drive files and folders that have been in the trash for TRASH_RETENTION_MS,
+ *      and forget files that vanished from Cosmo's folder as long ago.
  *   3. Release abandoned upload-link uploads, and drop expired sessions, pairing codes and metrics grants.
  * Each step runs even if an earlier one fails; the outcome is written to _backups/last-run.json.
  *
@@ -13,6 +14,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type MultipartBucket } from './driveKeys.ts';
+import type { CosmoTree } from './node/cosmoTree.ts';
 import { purgeOldJobs } from './studioApi.ts';
 
 export const DAY_MS = 24 * 3600 * 1000;
@@ -40,6 +42,7 @@ export interface MaintenanceEnv {
 	NOTES_DB?: D1Database;
 	MAGIC_DB?: D1Database;
 	DRIVE_BUCKET?: unknown;
+	COSMO_TREE?: Pick<CosmoTree, 'sync' | 'change' | 'forgetMissing'>;
 }
 
 // ---- SQL dump ----
@@ -312,7 +315,12 @@ export async function runMaintenance(env: MaintenanceEnv, now = Date.now()): Pro
 	if (results[0].ok) await step('verify_backup', () => verifyBackups(need(bucket, 'DRIVE_BUCKET'), now));
 	// Old backups go only once today's are known to restore.
 	if (results[0].ok && results[1].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'DRIVE_BUCKET'), now));
-	await step('purge_trash', () => purgeTrash(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
+	const tree = env.COSMO_TREE;
+	await step('purge_trash', () => {
+		const purge = () => purgeTrash(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now);
+		return tree ? tree.change(purge) : purge();
+	});
+	if (tree) await step('forget_missing', () => tree.forgetMissing(now));
 	await step('stale_uploads', () => releaseAllStale(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('old_studio_jobs', () => purgeOldJobs(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
 	await step('stale_key_records', () => pruneKeyFiles(need(env.DRIVE_DB, 'DRIVE_DB')));

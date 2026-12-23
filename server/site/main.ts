@@ -6,7 +6,7 @@
  * (src/lib/server/platform.ts; migrations run here, so a bad one stops the start), runs the
  * nightly maintenance at 09:17 UTC, and decides who may connect (`admit` below).
  *
- * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), PORT (3000), HOST (127.0.0.1),
+ * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), COSMO_ROOT (/srv/cosmo), PORT (3000), HOST (127.0.0.1),
  * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT. TAILNET_PORT opens a second
  * port on localhost for `tailscale serve` alone: whatever arrives there came over Tailscale, and
  * only such requests may open the rig's files.
@@ -21,11 +21,15 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { runMaintenance } from '../../src/lib/server/maintenance.ts';
-import { dataDir, getBucket, getDb, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
+import { cosmoRoot, dataDir, getBucket, getDb, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
 
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
 
 openAll();
+// Cosmo's folder and its index, in step before anyone asks. If the folder's disk is missing this
+// throws, and the site doesn't start.
+await getTree().sync({ full: true });
+setInterval(() => getTree().sync().catch((err) => console.error('[peckhamr] cosmo sync failed:', err)), 60_000).unref();
 
 function scheduleMaintenance() {
 	const now = new Date();
@@ -38,7 +42,8 @@ function scheduleMaintenance() {
 				DRIVE_DB: getDb('drive'),
 				NOTES_DB: getDb('notes'),
 				MAGIC_DB: getDb('magic'),
-				DRIVE_BUCKET: getBucket()
+				DRIVE_BUCKET: getBucket(),
+				COSMO_TREE: getTree()
 			} as Parameters<typeof runMaintenance>[0]);
 			log(`maintenance: ${JSON.stringify(steps)}`);
 		} catch (err) {
@@ -99,7 +104,7 @@ const server = serve(false);
 const tailnetPort = Number(process.env.TAILNET_PORT || 0);
 const tailnetServer = tailnetPort ? serve(true) : null;
 tailnetServer?.listen(tailnetPort, '127.0.0.1', () => log(`listening on http://127.0.0.1:${tailnetPort} for Tailscale`));
-server.listen(port, host, () => log(`listening on http://${host}:${port}, data in ${dataDir()}`));
+server.listen(port, host, () => log(`listening on http://${host}:${port}, data in ${dataDir()}, Cosmo in ${cosmoRoot()}`));
 
 async function shutdown(signal: string) {
 	log(`${signal}: shutting down`);

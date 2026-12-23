@@ -21,6 +21,7 @@ import {
 import {
 	API_CORS_HEADERS,
 	getDriveBucket,
+	getCosmoTree,
 	getDriveDb,
 	jsonResponse,
 	randomHex,
@@ -130,25 +131,16 @@ async function collectFolderTreeIds(
 	ownerId: string,
 	rootFolderId: string
 ): Promise<string[]> {
-	const ids = [rootFolderId];
-	let frontier = [rootFolderId];
-	while (frontier.length > 0 && ids.length < 200) {
-		const next: string[] = [];
-		for (const pid of frontier) {
-			const res = await db
-				.prepare('SELECT id FROM drive_folders WHERE owner_id = ? AND parent_id = ?')
-				.bind(ownerId, pid)
-				.all<{ id: string }>();
-			for (const r of res.results || []) {
-				if (!ids.includes(r.id)) {
-					ids.push(r.id);
-					next.push(r.id);
-				}
-			}
-		}
-		frontier = next;
-	}
-	return ids;
+	// UNION (not UNION ALL) stops at a loop.
+	const res = await db
+		.prepare(
+			`WITH RECURSIVE t(id) AS (
+			   SELECT ?1 UNION SELECT f.id FROM drive_folders f JOIN t ON f.parent_id = t.id WHERE f.owner_id = ?2
+			 ) SELECT id FROM t`
+		)
+		.bind(rootFolderId, ownerId)
+		.all<{ id: string }>();
+	return res.results.map((r) => r.id);
 }
 
 async function ensureNamedFolder(
@@ -244,16 +236,24 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	const guard = await requireOwner(request, platform);
 	if (!guard.ok) return guard.response;
 	const ownerId = guard.auth.user.id;
+	const tree = getCosmoTree(platform);
 
 	if (action === 'download') {
 		const bucket = getDriveBucket(platform);
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const id = (url.searchParams.get('id') || '').trim();
 		const asAttach = url.searchParams.get('download') === '1';
-		const fileRow = await db
-			.prepare('SELECT id, name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ?')
-			.bind(id, ownerId)
-			.first<{ id: string; name: string; mime_type: string; r2_key: string }>();
+		const find = () =>
+			db
+				.prepare('SELECT id, name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ?')
+				.bind(id, ownerId)
+				.first<{ id: string; name: string; mime_type: string; r2_key: string }>();
+		let fileRow = await find();
+		// Moved or renamed on disk since the last look.
+		if (tree && fileRow && !(await bucket.head(fileRow.r2_key))) {
+			await tree.sync();
+			fileRow = await find();
+		}
 		if (!fileRow) return jsonResponse({ ok: false, error: 'File not found' }, 404);
 		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
 	}
@@ -288,6 +288,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	const view = url.searchParams.get('view') || 'drive';
 	const folderId = (url.searchParams.get('folder_id') || '').trim();
 	const q = (url.searchParams.get('q') || '').trim();
+	await tree?.sync({ folderId });
 	const sort = url.searchParams.get('sort') || 'updated';
 
 	const orderSql =
@@ -452,7 +453,21 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	});
 };
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+/** Actions that rename, move or remove things: nothing else may touch the folder meanwhile. */
+const TREE_ACTIONS = new Set(['create_folder', 'rename', 'move', 'trash', 'restore', 'delete_forever', 'empty_trash']);
+
+export const POST: RequestHandler = async (event) => {
+	const tree = getCosmoTree(event.platform);
+	const json = (event.request.headers.get('content-type') || '').toLowerCase().includes('application/json');
+	const action = json ? String(((await event.request.clone().json().catch(() => ({}))) as { action?: unknown }).action ?? '') : '';
+	if (tree && TREE_ACTIONS.has(action)) return tree.change(async () => post(event));
+	const res = await post(event);
+	// Uploads and saved Studio results wait as blobs until this moves them into the folder.
+	if (tree && res.ok && (!json || action === 'runner_complete')) await tree.sync();
+	return res;
+};
+
+const post: RequestHandler = async ({ request, platform }) => {
 	const db = getDriveDb(platform);
 	if (!db) {
 		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
@@ -622,6 +637,11 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	const body = (await request.json()) as Record<string, any>;
 	const action = canonicalAction(String(body.action || ''));
+
+	// An empty folder id means all of My Drive, which none of these may be aimed at.
+	if (['rename', 'move', 'star', 'trash', 'restore', 'delete_forever'].includes(action) && !String(body.id || '').trim()) {
+		return jsonResponse({ ok: false, error: 'Missing id' }, 400);
+	}
 
 	// ---- Laptop heartbeat + shared clipboard ----
 	if (action === 'heartbeat') {

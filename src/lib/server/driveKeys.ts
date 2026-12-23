@@ -576,7 +576,8 @@ export async function pruneKeyFiles(db: D1Database): Promise<number> {
 	const res = await db
 		.prepare(
 			`DELETE FROM drive_upload_files
-			 WHERE token NOT IN (SELECT token FROM drive_keys) OR file_id NOT IN (SELECT id FROM drive_files)`
+			 WHERE token NOT IN (SELECT token FROM drive_keys)
+			    OR (file_id NOT IN (SELECT id FROM drive_files) AND file_id NOT IN (SELECT id FROM drive_missing))`
 		)
 		.run();
 	return res.meta.changes ?? 0;
@@ -728,7 +729,9 @@ export async function completeUpload(
 	key: KeyRow,
 	fileId: string,
 	parts: Array<{ part_number: number; etag: string }>,
-	now: number
+	now: number,
+	/** Runs the last step, once the bytes are together, with nothing else changing the drive. */
+	commit: <T>(fn: () => Promise<T>) => Promise<T> = (fn) => fn()
 ): Promise<CompletedFile> {
 	const p = await getPending(db, key.token, fileId);
 	const count = partCount(p.size_bytes);
@@ -747,7 +750,10 @@ export async function completeUpload(
 		throw new KeyError('Upload size didn’t match', 400);
 	}
 
-	if (p.replaces_file_id) return finishReplace(db, bucket, key, p, now);
+	return commit(() => (p.replaces_file_id ? finishReplace(db, bucket, key, p, now) : finishAdd(db, key, p, now)));
+}
+
+async function finishAdd(db: D1Database, key: KeyRow, p: PendingRow, now: number): Promise<CompletedFile> {
 
 	// Keep the folder only if it still exists; otherwise land in My Drive rather than an orphan id.
 	let folderId = key.target_id;
@@ -840,7 +846,8 @@ export async function uploadSmallFile(
 	contentLength: number,
 	body: ReadableStream | ArrayBuffer,
 	now: number,
-	replaceId?: string
+	replaceId?: string,
+	commit?: <T>(fn: () => Promise<T>) => Promise<T>
 ) {
 	if (!Number.isInteger(contentLength) || contentLength <= 0) throw new KeyError('Content-Length required', 411);
 	if (contentLength > UPLOAD_PART_BYTES) {
@@ -851,7 +858,7 @@ export async function uploadSmallFile(
 		: await startUpload(db, bucket, key, { ...input, size: contentLength }, now);
 	try {
 		const part = await uploadPart(db, bucket, key, started.file_id, 1, contentLength, body);
-		return await completeUpload(db, bucket, key, started.file_id, [part], now);
+		return await completeUpload(db, bucket, key, started.file_id, [part], now, commit);
 	} catch (err) {
 		await abortUpload(db, bucket, key, started.file_id).catch(() => {});
 		throw err;
