@@ -1,6 +1,7 @@
 /**
- * Studio API (/studio/api): convert, transcribe or OCR a file on the owner's PC through the
- * existing studio_jobs queue (the PC's poller picks up 'queued' jobs and uploads the output).
+ * Studio API (/studio/api): convert, transcribe or OCR a file through the studio_jobs queue. The
+ * laptop's bridge (Auto Suite, ~/Documents/auto/bridge) picks up 'queued' jobs, runs them on the
+ * rig's RTX 4090 and uploads the output; 'tex' jobs are signed for the rig runner instead.
  *
  * Callers: the owner (session or an API token: Authorization: Bearer pk_…), or anyone holding an
  * access key with the convert permission (?key=<token>), up to the key's per-file size cap.
@@ -14,7 +15,7 @@ import { notifyUpload } from './webPush.ts';
 
 export type StudioOp = 'convert' | 'transcribe' | 'ocr' | 'tex';
 export const STUDIO_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr', 'tex'];
-/** Ops the PC poller runs (Studio permission); 'tex' runs on the rig runner (TeX permission). */
+/** Ops the laptop bridge runs on the rig (Studio permission); 'tex' runs on the rig runner (TeX permission). */
 export const MEDIA_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];
 export const TEX_ENGINES = ['pdflatex', 'xelatex', 'lualatex'] as const;
 /** TeX sources are small; a .zip project with images stays well under this. */
@@ -25,7 +26,7 @@ export const JOB_RETENTION_MS = 7 * 24 * 3600 * 1000;
 
 type Media = 'photo' | 'video' | 'audio';
 
-/** The option names Studio's own page sends for each kind of file (the PC poller reads these). */
+/** The option names Studio's own page sends for each kind of file (the laptop bridge reads these). */
 const ALLOWED: Record<Media, readonly string[]> = {
 	photo: [
 		'quality', 'scale_pct', 'max_dim', 'width', 'height', 'rotate_deg', 'flip_h', 'flip_v', 'crop_aspect', 'crop_rect',
@@ -90,7 +91,7 @@ export function buildTexOptions(name: string, main: string, engine: string) {
 	return { main: isZip ? cleanTexPath(main) : single, engine: eng, project: isZip ? 'zip' : 'single' };
 }
 
-/** Options for the PC poller, in the same shape Studio's page sends. Throws KeyError(400). */
+/** Options for the laptop bridge, in the same shape Studio's page sends. Throws KeyError(400). */
 export function buildJobOptions(op: StudioOp, mime: string, name: string, format: string, extra: Record<string, unknown>) {
 	if (!MEDIA_OPS.includes(op)) throw new KeyError('op must be convert, transcribe, ocr or tex', 400);
 	const media = mediaTypeOf(mime, name);
@@ -248,7 +249,7 @@ function stemOf(name: string): string {
 }
 
 /**
- * Called when the PC uploads a job's output: saves it into Drive if the job asked to. For
+ * Called when the bridge uploads a job's output: saves it into Drive if the job asked to. For
  * transcribe and OCR the saved file is the text (.txt); for convert, the converted file.
  * A key job saves only while the key still exists, is open, may add files and has a slot left.
  */

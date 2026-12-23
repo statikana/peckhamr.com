@@ -89,26 +89,24 @@
 	let activeGuitarTab = $state('');
 	let theme = $state<'light' | 'dark'>('light');
 
-	// GPU jobs on my PC are owner-only; anyone can still use a helper on their own machine (127.0.0.1:8766).
+	// GPU jobs run on the rig's RTX 4090. The laptop's bridge (Auto Suite, ~/Documents/auto/bridge) relays
+	// them, so they need it online; they're owner-only (or a bridge on this machine, 127.0.0.1:8766).
 	let pcAvailable = $derived(localDaemonOnline || (cosmoOwner && device.online));
 	let pcGpuAllowed = $derived(cosmoOwner || localDaemonOnline);
 	let pcStatusDetail = $derived.by(() => {
-		if (localDaemonOnline) {
-			const gpu = device.gpu_status ? ` · ${device.gpu_status}` : '';
-			return `${device.hostname || 'ryan-nixos'} (local:8766${gpu})`;
-		}
+		const rig = device.gpu_status ? ` · ${device.gpu_status}` : '';
+		if (localDaemonOnline) return `Laptop bridge on this computer (127.0.0.1:8766)${rig}`;
 		if (device.online) {
 			const ago = device.last_heartbeat
 				? Math.max(0, Math.round((Date.now() - device.last_heartbeat) / 1000))
 				: 0;
-			const gpu = device.gpu_status ? ` · ${device.gpu_status}` : '';
-			return `${device.hostname || 'ryan-nixos'} via bridge (${ago}s ago${gpu})`;
+			return `Laptop bridge seen ${ago}s ago${rig}`;
 		}
 		if (device.last_heartbeat > 0) {
 			const mins = Math.max(1, Math.round((Date.now() - device.last_heartbeat) / 60000));
-			return `${device.hostname || 'ryan-nixos'} offline (last seen ${mins < 60 ? `${mins}m` : `${Math.round(mins / 60)}h`} ago)`;
+			return `Laptop bridge offline (last seen ${mins < 60 ? `${mins}m` : `${Math.round(mins / 60)}h`} ago), so rig jobs can't be sent`;
 		}
-		return 'ryan-nixos offline · browser local engine ready';
+		return 'Laptop bridge offline · the browser engine is ready';
 	});
 
 	function setEngineMode(next: EngineMode) {
@@ -440,7 +438,7 @@
 	}
 
 	let ownerChecked = $state(false);
-	// A saved "PC GPU" choice doesn't apply to visitors (not saved back, so the owner's choice is kept).
+	// A saved "Rig GPU" choice doesn't apply to visitors (not saved back, so the owner's choice is kept).
 	$effect(() => {
 		if (ownerChecked && !pcGpuAllowed && engineMode === 'gpu') engineMode = 'local';
 	});
@@ -1787,15 +1785,15 @@
 						vtt: data.vtt,
 						guitarTab: data.guitar_tab,
 						elapsedSec: data.elapsed_sec,
-						engine: 'ryan-nixos (ffmpeg/gpu)'
+						engine: 'rig RTX 4090 (direct via laptop)'
 					};
 				}
 			} catch {}
 		}
 
-		// 2. Fallback: queue via the R2-backed /cosmo/api studio_jobs bridge and wait for the ryan-nixos poller (owner only)
+		// 2. Fallback: queue in /cosmo/api studio_jobs; the laptop bridge picks it up and runs it on the rig (owner only)
 		if (cosmoOwner && device.online) {
-			statusMsg = 'queuing for PC GPU...';
+			statusMsg = 'queuing for the rig GPU...';
 			const buf = await file.arrayBuffer();
 			const upRes = await fetch(appUrl('cosmo', '/api'), {
 				method: 'POST',
@@ -1842,17 +1840,17 @@
 						vtt: meta.vtt,
 						guitarTab: meta.guitar_tab,
 						elapsedSec: meta.elapsed_sec,
-						engine: 'ryan-nixos (gpu)'
+						engine: 'rig RTX 4090 (queued via laptop)'
 					};
 				}
 				if (found && found.status === 'error') {
-					throw new Error('PC GPU conversion failed');
+					throw new Error('Rig GPU conversion failed');
 				}
 			}
 			throw new Error('conversion timed out waiting for daemon');
 		}
 
-		throw new Error('ryan-nixos offline for server-only codec/transcription');
+		throw new Error('The laptop bridge is offline, and this needs the rig (server-only codec or transcription)');
 	}
 
 	async function runConversion(files: File[] = filesQueue) {
@@ -1869,7 +1867,7 @@
 		const useGpuServer = engineMode === 'gpu' && pcAvailable;
 		const fellBackFromOfflinePc = engineMode === 'gpu' && !pcAvailable;
 		if (fellBackFromOfflinePc) {
-			statusMsg = 'PC not available — running locally in browser...';
+			statusMsg = 'Rig GPU not available (laptop bridge offline): running in this browser...';
 		}
 
 		// Multi-file Image/PDF -> single merged PDF in browser
@@ -1910,14 +1908,14 @@
 		try {
 			for (let i = 0; i < files.length; i++) {
 				const f = files[i];
-				statusMsg = `${useGpuServer ? 'PC GPU' : 'Local'} converting ${i + 1}/${files.length}: ${f.name}`;
+				statusMsg = `${useGpuServer ? 'Rig GPU' : 'Browser'} converting ${i + 1}/${files.length}: ${f.name}`;
 
 				if (useGpuServer) {
 					try {
 						const job = await convertViaServerOrBridge(f, options);
 						results = [job, ...results];
 					} catch {
-						statusMsg = `PC GPU unreachable — falling back to browser local for ${f.name}...`;
+						statusMsg = `Rig GPU unreachable: falling back to the browser for ${f.name}...`;
 						const localJobs = await runLocalForFile(f);
 						results = [...localJobs.reverse(), ...results];
 					}
@@ -2055,10 +2053,10 @@
 			class:active={engineMode === 'gpu'}
 			onclick={() => setEngineMode('gpu')}
 			title={pcAvailable
-				? `Offload to ${pcStatusDetail}`
-				: 'PC is currently not available — will fall back to browser if run'}
+				? `Run on the rig's RTX 4090, relayed by the laptop (${pcStatusDetail})`
+				: "The laptop bridge is offline, so jobs can't reach the rig; they'll run in this browser"}
 		>
-			PC GPU
+			Rig GPU
 		</button>
 	</div>
 	<button
@@ -2067,10 +2065,10 @@
 		class:online={pcAvailable}
 		class:offline={!pcAvailable}
 		onclick={pollBackendStatus}
-		title="{pcStatusDetail} — click to re-check PC availability"
+		title="{pcStatusDetail}. Click to check again."
 	>
 		<span class="dot"></span>
-		<span>PC: {pcAvailable ? 'Available' : 'Not Available'}</span>
+		<span>Rig: {pcAvailable ? 'Available' : 'Not available'}</span>
 		<span class="pc-refresh" class:spin={checkingPc} aria-hidden="true">↻</span>
 	</button>
 	{/if}
@@ -2080,14 +2078,15 @@
 	<section class="intro">
 		<p class="b-kicker">Photos · PDFs · video · audio</p>
 		<p class="intro-sub">
-			{pcGpuAllowed ? "Convert, trim, OCR and transcribe, in this browser or on my desktop's GPU when it's on." : 'Convert, trim, OCR and transcribe, right in this browser.'}
+			{pcGpuAllowed ? "Convert, trim, OCR and transcribe, in this browser or on the rig's RTX 4090 (the laptop relays those jobs, so it has to be on)." : 'Convert, trim, OCR and transcribe, right in this browser.'}
 		</p>
 			{#if cosmoOwner}
 			<details class="api-doc">
 				<summary>Use Studio from a script or AI agent</summary>
 				<p>
-					Send a file to <code>/studio/api</code> with an API token from Cosmo (Account, then API tokens). Jobs run on
-					the PC, so it has to be on. Up to 100 MB per request.
+					Send a file to <code>/studio/api</code> with an API token from Cosmo (Account, then API tokens). Convert,
+					transcribe and OCR run on the rig's RTX 4090, relayed by the laptop (so it has to be on); TeX runs on the rig
+					directly. Up to 100 MB per request.
 				</p>
 				<pre><code>curl -T clip.mov -H "Content-Type: application/octet-stream" -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=convert&name=clip.mov&format=mp4"
 curl -T lecture.m4a -H "Content-Type: application/octet-stream" -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=transcribe&name=lecture.m4a&save=1"
@@ -2108,20 +2107,20 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 	<div class="pc-banner" class:online={pcAvailable} class:warn={engineMode === 'gpu' && !pcAvailable}>
 		<span class="pc-banner-left">
 			<span class="dot"></span>
-			<strong>{pcAvailable ? 'PC Available' : 'PC Not Available'}</strong>
+			<strong>{pcAvailable ? 'Rig GPU available' : 'Rig GPU not available'}</strong>
 			<span class="sep">·</span>
 			<span class="muted">{pcStatusDetail}</span>
 		</span>
 		<span class="pc-banner-right">
 			{#if engineMode === 'gpu' && !pcAvailable}
-				<span class="warn-text">PC offline — jobs will run locally in browser</span>
+				<span class="warn-text">Laptop bridge offline: jobs will run in this browser</span>
 				<button type="button" class="btn-xs" onclick={() => setEngineMode('local')}>
 					switch to local
 				</button>
 			{:else if engineMode === 'local'}
 				<span class="muted">Running in this browser</span>
 			{:else}
-				<span class="muted">Using PC GPU / FFmpeg engine</span>
+				<span class="muted">Jobs run on the rig's RTX 4090 (sent through the laptop)</span>
 			{/if}
 		</span>
 	</div>
@@ -2714,7 +2713,7 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 					<label class="chk"><input type="checkbox" bind:checked={videoMute} /><span>strip audio</span><InfoTip text={VIDEO_HELP.mute} label="strip audio" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoNormalize} /><span>loudnorm</span><InfoTip text={VIDEO_HELP.loudnorm} label="loudnorm" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoGrayscale} /><span>grayscale</span><InfoTip text={VIDEO_HELP.grayscale} label="grayscale" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span><InfoTip text={VIDEO_HELP.transcribe} label="transcribe" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'rig whisper' : 'browser whisper'})</span><InfoTip text={VIDEO_HELP.transcribe} label="transcribe" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoBurnSubs} /><span>burn-in subtitles</span><InfoTip text={VIDEO_HELP.burnSubs} label="burn-in subtitles" /></label>
 				</div>
 
@@ -2814,8 +2813,8 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 					<label class="chk"><input type="checkbox" bind:checked={audioStripSilence} /><span>strip silence</span><InfoTip text={AUDIO_HELP.stripSilence} label="strip silence" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioVoiceClean} /><span>voice bandpass</span><InfoTip text={AUDIO_HELP.voiceClean} label="voice bandpass" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioReverse} /><span>reverse</span><InfoTip text={AUDIO_HELP.reverse} label="reverse" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'gpu whisper' : 'browser whisper'})</span><InfoTip text={AUDIO_HELP.transcribe} label="transcribe" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && pcAvailable ? 'gpu hpss' : 'browser'})</span><InfoTip text={AUDIO_HELP.guitarTab} label="guitar tab" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'rig whisper' : 'browser whisper'})</span><InfoTip text={AUDIO_HELP.transcribe} label="transcribe" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && pcAvailable ? 'rig hpss' : 'browser'})</span><InfoTip text={AUDIO_HELP.guitarTab} label="guitar tab" /></label>
 				</div>
 			{/if}
 		</section>

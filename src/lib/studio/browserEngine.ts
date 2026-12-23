@@ -912,7 +912,7 @@ export async function runBrowserGuitarTab(
 	onProgress?.(100, `detected ${detected.length} notes`);
 	const stem = file.name.replace(/\.[^.]+$/, '');
 	if (detected.length === 0) {
-		return `# ${stem}\n\nNo clear guitar pitches detected in browser pass. Try a cleaner solo guitar clip or switch to PC GPU mode for HPSS harmonic separation.`;
+		return `# ${stem}\n\nNo clear guitar pitches detected in browser pass. Try a cleaner solo guitar clip or switch to Rig GPU mode for HPSS harmonic separation.`;
 	}
 	return buildAsciiTabFromNotes(detected, stem);
 }

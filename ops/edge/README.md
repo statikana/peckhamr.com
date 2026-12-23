@@ -36,6 +36,6 @@ switched the TeX runner's secret.
 
 ## No rollback to Workers
 
-The site's Cloudflare build was removed on 2026-12-23. The old `peckhamr` Worker on workers.dev, its
-D1 databases and R2 bucket still exist with data as of the move, but nothing deploys to them. If the
-rig is down for long, this Worker's offline page is what visitors get.
+The site's Cloudflare build was removed on 2026-12-23, and the old `peckhamr` Worker was deleted the
+same day. Its D1 databases and R2 bucket still exist with data as of the move (nothing uses them). If
+the rig is down for long, this Worker's offline page is what visitors get.

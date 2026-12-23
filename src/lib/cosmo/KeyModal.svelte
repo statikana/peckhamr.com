@@ -353,7 +353,7 @@
 				<div class="km-row">
 					<div class="km-row-label">
 						<span>Studio</span>
-						<em>convert, transcribe, OCR on your PC{add && !isFile ? '; can save results here' : ''}</em>
+						<em>convert, transcribe, OCR on the rig's GPU{add && !isFile ? '; can save results here' : ''}</em>
 					</div>
 					<div class="km-seg" role="radiogroup" aria-label="Studio">
 						<button type="button" role="radio" aria-checked={!convert} class:on={!convert} onclick={() => (convert = false)}>No</button>

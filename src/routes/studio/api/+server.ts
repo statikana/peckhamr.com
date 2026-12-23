@@ -6,7 +6,7 @@
  *        auth: Authorization: Bearer pk_… (owner) or ?key=<access key with Studio permission>
  *   GET  ?job=<id>                 status; transcribe/OCR text comes inline when done
  *   GET  ?job=<id>&download=1      the converted file
- *   GET                            usage, PC status and what the caller may do
+ *   GET                            usage, rig/laptop status and what the caller may do
  */
 import type { RequestHandler } from '@sveltejs/kit';
 import { resolveAuth } from '../../../lib/server/auth.ts';
@@ -172,8 +172,10 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 				status_url: `${url.origin}/studio/api?job=${id}${keyParam}`,
 				pc_online: online,
 				note: online
-					? `Queued on the ${op === 'tex' ? 'rig' : 'PC'}. Poll status_url every few seconds.`
-					: `The ${op === 'tex' ? 'rig runner' : 'PC'} is offline; the job runs when it comes back.`
+					? `Queued ${op === 'tex' ? 'on the rig' : "for the rig's GPU (the laptop relays it)"}. Poll status_url every few seconds.`
+					: op === 'tex'
+						? 'The rig runner is offline; the job runs when it comes back.'
+						: "The laptop bridge is offline; the job runs on the rig once it's back."
 			},
 			202,
 			NO_STORE
