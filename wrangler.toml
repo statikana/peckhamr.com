@@ -11,16 +11,15 @@ compatibility_flags = [
 workers_dev = true
 preview_urls = true
 
-routes = [
-    { pattern = "peckhamr.com", custom_domain = true }
-]
+# peckhamr.com itself now belongs to the edge Worker (ops/edge), which proxies to the rig.
+# This Worker stays deployable on workers.dev as the rollback copy.
 
 main = ".svelte-kit/cloudflare/_worker.js"
 
-# Nightly maintenance (src/lib/server/maintenance.ts): D1 backups to R2, trash purge, expired rows.
-# 09:17 UTC = early morning US time.
+# Nightly maintenance (src/lib/server/maintenance.ts) runs on the rig now (server/site/main.ts);
+# no cron here, so the rollback copy's D1 and R2 are left as they were at cutover.
 [triggers]
-crons = ["17 9 * * *"]
+crons = []
 
 [assets]
 binding = "ASSETS"

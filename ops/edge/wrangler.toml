@@ -11,7 +11,6 @@ preview_urls = false
 [vars]
 ORIGIN_HOST = "origin.peckhamr.com"
 
-# Cutover: uncomment, deploy, and remove the same route from ../../wrangler.toml.
-# routes = [
-#     { pattern = "peckhamr.com", custom_domain = true }
-# ]
+routes = [
+    { pattern = "peckhamr.com", custom_domain = true }
+]

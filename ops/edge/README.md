@@ -21,9 +21,13 @@ Test it on its workers.dev URL before moving the domain.
 
 ## Cutover
 
-1. In `wrangler.toml` here, uncomment `routes`. In the site's `../../wrangler.toml`, remove its `routes` entry and its cron, so the old Worker neither reclaims the domain nor keeps running maintenance on the old D1 and R2.
-2. Remove `peckhamr.com` from the `peckhamr` Worker (dashboard: Workers > peckhamr > Domains & Routes), then `npx wrangler deploy` here.
+`./cutover.sh` (once): final copy of the live D1 and R2 data to the rig, restart the rig's site,
+move the peckhamr.com custom domain from the `peckhamr` Worker to this one, and switch the TeX
+runner to the new runner secret. The site's own `wrangler.toml` no longer claims the domain or
+runs the cron, so redeploying the old Worker can't take peckhamr.com back.
 
 ## Rollback
 
-Move the `peckhamr.com` custom domain back to the `peckhamr` Worker. The old Worker and its D1 and R2 data are untouched, though they lack anything written while the rig served the site.
+Move the `peckhamr.com` custom domain back to the `peckhamr` Worker (dashboard: Workers > peckhamr >
+Domains & Routes, or uncomment `routes` in the site's `wrangler.toml` and `npm run deploy:cloudflare`).
+Its D1 and R2 data are as they were at cutover, so anything written on the rig since is missing there.
