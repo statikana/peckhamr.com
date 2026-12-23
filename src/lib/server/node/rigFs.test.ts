@@ -100,10 +100,12 @@ test('sign-ins and hives on Windows disks stay closed, whatever the case', () =>
 		`${u}/AppData/Local/Google/Chrome/User Data/Default/Login Data`, `${u}/AppData/Local/Google/Chrome/USER DATA/x`, `${u}/AppData/Roaming/Mozilla/Firefox/Profiles/a/key4.db`,
 		`${u}/AppData/Roaming/discord/Local Storage/leveldb/1.ldb`, `${u}/AppData/Roaming/Microsoft/Protect/x`, `${u}/NTUSER.DAT`, `${u}/ntuser.dat.LOG1`, `${u}/.aws/credentials`,
 		`${u}/.docker/config.json`, `${u}/.node_repl_history`, '/mnt/windows/Windows/System32/config/SAM', '/mnt/windows/pagefile.sys', '/mnt/windows/hiberfil.sys',
-		'/mnt/steam/launchers/Steam/config/loginusers.vdf', '/home/ryan/.config/gh/hosts.yml', '/home/ryan/.config/sops/age/keys.txt', '/x/.bash_history'
+		'/mnt/steam/launchers/Steam/config/loginusers.vdf', `${u}/AppData/Local/Roblox/LocalStorage/RobloxCookies.dat`, `${u}/AppData/Local/EpicGamesLauncher/Saved/webcache_4430/x`, `${u}/AppData/Local/Roblox/UniversalApp/WebView2/EBWebView/Default/x`,
+		'/home/ryan/.config/gh/hosts.yml', '/home/ryan/.config/sops/age/keys.txt', '/x/.bash_history'
 	]) assert.equal(isSecret(p), true, p);
 	for (const p of [
 		`${u}/Documents/taxes.pdf`, `${u}/AppData/Roaming/.minecraft/saves/World/level.dat`, `${u}/AppData/LocalLow/Team Cherry/Hollow Knight/user1.dat`, `${u}/Saved Games/x`,
+		`${u}/AppData/LocalLow/Unknown Worlds/Subnautica/Subnautica/SavedGames/slot0000/gameinfo.json`, '/mnt/steam/SteamLibrary/steamapps/common/X/sessions.txt',
 		'/home/ryan/obsidian/umich/Vault/a.md', '/mnt/code/experiments/network/x.py', '/mnt/steam/SteamLibrary/steamapps/appmanifest_1.acf', '/etc/nixos'
 	]) assert.equal(isSecret(p), false, p);
 });

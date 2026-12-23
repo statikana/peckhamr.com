@@ -53,7 +53,7 @@ const SECRET_FILE = new RegExp(
 		'\\.env(\\..+)?', '.+\\.(pem|key|p12|pfx|ppk|kdbx|age|rdp)', 'id_(rsa|dsa|ecdsa|ed25519)(_sk)?', 'ssfn\\d+',
 		'\\.(netrc|pgpass|git-credentials|npmrc|pypirc|htpasswd)', '\\.\\w*_history', 'consolehost_history\\.txt', '_netrc',
 		// browsers, launchers, wallets
-		'login data.*', 'web data.*', 'cookies(\\..+)?', 'local state', 'logins\\.json', 'key[34]\\.db', 'cookies\\.sqlite.*', 'wallet\\.dat',
+		'login data.*', 'web data.*', '.*cookies(-journal)?(\\..+)?', 'local state', 'vpn tokens.*', '.*refresh_?token.*', 'logins\\.json', 'key[34]\\.db', 'cookies\\.sqlite.*', 'wallet\\.dat',
 		'loginusers\\.vdf', 'config\\.vdf', 'launcher_accounts.*\\.json', 'launcher_msa_credentials.*',
 		// Windows: registry hives, and memory written to disk
 		'ntuser\\.dat.*', 'usrclass\\.dat.*', '(pagefile|swapfile|hiberfil)\\.sys', '(un|auto)attend\\.xml', '.+\\.dmp'
@@ -65,6 +65,12 @@ const APPDATA_DIRS = new Set(
 	`user data|mozilla|firefox|credentials|vault|protect|crypto|systemcertificates|tokenbroker|identitycache|oneauth|leveldb|local storage
 	|session storage|indexeddb|network|webcache|inetcookies|discord|slack|signal|telegram desktop|thunderbird|opera software|github cli|gcloud|nuget`.split(/\s*\|\s*/)
 );
+/**
+ * Most Windows apps keep a small browser of their own in AppData, cookies included, so there it goes
+ * by pattern. Closing a harmless file by mistake costs little; game saves don't match.
+ */
+const APPDATA_DIR_LIKE = /(webview|webcache|browsercache|web-engine|htmlcache|cef(cache|_?cache)?$|cookie|session|storage|credential|token|privatesettings|^(auth|cache_data|extensions?)$)/;
+const APPDATA_FILE_LIKE = /(cookie|token|credential|oauth|passw|secret|login|session|account|privateregistry|\bauth|\.ldb$)/;
 const WINDOWS_SECRET = /\/(windows\/(system32|syswow64)\/config|windows\/repair|programdata\/microsoft\/(crypto|vault|wlansvc|protect|netframework)|windows\/panther)(\/|$)/;
 
 const isSystem = (p: string) => SYSTEM.some((s) => p === s || p.startsWith(s + '/'));
@@ -73,7 +79,9 @@ export function isSecret(path: string): boolean {
 	const parts = p.split('/');
 	if (parts.some((x) => SECRET_DIRS.has(x)) || SECRET_FILE.test(parts[parts.length - 1]) || WINDOWS_SECRET.test(p)) return true;
 	const app = parts.indexOf('appdata');
-	return app >= 0 && parts.slice(app + 1).some((x) => APPDATA_DIRS.has(x));
+	if (app < 0) return false;
+	const below = parts.slice(app + 1);
+	return below.some((x) => APPDATA_DIRS.has(x) || APPDATA_DIR_LIKE.test(x)) || APPDATA_FILE_LIKE.test(below[below.length - 1] ?? '');
 }
 function lockOf(p: string): 'system' | 'secret' | undefined {
 	return isSystem(p) ? 'system' : isSecret(p) ? 'secret' : undefined;
