@@ -1,7 +1,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
-import { bucketFreeBytes } from '../../../lib/server/platform.ts';
+import { driveRoom } from '../../../lib/server/driveRoom.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
 import { saveJobResult } from '../../../lib/server/studioApi.ts';
@@ -429,6 +429,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		share_token: activeShareByTarget.get(`file:${f.id}`) || ''
 	}));
 
+	const storageBucket = getDriveBucket(platform);
 	return jsonResponse({
 		ok: true,
 		now,
@@ -445,7 +446,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			file_count: Number(statsRow?.file_count || 0),
 			folder_count: (allFoldersRes.results || []).length,
 			trash_count: Number(trashRow?.cnt || 0),
-			quota_bytes: Number(statsRow?.used_bytes || 0) + (await bucketFreeBytes()) // what the drive could grow to
+			quota_bytes: Number(statsRow?.used_bytes || 0) + (storageBucket ? await driveRoom(storageBucket) : 0) // what the drive can grow to
 		},
 		device: buildDeviceSummary(dev, now, true)
 	});
@@ -463,6 +464,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const guard = await requireOwner(request, platform);
 	if (!guard.ok) return guard.response;
 	const ownerId = guard.auth.user.id;
+
+	// Uploads (anything that isn't a JSON action) must leave the disk its reserve.
+	if (!contentType.includes('application/json')) {
+		const bucket = getDriveBucket(platform);
+		if (bucket && Number(request.headers.get('content-length') || 0) > (await driveRoom(bucket))) {
+			return jsonResponse({ ok: false, error: 'Cosmo’s disk is full' }, 507);
+		}
+	}
 
 	// Studio PC-GPU job: owner only (the PC's poller runs these files through ffmpeg / Whisper).
 	if (studioHeader(request.headers, 'job') === '1') {

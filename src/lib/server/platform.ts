@@ -13,7 +13,6 @@
  * getEnvVar...), which also accept a test-supplied `platform.env`.
  */
 import { existsSync, mkdirSync } from 'node:fs';
-import { statfs } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { FsBucket } from './node/fsBucket.ts';
 import { DOMAINS, type MigrationDomain } from './migrations.ts';
@@ -63,16 +62,6 @@ export function openAll(): void {
 export function getBucket(): FsBucket {
 	const rt = runtime();
 	return (rt.bucket ??= new FsBucket(join(rt.dataDir, 'files')));
-}
-
-/** Bytes still free on the disk that holds the bucket (its own disk on the rig), 0 if unknown. */
-export async function bucketFreeBytes(): Promise<number> {
-	try {
-		const fs = await statfs(join(runtime().dataDir, 'files'));
-		return fs.bavail * fs.bsize;
-	} catch {
-		return 0;
-	}
 }
 
 /**

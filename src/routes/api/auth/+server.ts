@@ -1,3 +1,4 @@
+import { viaOf } from '../../../lib/server/rigFiles.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import {
 	addEmailAlias,
@@ -110,7 +111,8 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 		const deviceLabel = String(body.device_label || '').trim() || inferDeviceLabel(ua);
 		const pair = await startDevicePair(db, deviceLabel);
 		const formatted = `${pair.code.slice(0, 3)}-${pair.code.slice(3)}`;
-		const approveUrl = `${url.origin}/cosmo?pair=${pair.code}`;
+		// Over Tailscale the device that can approve is signed in at peckhamr.com, not here.
+		const approveUrl = `${viaOf(request) === 'tailnet' && process.env.PUBLIC_ORIGIN ? process.env.PUBLIC_ORIGIN : url.origin}/cosmo?pair=${pair.code}`;
 		return jsonResponse({
 			ok: true,
 			code: pair.code,

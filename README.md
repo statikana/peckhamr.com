@@ -17,6 +17,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 |---|---|
 | `/`, `/resume` | Portfolio home with an embedded terminal, and the resume |
 | `/cosmo` | File drive: share and upload links, Markdown/media previews, shared clipboard |
+| `/cosmo/rig` | Owner only, over Tailscale: browse, search, measure, preview and download the rig's own disks ([access rules](docs/operations.md#rig-files)) |
 | `/notes` | Notes app and sync API (an Obsidian vault publishes here) |
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
 | `/tex` | LaTeX editor: live preview, PDF builds on the server |
@@ -41,6 +42,7 @@ Local secrets go in `.env` (gitignored). `PECKHAMR_DATA` points at a different d
 | Also | Command |
 |---|---|
 | Magic engine tests | `node --test 'src/lib/magic/**/*.test.ts'` |
+| Work on `/cosmo/rig` | `RIG_FILES_SOCKET=.data/rig.sock node server/files/main.ts`, and `RIG_FILES_SOCKET=.data/rig.sock RIG_ACCESS_LOCAL=1 npm run dev` |
 | Validate / refresh the course catalog | `npm run courses:validate` / `npm run courses:sync` |
 | Ship it | `git push && npm run deploy` ([details](docs/operations.md#deploy)) |
 
@@ -58,6 +60,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | How code reaches them (`getAuthDb`, `getDriveBucket`, `getEnvVar`...) | `src/lib/server/cf.ts` |
 | SQLite wrapper and file store | `src/lib/server/sqliteD1.ts`, `src/lib/server/node/fsBucket.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/oauth.ts`, `src/lib/server/auth.ts` |
+| Rig file browser: who may use it / what may be read | `src/lib/server/rigFiles.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |
 | Schemas: `auth`, `drive`, `notes`, `magic` | `migrations/<database>/NNNN_name.sql` |
 
 Names like `D1Database` and `R2Bucket` are left over from when this ran on Cloudflare Workers (until 2026-12-23). They now describe the SQLite wrapper and the file store.

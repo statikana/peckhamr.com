@@ -19,6 +19,7 @@
  */
 
 import { randomHex } from './cf.ts';
+import { driveRoom, type HasCapacity } from './driveRoom.ts';
 
 export const MB = 1024 * 1024;
 /** Part size for every upload. R2 needs equal parts (except the last), at least 5 MB. */
@@ -27,9 +28,6 @@ export const MAX_FILE_BYTES_CAP = 5 * 1024 * MB;
 export const MIN_FILE_BYTES = MB;
 export const MAX_FILES_CAP = 10_000;
 export const MAX_WINDOW_HOURS = 24 * 90;
-/** Key uploads can't push the whole drive past this. Far below the disk's size on purpose: anyone
- *  with a link can upload, and the laptop mirrors every file. The owner's own uploads aren't limited. */
-export const DRIVE_QUOTA_BYTES = 10 * 1024 * MB;
 export const STALE_PENDING_MS = 12 * 3600 * 1000;
 
 export type Scope = 'none' | 'own' | 'all';
@@ -73,7 +71,7 @@ export interface PendingRow {
 }
 
 /** The slice of R2Bucket this module uses (so tests can pass a fake). */
-export interface MultipartBucket {
+export interface MultipartBucket extends HasCapacity {
 	createMultipartUpload(key: string, options?: R2MultipartOptions): Promise<{ uploadId: string }>;
 	resumeMultipartUpload(
 		key: string,
@@ -584,15 +582,10 @@ export async function pruneKeyFiles(db: D1Database): Promise<number> {
 	return res.meta.changes ?? 0;
 }
 
-async function checkQuota(db: D1Database, ownerId: string, addBytes: number) {
-	const used = await db
-		.prepare(
-			`SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM drive_files WHERE owner_id = ?)
-			      + (SELECT COALESCE(SUM(size_bytes), 0) FROM drive_upload_pending WHERE owner_id = ?) AS bytes`
-		)
-		.bind(ownerId, ownerId)
-		.first<{ bytes: number }>();
-	if (Number(used?.bytes || 0) + addBytes > DRIVE_QUOTA_BYTES) {
+/** Uploads in progress count in full, so several at once can't overshoot the disk together. */
+async function checkRoom(db: D1Database, bucket: HasCapacity, addBytes: number) {
+	const pending = await db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM drive_upload_pending').first<{ bytes: number }>();
+	if (addBytes > 0 && Number(pending?.bytes || 0) + addBytes > (await driveRoom(bucket))) {
 		throw new KeyError('The drive behind this link is out of space', 507);
 	}
 }
@@ -625,7 +618,7 @@ export async function startUpload(db: D1Database, bucket: MultipartBucket, key: 
 			.first();
 		if (!folder) throw new KeyError('This link’s folder no longer exists', 410);
 	}
-	await checkQuota(db, key.owner_id, size);
+	await checkRoom(db, bucket, size);
 
 	// Reserve a slot atomically so parallel uploads can't overshoot max_files.
 	const reserve = await db
@@ -676,7 +669,7 @@ export async function startReplace(
 	await releaseStale(db, bucket, key.token, now);
 	const size = Number(input.size);
 	checkSize(key, size);
-	await checkQuota(db, key.owner_id, size - file.size_bytes);
+	await checkRoom(db, bucket, size); // written next to the original, then swapped in
 
 	const uploadId = `rpl_${now.toString(36)}_${randomHex(5)}`;
 	const r2Key = `drive/${key.owner_id}/${file.id}.${now.toString(36)}${randomHex(2)}`;

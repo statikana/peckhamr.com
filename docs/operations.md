@@ -7,6 +7,8 @@ Running peckhamr.com in production. For what the site is and how to develop it, 
 - [Where jobs run](#where-jobs-run)
 - [Data and migrations](#data-and-migrations)
 - [Backups and restore](#backups-and-restore)
+- [Rig files](#rig-files)
+- [Room in Cosmo](#room-in-cosmo)
 - [Edge Worker](#edge-worker)
 - [Secrets](#secrets)
 
@@ -66,7 +68,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 | Copy | When | Kept |
 |---|---|---|
 | SQL dump of every database, in `files/` under `_backups/d1/<date>/` | Nightly, 09:17 UTC | 30 days |
-| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop | Daily, when both are on. Skipped if the rig's hard disk isn't mounted | Latest only |
+| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop | Daily, when both are on. Skipped if the rig's hard disk isn't mounted, or if it would leave the laptop under 15 GB free | Latest only |
 
 The nightly run ([`maintenance.ts`](../src/lib/server/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.
 
@@ -97,6 +99,30 @@ ssh root@rig 'mountpoint /var/lib/peckhamr/files && systemctl stop peckhamr'
 rsync -a ~/backups/peckhamr/ root@rig:/var/lib/peckhamr/
 ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr; systemctl start peckhamr'
 ```
+
+## Rig files
+
+`/cosmo/rig` shows the rig's own disks, read-only. The site can't read them itself. It asks `rig-files`, a separate service with its own unprivileged user, no network and no way to write (`~/nixos/modules/rig/files.nix`).
+
+| Coming from | Needs |
+|---|---|
+| Tailscale: `/cosmo/rig/` on `RIG_TAILNET_URL` (set in `files.nix`) | A signed-in session. Google and GitHub can't send you back to that address, so pair each device once |
+| peckhamr.com, outside access on | A sign-in from the last 12 hours, with one of the two accounts built into `auth.ts`. Pairing codes, the sync key and accounts linked later don't count |
+| peckhamr.com, outside access off | Not possible |
+
+Outside access can only be turned on over Tailscale, and it turns itself off after 12 hours. API tokens never work here.
+
+**What stays closed:** whatever the `rig-files` user can't read (sops secrets, SSH host keys, the site's data), kernel folders, and files named like keys, passwords or browser sign-ins (`isSecret` in `rigFs.ts`). That list goes by name, so it can miss something: add to it when you spot one.
+
+| Symptom | Check |
+|---|---|
+| "The rig file service isn't running" | `journalctl -u rig-files -e`. It also logs every file it hands out |
+| A disk says "Not mounted" | `systemctl status mnt-steam.mount` (or `code`, `games`, `windows`) |
+| The Tailscale address doesn't load | `systemctl status tailscale-serve-site`. The device needs MagicDNS on |
+
+## Room in Cosmo
+
+There's no fixed limit. Uploads, share-link uploads and copies from the rig all stop when the hard disk is down to 5% free (`src/lib/server/driveRoom.ts`).
 
 ## Edge Worker
 

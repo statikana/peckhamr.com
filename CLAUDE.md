@@ -18,7 +18,8 @@ Commit, `git push`, then `npm run deploy`, without stopping to ask in between. E
 - `D1Database` / `R2Bucket` (`src/server-types.d.ts`) are what `sqliteD1` and `fsBucket` implement, nothing more. Node only: no Workers compatibility.
 - Migrations: add a new numbered file, never edit an applied one.
 - Script-facing endpoints: SvelteKit refuses POST/PUT with a form content type, or none, unless `Origin` matches. Take raw bodies with a real `Content-Type`, and test against `npm run preview` (dev doesn't check).
-- Files in Cosmo can come from anyone with an upload link: sanitize whatever you render from them.
+- Files in Cosmo can come from anyone with an upload link: sanitize whatever you render from them, and serve them so they can't run as pages (`r2Stream.ts`).
+- The rig's disks are read only through `rig-files`. Never give the site itself access to them, and gate every route that uses it with `requireRigAccess`.
 - Secrets never go in files. This repo is public.
 - OAuth callbacks are `https://peckhamr.com/api/auth/callback/{google,github}`.
 - GPU work runs on the rig, never on the laptop.

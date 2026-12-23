@@ -154,7 +154,8 @@
 		<div class="gate-badge">cosmo drive</div>
 		<h1>Sign in</h1>
 		<p class="gate-sub">
-			Use a linked Google or GitHub account, or a pairing code from a device that's already signed in.
+			{#if oauthConfigured.google || oauthConfigured.github}Use a linked Google or GitHub account, or a pairing code from a device that's already signed in.
+			{:else}Pair this device once with a code from one that's already signed in at peckhamr.com.{/if}
 			Sessions last 90 days.
 		</p>
 
@@ -183,7 +184,7 @@
 					</a>
 				{/if}
 
-				<div class="divider"><span>or on a new device</span></div>
+				{#if oauthConfigured.google || oauthConfigured.github}<div class="divider"><span>or on a new device</span></div>{/if}
 
 				<button type="button" class="oauth-btn pair" onclick={startPairing}>
 					<span class="oauth-glyph">QR</span>
@@ -203,6 +204,7 @@
 						Scan this QR on a signed-in phone, or open <strong>peckhamr.com/cosmo</strong> on any
 						signed-in device and enter:
 					</p>
+					<p class="pair-inst"><a href={pairApproveUrl} target="_blank" rel="noopener">Approve in this browser</a> if it's signed in there.</p>
 					<div class="pair-code">{pairFormatted}</div>
 					{#if pairQrDataUrl}
 						<div class="qr-frame">

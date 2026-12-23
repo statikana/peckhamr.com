@@ -337,7 +337,9 @@ export async function createSession(
 	db: D1Database,
 	userId: string,
 	deviceLabel = '',
-	userAgent = ''
+	userAgent = '',
+	/** `provider:id` for a Google or GitHub sign-in; '' for everything else. */
+	signedInWith = ''
 ): Promise<{ token: string; expiresAt: number }> {
 	await ensureOwnerSeed(db);
 	const now = Date.now();
@@ -347,10 +349,10 @@ export async function createSession(
 
 	await db
 		.prepare(
-			`INSERT INTO sessions (token, user_id, device_label, user_agent, created_at, last_seen_at, expires_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`
+			`INSERT INTO sessions (token, user_id, device_label, user_agent, created_at, last_seen_at, expires_at, signed_in_with)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 		)
-		.bind(token, userId, label, userAgent.slice(0, 220), now, now, expiresAt)
+		.bind(token, userId, label, userAgent.slice(0, 220), now, now, expiresAt, signedInWith)
 		.run();
 
 	return { token, expiresAt };
@@ -459,10 +461,29 @@ export async function upsertOAuthIdentity(
 		db,
 		user.id,
 		params.deviceLabel || '',
-		params.userAgent || ''
+		params.userAgent || '',
+		`${params.provider}:${cleanProviderId}`
 	);
 
 	return { user, token, expiresAt };
+}
+
+/**
+ * When this session signed in with one of the owner's built-in Google or GitHub accounts, or 0 if
+ * it began another way (pairing code, sync key) or with an account linked later: anyone holding an
+ * old session could start one of those.
+ */
+export async function ownerSignInTime(db: D1Database | undefined, sessionToken: string | undefined): Promise<number> {
+	if (!db || !sessionToken) return 0;
+	const row = await db
+		.prepare('SELECT signed_in_with, created_at FROM sessions WHERE token = ? AND user_id = ? AND expires_at > ?')
+		.bind(sessionToken, OWNER_USER_ID, Date.now())
+		.first<{ signed_in_with: string; created_at: number }>();
+	if (!row) return 0;
+	const builtIn = DEFAULT_OWNER_IDENTITIES.some(
+		(i) => (i.provider === 'google' || i.provider === 'github') && `${i.provider}:${i.providerId}` === row.signed_in_with
+	);
+	return builtIn ? Number(row.created_at) : 0;
 }
 
 export async function createGuestUserAndSession(

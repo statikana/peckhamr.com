@@ -958,6 +958,7 @@
 				{@render sideCards()}
 
 				<div class="side-foot-links">
+					<a href="/cosmo/rig/">Browse the rig's files →</a>
 					<a href="/notes">Handwritten note upload moved to /notes →</a>
 				</div>
 			</aside>

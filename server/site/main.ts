@@ -7,13 +7,15 @@
  * nightly maintenance at 09:17 UTC, and decides who may connect (`admit` below).
  *
  * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), PORT (3000), HOST (127.0.0.1),
- * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT.
+ * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT. TAILNET_PORT opens a second
+ * port on localhost for `tailscale serve` alone: whatever arrives there came over Tailscale, and
+ * only such requests may open the rig's files.
  *
  * Who may connect: requests through Cloudflare (they carry cf-ray) must come from the edge
  * Worker (ops/edge), which proves itself with X-Origin-Auth = ORIGIN_SECRET and passes the
  * visitor's host, IP and Cloudflare geo data along. Anything else through Cloudflare, e.g.
  * someone opening origin.peckhamr.com directly, gets a redirect to peckhamr.com. Requests that
- * don't come through Cloudflare (the Tailscale test address) are served as they are.
+ * don't come through Cloudflare (Tailscale, this machine) are served as they are.
  * Run adapter-node with HOST_HEADER=x-peckhamr-host and ADDRESS_HEADER=x-peckhamr-client-ip.
  */
 import { timingSafeEqual } from 'node:crypto';
@@ -57,13 +59,15 @@ const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || 'https://peckhamr.com';
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || '';
 
 /** Decide whether to serve a request, and set the headers adapter-node reads it by. */
-function admit(req: IncomingMessage, res: ServerResponse): boolean {
+function admit(req: IncomingMessage, res: ServerResponse, tailnet: boolean): boolean {
 	const h = req.headers;
+	delete h['x-peckhamr-via'];
 	const given = Buffer.from(one(h['x-origin-auth']));
 	const fromEdge =
 		originSecret.length > 0 && given.length === originSecret.length && timingSafeEqual(given, originSecret);
 	delete h['x-origin-auth'];
-	if (!fromEdge) {
+	if (fromEdge && !tailnet) h['x-peckhamr-via'] = 'edge';
+	else {
 		if (h['cf-ray']) {
 			// Through Cloudflare but not via the edge Worker: send people to the real site.
 			res.statusCode = 308;
@@ -76,24 +80,31 @@ function admit(req: IncomingMessage, res: ServerResponse): boolean {
 		h['x-peckhamr-client-ip'] =
 			one(h['x-forwarded-for']).split(',')[0].trim() || req.socket.remoteAddress || '127.0.0.1';
 		delete h['x-peckhamr-cf'];
+		if (tailnet) h['x-peckhamr-via'] = 'tailnet'; // unlocks the rig's files (src/lib/server/rigFiles.ts)
 	}
 	// Lets the edge Worker tell this site's own errors from Cloudflare's "origin down" pages.
 	res.setHeader('x-peckhamr-origin', '1');
 	return true;
 }
 
-const server = createServer((req, res) => {
-	if (!admit(req, res)) return;
-	handler(req, res, () => {
-		res.statusCode = 404;
-		res.end('Not found');
+const serve = (tailnet: boolean) =>
+	createServer((req, res) => {
+		if (!admit(req, res, tailnet)) return;
+		handler(req, res, () => {
+			res.statusCode = 404;
+			res.end('Not found');
+		});
 	});
-});
+const server = serve(false);
+const tailnetPort = Number(process.env.TAILNET_PORT || 0);
+const tailnetServer = tailnetPort ? serve(true) : null;
+tailnetServer?.listen(tailnetPort, '127.0.0.1', () => log(`listening on http://127.0.0.1:${tailnetPort} for Tailscale`));
 server.listen(port, host, () => log(`listening on http://${host}:${port}, data in ${dataDir()}`));
 
 async function shutdown(signal: string) {
 	log(`${signal}: shutting down`);
 	server.close();
+	tailnetServer?.close();
 	const waited = await closePlatform();
 	if (waited) log(`waited for ${waited} background task(s)`);
 	process.exit(0);

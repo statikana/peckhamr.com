@@ -10,7 +10,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs';
-import { open, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { open, readFile, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -211,6 +211,12 @@ export class FsBucket {
 				custom_metadata TEXT,
 				created INTEGER NOT NULL
 			);`);
+	}
+
+	/** Size and free space of the disk underneath. */
+	async capacity(): Promise<{ total: number; free: number }> {
+		const fs = await statfs(this.root);
+		return { total: fs.blocks * fs.bsize, free: fs.bavail * fs.bsize };
 	}
 
 	/** Where an object's bytes live. */

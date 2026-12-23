@@ -416,3 +416,12 @@ test('mimeFor keeps a real type and guesses from the name for generic ones', asy
 	assert.equal(mimeFor('', 'paper.zip'), 'application/zip');
 	assert.equal(mimeFor('', 'blob'), 'application/octet-stream');
 });
+
+test('uploads through a link stop when the disk is down to its reserve, counting ones in progress', async () => {
+	const { db, bucket, key } = await setup();
+	const GB = 1024 ** 3;
+	bucket.capacity = async () => ({ total: 100 * GB, free: 5 * GB + 15 * MB });
+	await startUpload(db, bucket, await key(), { name: 'a.bin', size: 9 * MB, mime: '', uploader: '' }, NOW);
+	await rejects(startUpload(db, bucket, await key(), { name: 'b.bin', size: 9 * MB, mime: '', uploader: '' }, NOW), 507);
+	await startUpload(db, bucket, await key(), { name: 'c.bin', size: 5 * MB, mime: '', uploader: '' }, NOW);
+});

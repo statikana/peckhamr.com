@@ -50,8 +50,12 @@ export async function streamR2File(
 		'Accept-Ranges': 'bytes',
 		'Cache-Control': 'private, max-age=300',
 		ETag: obj.httpEtag,
+		'X-Content-Type-Options': 'nosniff',
 		...API_CORS_HEADERS
 	});
+	// Anyone with an upload link picks a file's name and type, so an HTML or SVG file must not run
+	// as a page of this site. (PDFs are left alone: Chrome's viewer doesn't work in a sandbox.)
+	if (!/^application\/pdf\b/i.test(headers.get('Content-Type') ?? '')) headers.set('Content-Security-Policy', 'sandbox');
 
 	if (range) {
 		headers.set('Content-Range', `bytes ${range.offset}-${range.end}/${totalSize}`);
