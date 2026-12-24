@@ -1,3 +1,4 @@
+import { signInPlayer } from '../../../../lib/server/players.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import {
 	botDelayMs,
@@ -21,7 +22,6 @@ import {
 	jsonResponse,
 	listUserActiveLobbies,
 	saveLobby,
-	upsertUserAndCreateSession
 } from '../../../../lib/magic/db.ts';
 import {
 	applyGameAction,
@@ -245,7 +245,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				400
 			);
 		}
-		const created = await upsertUserAndCreateSession(platform, {
+		const created = await signInPlayer(platform, {
 			provider: 'guest',
 			providerId: `${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
 			email: '',

@@ -1,21 +1,11 @@
 import { resolveScryfallImageLinks } from './cardImages.ts';
-import {
-	createGuestUserAndSession,
-	createSession,
-	deleteSession as deleteAuthSession,
-	ensureOwnerSeed,
-	extractSessionToken as extractUnifiedSessionToken,
-	resolveAuth,
-	upsertOAuthIdentity,
-	type AuthUser
-} from '../server/auth.ts';
-import { getAuthDb, getEnvVar as getServerEnvVar, getMagicDb } from '../server/cf.ts';
+import { getEnvVar as getServerEnvVar, getMagicDb } from '../server/cf.ts';
+import { playerOf } from '../server/players.ts';
 import {
 	DEFAULT_LOBBY_RULES,
 	type MagicChatMessage,
 	type MagicDeck,
 	type MagicLobby,
-	type MagicUser,
 	type LobbyRulesConfig,
 	type LobbySeat,
 	type GameState
@@ -47,9 +37,7 @@ export function getD1(platform: App.Platform | undefined): D1Database | undefine
 	return getMagicDb(platform);
 }
 
-export function getMagicAuthDb(platform: App.Platform | undefined): D1Database | undefined {
-	return getAuthDb(platform) || getMagicDb(platform);
-}
+export const getAuthenticatedUser = playerOf;
 
 export function getEnvVar(platform: App.Platform | undefined, key: string): string {
 	return getServerEnvVar(platform, key);
@@ -57,165 +45,10 @@ export function getEnvVar(platform: App.Platform | undefined, key: string): stri
 
 // In-memory fallback store if D1 is not bound in a bare Node/Vite test environment
 const memoryStore = {
-	users: new Map<string, MagicUser>(),
-	sessions: new Map<string, { token: string; userId: string; expiresAt: number; createdAt: number }>(),
 	decks: new Map<string, MagicDeck>(),
 	lobbies: new Map<string, MagicLobby>(),
 	chats: new Map<string, MagicChatMessage[]>()
 };
-
-export function extractSessionToken(request: Request): string | null {
-	const tok = extractUnifiedSessionToken(request);
-	return tok || null;
-}
-
-function authUserToMagicUser(u: AuthUser): MagicUser {
-	const provider: MagicUser['provider'] =
-		u.provider === 'google' || u.provider === 'github' || u.provider === 'guest'
-			? u.provider
-			: 'dev';
-	return {
-		id: u.id,
-		provider,
-		providerId: u.id,
-		email: u.email,
-		username: u.username,
-		avatarUrl: u.avatarUrl,
-		isGuest: u.role === 'guest' || provider === 'guest',
-		stats: u.stats,
-		createdAt: u.createdAt,
-		lastLoginAt: u.lastLoginAt
-	};
-}
-
-export async function getAuthenticatedUser(
-	request: Request,
-	platform: App.Platform | undefined
-): Promise<MagicUser | null> {
-	const authDb = getMagicAuthDb(platform);
-	if (authDb) {
-		const effectivePlatform = getAuthDb(platform)
-			? platform
-			: ({ ...(platform || {}), env: { ...((platform?.env as unknown as Record<string, unknown>) || {}), AUTH_DB: authDb } } as unknown as App.Platform);
-		const ctx = await resolveAuth(request, effectivePlatform);
-		if (!ctx) return null;
-		return authUserToMagicUser(ctx.user);
-	}
-
-	const token = extractSessionToken(request);
-	if (!token) return null;
-	const memSession = memoryStore.sessions.get(token);
-	if (!memSession || memSession.expiresAt < Date.now()) return null;
-	return memoryStore.users.get(memSession.userId) || null;
-}
-
-export async function upsertUserAndCreateSession(
-	platform: App.Platform | undefined,
-	params: {
-		provider: 'google' | 'github' | 'guest' | 'dev';
-		providerId: string;
-		email: string;
-		username: string;
-		avatarUrl: string;
-	},
-	userAgent = ''
-): Promise<{ user: MagicUser; token: string }> {
-	const authDb = getMagicAuthDb(platform);
-	const now = Date.now();
-
-	if (authDb) {
-		await ensureOwnerSeed(authDb);
-		if (params.provider === 'google' || params.provider === 'github') {
-			const res = await upsertOAuthIdentity(authDb, {
-				provider: params.provider,
-				providerId: params.providerId,
-				email: params.email,
-				username: params.username,
-				avatarUrl: params.avatarUrl,
-				userAgent
-			});
-			return { user: authUserToMagicUser(res.user), token: res.token };
-		}
-
-		if (params.provider === 'guest') {
-			const res = await createGuestUserAndSession(authDb, params.username, userAgent);
-			return { user: authUserToMagicUser(res.user), token: res.token };
-		}
-
-		// Dev/test login stored cleanly in AUTH_DB
-		const slug = params.providerId.replace(/[^a-zA-Z0-9_-]/g, '') || 'dev';
-		const userId = `usr_dev_${slug}`;
-		await authDb
-			.prepare(
-				`INSERT INTO users (id, role, username, primary_email, avatar_url, stats_json, created_at, last_login_at)
-				 VALUES (?, 'user', ?, ?, ?, '{"gamesPlayed":0,"wins":0}', ?, ?)
-				 ON CONFLICT(id) DO UPDATE SET
-				   username = excluded.username,
-				   primary_email = excluded.primary_email,
-				   avatar_url = excluded.avatar_url,
-				   last_login_at = excluded.last_login_at`
-			)
-			.bind(userId, params.username, params.email, params.avatarUrl, now, now)
-			.run();
-		const { token } = await createSession(authDb, userId, 'Dev Login', userAgent);
-		return {
-			user: {
-				id: userId,
-				provider: 'dev',
-				providerId: params.providerId,
-				email: params.email,
-				username: params.username,
-				avatarUrl: params.avatarUrl,
-				isGuest: false,
-				stats: { gamesPlayed: 0, wins: 0 },
-				createdAt: now,
-				lastLoginAt: now
-			},
-			token
-		};
-	}
-
-	const userId = `usr_${params.provider}_${params.providerId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-	const token = `pks_${now}_${Math.random().toString(36).slice(2, 12)}`;
-	const expiresAt = now + 1000 * 60 * 60 * 24 * 30;
-	const existingMem = memoryStore.users.get(userId);
-	const user: MagicUser = existingMem
-		? {
-				...existingMem,
-				username: params.username,
-				email: params.email,
-				avatarUrl: params.avatarUrl,
-				isGuest: params.provider === 'guest',
-				lastLoginAt: now
-			}
-		: {
-				id: userId,
-				provider: params.provider,
-				providerId: params.providerId,
-				email: params.email,
-				username: params.username,
-				avatarUrl: params.avatarUrl,
-				isGuest: params.provider === 'guest',
-				stats: { gamesPlayed: 0, wins: 0 },
-				createdAt: now,
-				lastLoginAt: now
-			};
-	memoryStore.users.set(userId, user);
-	memoryStore.sessions.set(token, { token, userId, expiresAt, createdAt: now });
-	return { user, token };
-}
-
-export async function deleteSession(
-	platform: App.Platform | undefined,
-	token: string
-): Promise<void> {
-	const authDb = getMagicAuthDb(platform);
-	if (authDb) {
-		await deleteAuthSession(authDb, token);
-	} else {
-		memoryStore.sessions.delete(token);
-	}
-}
 
 function mapRowToDeck(row: Record<string, any>): MagicDeck {
 	let commanders = [];

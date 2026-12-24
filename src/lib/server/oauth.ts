@@ -1,4 +1,3 @@
-import { upsertUserAndCreateSession } from '../magic/db.ts';
 import {
 	buildSessionCookies,
 	getEnvVar,
@@ -8,6 +7,7 @@ import {
 	sanitizeNextPath,
 	timingSafeEqualStr
 } from './cf.ts';
+import { signInPlayer } from './players.ts';
 import { grantMetricsAccess, isMetricsEmailAllowed } from './metrics.ts';
 
 export type OAuthProvider = 'google' | 'github';
@@ -187,7 +187,7 @@ export async function handleOAuthCallback(
 				picture?: string;
 			};
 
-			const res = await upsertUserAndCreateSession(
+			const res = await signInPlayer(
 				platform,
 				{
 					provider: 'google',
@@ -278,7 +278,7 @@ export async function handleOAuthCallback(
 				}
 			}
 
-			const res = await upsertUserAndCreateSession(
+			const res = await signInPlayer(
 				platform,
 				{
 					provider: 'github',

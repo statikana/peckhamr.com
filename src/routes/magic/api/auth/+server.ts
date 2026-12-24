@@ -1,151 +1,58 @@
+/** Signing in for Magic: Google and GitHub through the site's own OAuth, or a name as a guest. */
 import type { RequestHandler } from '@sveltejs/kit';
-import {
-	CORS_HEADERS,
-	deleteSession,
-	extractSessionToken,
-	getAuthenticatedUser,
-	getEnvVar,
-	jsonResponse,
-	upsertUserAndCreateSession
-} from '../../../../lib/magic/db.ts';
 import { isLocalDevHost } from '../../../../lib/apps.ts';
-import { buildSessionCookies, clearSessionCookies } from '../../../../lib/server/cf.ts';
+import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, getEnvVar } from '../../../../lib/server/cf.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../../lib/server/oauth.ts';
+import { playerOf, signInPlayer, signOut, type SignIn } from '../../../../lib/server/players.ts';
 
 export const trailingSlash = 'ignore';
 
-export const OPTIONS: RequestHandler = async () => {
-	return new Response(null, { status: 204, headers: CORS_HEADERS });
-};
+function answer(data: unknown, status = 200, cookies: string[] = []): Response {
+	const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...API_CORS_HEADERS });
+	for (const c of cookies) headers.append('Set-Cookie', c);
+	return new Response(JSON.stringify(data), { status, headers });
+}
+
+export const OPTIONS: RequestHandler = async () => new Response(null, { status: 204, headers: API_CORS_HEADERS });
 
 export const GET: RequestHandler = async ({ url, request, platform }) => {
 	const action = url.searchParams.get('action') || 'me';
-	const googleClientId = getEnvVar(platform, 'GOOGLE_CLIENT_ID');
-	const githubClientId = getEnvVar(platform, 'GITHUB_CLIENT_ID');
-
 	if (action === 'me') {
-		const user = await getAuthenticatedUser(request, platform);
-		return jsonResponse({
-			ok: true,
-			user,
-			oauthConfigured: {
-				google: Boolean(googleClientId),
-				github: Boolean(githubClientId)
-			}
-		});
+		const has = (key: string) => Boolean(getEnvVar(platform, key));
+		return answer({ ok: true, user: await playerOf(request, platform), oauthConfigured: { google: has('GOOGLE_CLIENT_ID'), github: has('GITHUB_CLIENT_ID') } });
 	}
-
-	if (action === 'login') {
-		return handleOAuthLogin(url, request, platform, '/magic');
-	}
-
+	if (action === 'login') return handleOAuthLogin(url, request, platform, '/magic');
 	if (action === 'callback') {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
-		return handleOAuthCallback(url, request, platform, {
-			provider,
-			redirectUri: `${url.origin}/magic/api/auth?action=callback&provider=${provider}`,
-			defaultNext: '/magic'
-		});
+		return handleOAuthCallback(url, request, platform, { provider, redirectUri: `${url.origin}/magic/api/auth?action=callback&provider=${provider}`, defaultNext: '/magic' });
 	}
-
-	return jsonResponse({ ok: false, error: `Unknown auth action: ${action}` }, 400);
+	return answer({ ok: false, error: `Unknown auth action: ${action}` }, 400);
 };
 
 export const POST: RequestHandler = async ({ request, url, platform }) => {
-	const body = (await request.json()) as Record<string, any>;
-	const action = String(body.action || '');
-	const ua = request.headers.get('user-agent') || '';
+	const body = (await request.json()) as Record<string, unknown>;
+	const s = (key: string) => String(body[key] || '').trim();
+	const signIn = async (who: SignIn) => {
+		const { user, token } = await signInPlayer(platform, who, request.headers.get('user-agent') || '');
+		return answer({ ok: true, user, token }, 200, buildSessionCookies(token, request));
+	};
 
-	if (action === 'guest_login') {
-		const username = String(body.username || '').trim().slice(0, 32);
-		if (!username) {
-			return jsonResponse(
-				{ ok: false, error: 'Please enter a display name to continue as a guest.' },
-				400
-			);
-		}
-		const providerId = String(
-			body.guestId ||
-				`${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
-		);
-		const { user, token } = await upsertUserAndCreateSession(
-			platform,
-			{
-				provider: 'guest',
-				providerId,
-				email: '',
-				username,
-				avatarUrl: ''
-			},
-			ua
-		);
-
-		const headers = new Headers({
-			'Content-Type': 'application/json',
-			'Cache-Control': 'no-store',
-			...CORS_HEADERS
-		});
-		for (const c of buildSessionCookies(token, request)) {
-			headers.append('Set-Cookie', c);
-		}
-		return new Response(JSON.stringify({ ok: true, user, token }), { status: 200, headers });
+	if (body.action === 'guest_login') {
+		const username = s('username').slice(0, 32);
+		if (!username) return answer({ ok: false, error: 'Please enter a display name to continue as a guest.' }, 400);
+		return signIn({ provider: 'guest', providerId: '', email: '', username, avatarUrl: '' });
 	}
-
-	if (action === 'dev_login') {
-		// Dev logins mint real sessions for arbitrary Google/GitHub IDs and emails,
-		// which would let anyone claim the owner account. Local dev hosts only.
-		if (!isLocalDevHost(url.host)) {
-			return jsonResponse({ ok: false, error: 'Dev login is only available on localhost.' }, 403);
-		}
-		const provider =
-			body.provider === 'google' || body.provider === 'github' ? body.provider : 'dev';
-		const username = String(body.username || 'Jace Beleren').trim().slice(0, 32);
-		const email = String(
-			body.email || `${username.toLowerCase().replace(/[^a-z0-9]/g, '.')}@planeswalker.mtg`
-		);
-		const providerId = String(
-			body.providerId || username.toLowerCase().replace(/[^a-z0-9]/g, '_')
-		);
-		const avatarUrl = String(body.avatarUrl || '');
-
-		const { user, token } = await upsertUserAndCreateSession(
-			platform,
-			{
-				provider,
-				providerId,
-				email,
-				username,
-				avatarUrl
-			},
-			ua
-		);
-
-		const headers = new Headers({
-			'Content-Type': 'application/json',
-			'Cache-Control': 'no-store',
-			...CORS_HEADERS
-		});
-		for (const c of buildSessionCookies(token, request)) {
-			headers.append('Set-Cookie', c);
-		}
-		return new Response(JSON.stringify({ ok: true, user, token }), { status: 200, headers });
+	if (body.action === 'dev_login') {
+		// Mints real sessions for any id and email, the owner's too. Local dev hosts only.
+		if (!isLocalDevHost(url.host)) return answer({ ok: false, error: 'Dev login is only available on localhost.' }, 403);
+		const provider = body.provider === 'google' || body.provider === 'github' ? body.provider : 'dev';
+		const username = (s('username') || 'Jace Beleren').slice(0, 32);
+		const slug = (gap: string) => username.toLowerCase().replace(/[^a-z0-9]/g, gap);
+		return signIn({ provider, username, email: s('email') || `${slug('.')}@planeswalker.mtg`, providerId: s('providerId') || slug('_'), avatarUrl: s('avatarUrl') });
 	}
-
-	if (action === 'logout') {
-		const token = extractSessionToken(request);
-		if (token) {
-			await deleteSession(platform, token);
-		}
-		const headers = new Headers({
-			'Content-Type': 'application/json',
-			'Cache-Control': 'no-store',
-			...CORS_HEADERS
-		});
-		for (const c of clearSessionCookies(request)) {
-			headers.append('Set-Cookie', c);
-		}
-		return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+	if (body.action === 'logout') {
+		await signOut(request, platform);
+		return answer({ ok: true }, 200, clearSessionCookies(request));
 	}
-
-	return jsonResponse({ ok: false, error: `Unknown auth POST action: ${action}` }, 400);
+	return answer({ ok: false, error: `Unknown auth POST action: ${body.action}` }, 400);
 };

@@ -11,6 +11,8 @@
  * port on localhost for `tailscale serve` alone: whatever arrives there came over Tailscale, and
  * only such requests may open the rig's files.
  *
+ * MAGIC_URL and MAGIC_PROXY_SECRET: where Magic's own service listens (magic.ts here).
+ *
  * Who may connect: requests through Cloudflare (they carry cf-ray) must come from the edge
  * Worker (ops/edge), which proves itself with X-Origin-Auth = ORIGIN_SECRET and passes the
  * visitor's host, IP and Cloudflare geo data along. Anything else through Cloudflare, e.g.
@@ -19,11 +21,14 @@
  * Run adapter-node with HOST_HEADER=x-peckhamr-host and ADDRESS_HEADER=x-peckhamr-client-ip.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { checkAlerts } from '../../src/lib/server/alerts.ts';
 import { runMaintenance } from '../../src/lib/server/maintenance.ts';
+import { playerOf } from '../../src/lib/server/players.ts';
 import { cosmoRoot, dataDir, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status.ts';
+import { forMagic, magicProxy } from './magic.ts';
 
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
 
@@ -89,43 +94,54 @@ const originSecret = Buffer.from(process.env.ORIGIN_SECRET || '');
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || 'https://peckhamr.com';
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || '';
 
-/** Decide whether to serve a request, and set the headers adapter-node reads it by. */
-function admit(req: IncomingMessage, res: ServerResponse, tailnet: boolean): boolean {
+// Magic runs beside the site. Without MAGIC_URL (local dev, usually) /magic isn't there.
+const magic = process.env.MAGIC_URL
+	? magicProxy(process.env.MAGIC_URL, process.env.MAGIC_PROXY_SECRET || '', (req) => playerOf(req, { env: { AUTH_DB: getDb('auth') } } as unknown as App.Platform))
+	: null;
+
+/**
+ * Decides whether to serve a request, and sets the headers adapter-node reads it by. False: it came
+ * through Cloudflare but not via the edge Worker.
+ */
+function admit(req: IncomingMessage, tailnet: boolean): boolean {
 	const h = req.headers;
 	delete h['x-peckhamr-via'];
 	const given = Buffer.from(one(h['x-origin-auth']));
-	const fromEdge =
-		originSecret.length > 0 && given.length === originSecret.length && timingSafeEqual(given, originSecret);
+	const fromEdge = originSecret.length > 0 && given.length === originSecret.length && timingSafeEqual(given, originSecret);
 	delete h['x-origin-auth'];
 	if (fromEdge && !tailnet) h['x-peckhamr-via'] = 'edge';
 	else {
-		if (h['cf-ray']) {
-			// Through Cloudflare but not via the edge Worker: send people to the real site.
-			res.statusCode = 308;
-			res.setHeader('Location', new URL(req.url || '/', PUBLIC_ORIGIN).href);
-			res.end();
-			return false;
-		}
+		if (h['cf-ray']) return false;
 		// Local or tailnet: trust nothing a client could set; use the connection itself.
 		h['x-peckhamr-host'] = one(h['x-forwarded-host']) || one(h.host);
-		h['x-peckhamr-client-ip'] =
-			one(h['x-forwarded-for']).split(',')[0].trim() || req.socket.remoteAddress || '127.0.0.1';
+		h['x-peckhamr-client-ip'] = one(h['x-forwarded-for']).split(',')[0].trim() || req.socket.remoteAddress || '127.0.0.1';
 		delete h['x-peckhamr-cf'];
 		if (tailnet) h['x-peckhamr-via'] = 'tailnet'; // unlocks the rig's files (src/lib/server/rigFiles.ts)
 	}
-	// Lets the edge Worker tell this site's own errors from Cloudflare's "origin down" pages.
-	res.setHeader('x-peckhamr-origin', '1');
 	return true;
 }
 
-const serve = (tailnet: boolean) =>
-	createServer((req, res) => {
-		if (!admit(req, res, tailnet)) return;
+const serve = (tailnet: boolean) => {
+	const http = createServer((req, res) => {
+		if (!admit(req, tailnet)) {
+			// Send people to the real site.
+			res.writeHead(308, { Location: new URL(req.url || '/', PUBLIC_ORIGIN).href });
+			return void res.end();
+		}
+		// Lets the edge Worker tell this site's own errors from Cloudflare's "origin down" pages.
+		res.setHeader('x-peckhamr-origin', '1');
+		if (magic && forMagic(req.url)) return void magic.request(req, res);
 		handler(req, res, () => {
 			res.statusCode = 404;
 			res.end('Not found');
 		});
 	});
+	http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+		if (!magic || !forMagic(req.url) || !admit(req, tailnet)) return void socket.destroy();
+		void magic.upgrade(req, socket, head, one(req.headers['x-peckhamr-host']));
+	});
+	return http;
+};
 const server = serve(false);
 const tailnetPort = Number(process.env.TAILNET_PORT || 0);
 const tailnetServer = tailnetPort ? serve(true) : null;
