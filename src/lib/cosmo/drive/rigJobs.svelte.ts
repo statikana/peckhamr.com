@@ -52,7 +52,7 @@ export class RigJobs {
 					if (j.save_error) throw new Error(j.save_error);
 					return { text: j.text, savedId: j.saved_file_id };
 				}
-				say(j.progress ? `${j.progress.what.toLowerCase() || 'working'}, ${j.progress.pct}%` : d.pc_online ? 'waiting its turn' : 'waiting for the rig');
+				say(j.progress ? `${j.progress.what.toLowerCase() || 'working'}, ${j.progress.pct}%` : d.rig_online ? 'waiting its turn' : 'waiting for the rig');
 			}
 		} finally {
 			this.running = this.running.filter((j) => j.id !== id);

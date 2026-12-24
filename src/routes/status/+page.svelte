@@ -159,10 +159,6 @@
 						<span><i class="dot" class:ok={st.runner?.online} class:bad={st.runner && !st.runner.online}></i>Rig runner{st.runner ? ` (${st.runner.name})` : ''}</span>
 						<span class="muted">{st.runner ? ago(st.runner.last_seen, st.now) : 'never seen'}</span>
 					</li>
-					<li>
-						<span><i class="dot" class:ok={st.laptop?.online}></i>Laptop (Auto Suite)</span>
-						<span class="muted">{st.laptop ? ago(st.laptop.last_seen, st.now) : 'never seen'}</span>
-					</li>
 				</ul>
 				<h3>Studio jobs</h3>
 				<p>{st.jobs.queued} queued, {st.jobs.running} running</p>

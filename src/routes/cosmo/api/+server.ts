@@ -5,13 +5,14 @@ import { zipStream } from '../../../lib/server/node/zipStream.ts';
 import { disposition } from '../../../lib/server/rigFiles.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { isRunner, requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
+import { noteJobDone } from '../../../lib/server/noteJobs.ts';
 import { isRunning, runnerAction } from '../../../lib/server/runnerApi.ts';
-import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
+import { readClipboard, waitForClipboard, writeClipboard } from '../../../lib/server/clipboard.ts';
 import { driveRoom } from '../../../lib/server/driveRoom.ts';
 import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from '../../../lib/server/ownerUploads.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
-import { pageJob, queueJob, saveJobResult } from '../../../lib/server/studioApi.ts';
+import { pageJob, queueJob } from '../../../lib/server/studioApi.ts';
 import { cancelJob, cleanRunnerName, runnerOnline, storeOutput } from '../../../lib/server/runnerQueue.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
@@ -34,6 +35,7 @@ import {
 	getCosmoTree,
 	getDriveDb,
 	getEnvVar,
+	getNotesDb,
 	jsonResponse,
 	randomHex,
 	sha256Hex
@@ -41,48 +43,12 @@ import {
 
 export const trailingSlash = 'ignore';
 
-
-const HEARTBEAT_WRITE_MS = 20_000;
-
-async function getDeviceState(db: D1Database): Promise<Record<string, string>> {
-	const { results } = await db
-		.prepare('SELECT key, value, updated_at FROM device_state')
-		.all<{ key: string; value: string; updated_at: number }>();
-	const map: Record<string, string> = {};
-	for (const r of results || []) {
-		map[r.key] = r.value;
-		map[`${r.key}_updated_at`] = String(r.updated_at || 0);
-	}
-	return map;
-}
-
-async function setDeviceKey(db: D1Database, key: string, value: string, now: number): Promise<void> {
-	await db
-		.prepare(
-			`INSERT INTO device_state (key, value, updated_at) VALUES (?, ?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-		)
-		.bind(key, value, now)
-		.run();
-}
-
-function buildDeviceSummary(dev: Record<string, string>, now: number, includeClipboard: boolean) {
-	const lastHb = Number(dev.last_heartbeat || 0);
-	const base = {
-		online: now - lastHb < 45_000,
-		last_heartbeat: lastHb,
-		tunnel_url: dev.tunnel_url || '',
-		gpu_status: dev.gpu_status || 'RTX A2000 8GB',
-		hostname: dev.hostname || 'ryan-nixos'
-	};
-	if (!includeClipboard) return base;
-	return {
-		...base,
-		shared_clipboard: dev.shared_clipboard || '',
-		clipboard_source: dev.clipboard_source || '',
-		clipboard_updated_at: Number(dev.shared_clipboard_updated_at || 0)
-	};
-}
+/** Finished class notes go on to the vault. */
+const afterJob = (platform: App.Platform | undefined, drive: D1Database) => async (id: string) => {
+	const notes = getNotesDb(platform);
+	const bucket = getDriveBucket(platform);
+	if (notes && bucket) await noteJobDone({ drive, notes }, bucket, id, Date.now()).catch((err) => console.error('note job', id, err));
+};
 
 function sanitizeName(raw: string, fallback = 'Untitled'): string {
 	const clean = raw
@@ -189,18 +155,11 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
 	}
 
-	const action = canonicalAction(url.searchParams.get('action') || 'list');
+	const action = url.searchParams.get('action') || 'list';
 	const now = Date.now();
 
-	// ---- Public PC availability check (used by /studio status pill) ----
-	// The PC's direct tunnel address is only for the owner: GPU jobs are owner-only.
-	if (action === 'device_status' || action === 'state') {
-		const dev = await getDeviceState(db);
-		const device = buildDeviceSummary(dev, now, false);
-		const auth = await resolveAuth(request, platform).catch(() => null);
-		if (!auth?.isOwner) device.tunnel_url = '';
-		return jsonResponse({ ok: true, now, device, rig: { online: await runnerOnline(db, 'studio', now) } });
-	}
+	// ---- Is the rig taking Studio's jobs? (public: Studio shows it) ----
+	if (action === 'device_status') return jsonResponse({ ok: true, now, rig: { online: await runnerOnline(db, 'studio', now) } });
 
 	// ---- Public Studio GPU job poll & download (scoped by unguessable job ID) ----
 	if (action === 'studio_job') {
@@ -306,12 +265,10 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return jsonResponse({ ok: true, files: res.results || [] });
 	}
 
-	if (action === 'studio_pending') {
-		const res = await db
-			// Signed jobs (tex) belong to the rig runner, not this poller.
-			.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' AND ticket = '' ORDER BY created_at ASC LIMIT 10")
-			.all();
-		return jsonResponse({ ok: true, jobs: res.results || [] });
+	// The clipboard shared between devices. With &since=<updated_at> the answer waits for news, up to 50 s.
+	if (action === 'clipboard') {
+		const since = Number(url.searchParams.get('since') || 0);
+		return jsonResponse({ ok: true, ...(since ? await waitForClipboard(db, since, request.signal) : await readClipboard(db)) });
 	}
 
 	// Default action: 'list' (My Drive, Recent, Starred, Trash, or Search)
@@ -427,7 +384,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		files = fiRes.results || [];
 	}
 
-	const [allFoldersRes, activeShareByTarget, statsRow, trashRow, dev] = await Promise.all([
+	const [allFoldersRes, activeShareByTarget, statsRow, trashRow, clipboard] = await Promise.all([
 		db
 			.prepare(
 				'SELECT id, parent_id, name, color FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 ORDER BY LOWER(name) ASC'
@@ -445,7 +402,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			.prepare('SELECT COUNT(*) AS cnt FROM drive_files WHERE owner_id = ? AND trashed_at > 0')
 			.bind(ownerId)
 			.first<{ cnt: number }>(),
-		getDeviceState(db)
+		readClipboard(db)
 	]);
 
 	// What each folder holds (direct children; subfolders count as items). Not for the trash view.
@@ -479,7 +436,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			trash_count: Number(trashRow?.cnt || 0),
 			quota_bytes: Number(statsRow?.used_bytes || 0) + (storageBucket ? await driveRoom(storageBucket) : 0) // what the drive can grow to
 		},
-		device: buildDeviceSummary(dev, now, true)
+		clipboard
 	});
 };
 
@@ -513,7 +470,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 	// The rig runner's own token opens its job calls and nothing else.
 	if (await isRunner(request, platform)) {
 		const body = contentType.includes('application/json') ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
-		return (await runnerAction(db, getDriveBucket(platform), String(body.action || ''), body, now)) ?? jsonResponse({ ok: false, error: 'This key only runs jobs' }, 403);
+		return (await runnerAction(db, getDriveBucket(platform), String(body.action || ''), body, now, afterJob(platform, db))) ?? jsonResponse({ ok: false, error: 'This key only runs jobs' }, 403);
 	}
 
 	// ============ ALL PRIVATE DRIVE MUTATIONS REQUIRE OWNER AUTH ============
@@ -529,15 +486,15 @@ const post: RequestHandler = async ({ request, platform }) => {
 		}
 	}
 
-	// Studio PC-GPU job: owner only (the PC's poller runs these files through ffmpeg / Whisper).
-	if (studioHeader(request.headers, 'job') === '1') {
+	// A job from Studio's page.
+	if (request.headers.get('x-studio-job') === '1') {
 		const bucket = getDriveBucket(platform);
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const fname = sanitizeName(decodeURIComponent(request.headers.get('x-filename') || `studio_${now}.bin`));
 		const mime = contentType.split(';')[0].trim() || 'application/octet-stream';
 		let raw: Record<string, unknown> = {};
 		try {
-			raw = JSON.parse(decodeURIComponent(studioHeader(request.headers, 'options') || '{}'));
+			raw = JSON.parse(decodeURIComponent(request.headers.get('x-studio-options') || '{}'));
 		} catch {
 			return jsonResponse({ ok: false, error: 'The settings didn’t arrive in one piece' }, 400);
 		}
@@ -545,7 +502,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 		try {
 			const { op, options } = pageJob(mime, fname, raw);
 			// A file that's in Cosmo already is read from its folder, whatever its size.
-			const cosmoId = (studioHeader(request.headers, 'file') || '').trim();
+			const cosmoId = (request.headers.get('x-studio-file') || '').trim();
 			const inCosmo = cosmoId ? await db.prepare('SELECT r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(cosmoId, ownerId).first<{ r2_key: string }>() : null;
 			const tree = getCosmoTree(platform);
 			if (cosmoId && (!tree || !inCosmo?.r2_key.startsWith(COSMO_KEY))) throw new KeyError('That file isn’t in Cosmo any more', 404);
@@ -564,35 +521,6 @@ const post: RequestHandler = async ({ request, platform }) => {
 		const bucket = getDriveBucket(platform);
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const form = await request.formData();
-
-		// Studio job output upload from the ryan-nixos daemon
-		if (canonicalAction(String(form.get('action') || '')) === 'studio_upload_output') {
-			const jobId = String(form.get('job_id') || '').trim();
-			const outFile = form.get('file');
-			const summaryJson = String(form.get('summary_json') || '{}');
-			if (!jobId || !(outFile instanceof File)) {
-				return jsonResponse({ ok: false, error: 'job_id and file required' }, 400);
-			}
-			const outKey = `studio-jobs/${jobId}/out`;
-			const outBytes = await outFile.arrayBuffer();
-			await bucket.put(outKey, outBytes, {
-				httpMetadata: { contentType: outFile.type || 'application/octet-stream' }
-			});
-			await db
-				.prepare(
-					`UPDATE studio_jobs
-					 SET output_r2_key = ?, output_filename = ?, output_mime = ?, status = 'converted', summary_json = ?, updated_at = ?
-					 WHERE id = ? AND ticket = ''`
-				)
-				.bind(outKey, outFile.name, outFile.type || 'application/octet-stream', summaryJson, now, jobId)
-				.run();
-			// Studio API jobs that asked to save their result into Drive.
-			const saved = await saveJobResult(db, bucket, jobId, { key: outKey, size: outBytes.byteLength, name: outFile.name, mime: outFile.type }, now).catch((err) => {
-				console.error('studio save failed', err);
-				return null;
-			});
-			return jsonResponse({ ok: true, id: jobId, status: 'converted', saved_file_id: saved?.savedFileId || '' });
-		}
 
 		const files = form.getAll('file').filter((f): f is File => f instanceof File);
 		if (files.length === 0) {
@@ -685,7 +613,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 	}
 
 	const body = (await request.json()) as Record<string, any>;
-	const action = canonicalAction(String(body.action || ''));
+	const action = String(body.action || '');
 
 	// An empty folder id means all of My Drive, which none of these may be aimed at.
 	if (['rename', 'move', 'star', 'trash', 'restore', 'delete_forever'].includes(action) && !String(body.id || '').trim()) {
@@ -715,67 +643,18 @@ const post: RequestHandler = async ({ request, platform }) => {
 		}
 	}
 
-	// ---- Laptop heartbeat + shared clipboard ----
-	if (action === 'heartbeat') {
-		// The laptop sends this every ~9 s. Writing four rows each time was ~37k of the free
-		// 100k rows written/day, so write only values that changed, and refresh last_heartbeat
-		// at most every 20 s (the site calls the PC offline after 45 s).
-		const before = await getDeviceState(db);
-		const wanted: Record<string, string> = {};
-		if (typeof body.tunnel_url === 'string') wanted.tunnel_url = body.tunnel_url;
-		if (typeof body.gpu_status === 'string') wanted.gpu_status = body.gpu_status;
-		if (typeof body.hostname === 'string') wanted.hostname = body.hostname;
-		if (now - Number(before.last_heartbeat || 0) >= HEARTBEAT_WRITE_MS) wanted.last_heartbeat = String(now);
-		for (const [key, value] of Object.entries(wanted)) {
-			if (before[key] !== value) await setDeviceKey(db, key, value, now);
-		}
-
-		const [dev, pendingStudio] = await Promise.all([
-			Promise.resolve(before),
-			// Signed jobs (tex) belong to the rig runner; the old poller must not see them.
-			db.prepare("SELECT * FROM studio_jobs WHERE status = 'queued' AND ticket = '' ORDER BY created_at ASC LIMIT 10").all()
-		]);
-		return jsonResponse({
-			ok: true,
-			now,
-			pending_studio_jobs: pendingStudio.results || [],
-			// Legacy key for the ryan-nixos poller.
-			pending_media_jobs: pendingStudio.results || [],
-			shared_clipboard: dev.shared_clipboard || '',
-			clipboard_source: dev.clipboard_source || '',
-			clipboard_updated_at: Number(dev.shared_clipboard_updated_at || 0)
-		});
-	}
-
 	if (action === 'clipboard') {
-		const text = String(body.text || '');
-		const source = String(body.source || 'web_device').slice(0, 40);
-		await setDeviceKey(db, 'shared_clipboard', text, now);
-		await setDeviceKey(db, 'clipboard_source', source, now);
-		return jsonResponse({ ok: true, shared_clipboard: text, clipboard_source: source, updated_at: now });
+		return jsonResponse({ ok: true, ...(await writeClipboard(db, String(body.text || ''), String(body.source || 'web').slice(0, 40), now)) });
 	}
 
 	// The owner can stand in for the rig runner, to try one out by hand.
-	const job = await runnerAction(db, getDriveBucket(platform), action, body, now);
+	const job = await runnerAction(db, getDriveBucket(platform), action, body, now, afterJob(platform, db));
 	if (job) return job;
 
 	if (action === 'studio_cancel') {
 		return jsonResponse({ ok: true, cancelled: await cancelJob(db, String(body.id || ''), now) });
 	}
 
-	if (action === 'studio_ack') {
-		const id = String(body.id || '').trim();
-		const status = String(body.status || 'error');
-		const summaryJson = typeof body.summary === 'string' ? body.summary : JSON.stringify(body.summary || {});
-		await db
-			// Only old-poller jobs; signed jobs are finished through runner_complete / runner_fail.
-			.prepare("UPDATE studio_jobs SET status = ?, summary_json = ?, updated_at = ? WHERE id = ? AND ticket = ''")
-			.bind(status, summaryJson, now, id)
-			.run();
-		return jsonResponse({ ok: true, id, status });
-	}
-
-	// ---- Folder & File Operations ----
 	if (action === 'set_file_text') {
 		const id = String(body.id || '').trim();
 		const source = ['ocr', 'pdf', 'transcript', 'none'].includes(body.source) ? String(body.source) : 'none';

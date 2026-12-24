@@ -8,7 +8,7 @@
  *   GET  ?job=<id>                 status and progress; transcribe/OCR text comes inline when done
  *   DELETE ?job=<id>               cancel it
  *   GET  ?job=<id>&download=1      the converted file
- *   GET                            usage, rig/laptop status and what the caller may do
+ *   GET                            usage, rig status and what the caller may do
  */
 import type { RequestHandler } from '@sveltejs/kit';
 import { resolveAuth } from '../../../lib/server/auth.ts';
@@ -34,7 +34,6 @@ import {
 export const trailingSlash = 'ignore';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
-const PC_ONLINE_MS = 45_000;
 
 function fail(err: unknown): Response {
 	if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status, NO_STORE);
@@ -62,16 +61,7 @@ async function caller(request: Request, url: URL, platform: App.Platform | undef
 	return { ownerId: auth.user.id, key: null, maxBytes: OWNER_MAX_BYTES };
 }
 
-/** Guitar tabs are the one thing still done by the laptop (Auto Suite). */
-async function pcOnline(db: D1Database, now: number): Promise<boolean> {
-	const row = await db.prepare("SELECT value FROM device_state WHERE key = 'last_heartbeat'").first<{ value: string }>();
-	return now - Number(row?.value || 0) < PC_ONLINE_MS;
-}
-
-/** Is whatever would run this job there? */
-function isOnline(db: D1Database, op: string, options: { guitar_tab?: unknown }, now: number): Promise<boolean> {
-	return options.guitar_tab ? pcOnline(db, now) : runnerOnline(db, op === 'tex' ? 'tex' : 'studio', now);
-}
+const isOnline = (db: D1Database, op: string, now: number) => runnerOnline(db, op === 'tex' ? 'tex' : 'studio', now);
 
 export const GET: RequestHandler = async ({ url, request, platform }) => {
 	try {
@@ -88,7 +78,6 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			return jsonResponse(
 				{
 					ok: true,
-					pc_online: await pcOnline(db, now),
 					runner_online: await runnerOnline(db, 'tex', now),
 					studio_online: await runnerOnline(db, 'studio', now),
 					ops: who.key ? STUDIO_OPS.filter((o) => (o === 'tex' ? who.key!.can_tex : who.key!.can_convert)) : STUDIO_OPS,
@@ -116,8 +105,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			if (job.status !== 'converted' || !job.output_r2_key) throw new KeyError('Not ready yet', 409);
 			return await streamR2File(bucket, job.output_r2_key, job.output_filename || `converted_${job.filename}`, job.output_mime, request, true);
 		}
-		const online = await isOnline(db, job.op, JSON.parse(job.options_json || '{}'), now);
-		return jsonResponse({ ok: true, job: jobView(job, base, keyParam), pc_online: online }, 200, NO_STORE);
+		const online = await isOnline(db, job.op, now);
+		return jsonResponse({ ok: true, job: jobView(job, base, keyParam), rig_online: online }, 200, NO_STORE);
 	} catch (err) {
 		return fail(err);
 	}
@@ -175,14 +164,14 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 		const runnerSecret = getEnvVar(platform, 'RUNNER_SECRET') || getEnvVar(platform, 'RIG_RUNNER_SECRET');
 		const id = await queueJob(db, bucket, { ownerId: who.ownerId, key: who.key, op, name, mime, options, saveFolderId, runnerSecret, cosmoFileId: inCosmo ? fileId : undefined }, body, now);
 		const keyParam = who.key ? `&key=${who.key.token}` : '';
-		const online = await isOnline(db, op, options, now);
+		const online = await isOnline(db, op, now);
 		return jsonResponse(
 			{
 				ok: true,
 				job: { id, status: 'queued', op, save_requested: saveFolderId !== null },
 				status_url: `${url.origin}/studio/api?job=${id}${keyParam}`,
-				pc_online: online,
-				note: online ? 'Queued on the rig. Poll status_url every few seconds.' : options.guitar_tab ? 'Guitar tabs need the laptop, which is offline; the job runs once it’s back.' : 'The rig isn’t taking these jobs right now (it’s off, or a game is streaming); the job runs when it’s back.'
+				rig_online: online,
+				note: online ? 'Queued on the rig. Poll status_url every few seconds.' : 'The rig isn’t taking these jobs right now (it’s off, or a game is streaming); the job runs when it’s back.'
 			},
 			202,
 			NO_STORE

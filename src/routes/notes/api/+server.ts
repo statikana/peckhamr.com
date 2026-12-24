@@ -5,7 +5,7 @@
  *   GET ?action=note&path=            one note
  *   GET ?action=search&q=[&course=]   the best sections
  *   GET ?action=asset&path=           an image a note shows
- * Owner only: the inbox for photos of handwritten notes (uploads).
+ * Owner only: ?action=uploads (photos of pages, and the courses) and ?action=upload&id=[&part=scan].
  */
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -13,15 +13,15 @@ import { Readable } from 'node:stream';
 import type { RequestHandler } from '@sveltejs/kit';
 import { normalizeNotePath } from '../../../lib/notes/organization.ts';
 import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
-import { API_CORS_HEADERS, getDriveBucket, getNotesDb, randomHex } from '../../../lib/server/cf.ts';
+import { API_CORS_HEADERS, getCosmoTree, getDriveBucket, getDriveDb, getEnvVar, getNotesDb } from '../../../lib/server/cf.ts';
+import { KeyError } from '../../../lib/server/driveKeys.ts';
+import { COSMO_KEY } from '../../../lib/server/node/cosmoTree.ts';
+import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/noteJobs.ts';
 import { searchNotes } from '../../../lib/server/notesSearch.ts';
 import { getNotesIndex } from '../../../lib/server/platform.ts';
+import { disposition } from '../../../lib/server/rigFiles.ts';
 
 export const trailingSlash = 'ignore';
-
-function makeUploadId(): string {
-	return `nup_${Date.now()}_${randomHex(4)}`;
-}
 
 function jsonResponse(data: unknown, status = 200, cacheControl = 'no-store'): Response {
 	return new Response(JSON.stringify(data), {
@@ -37,15 +37,6 @@ const tagsOf = (json: unknown): string[] => {
 		return [];
 	}
 };
-
-function base64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
-	const bin = atob(b64);
-	const out = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i++) {
-		out[i] = bin.charCodeAt(i);
-	}
-	return out;
-}
 
 export const OPTIONS: RequestHandler = async () => new Response(null, { status: 204, headers: API_CORS_HEADERS });
 
@@ -99,262 +90,74 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		return new Response(Readable.toWeb(createReadStream(file)) as unknown as ReadableStream, { headers: { ...headers, 'Content-Length': String(st.size) } });
 	}
 
+	const guard = await requireOwner(request, platform);
+	if (!guard.ok) return guard.response;
 	if (action === 'uploads') {
-		const guard = await requireOwner(request, platform);
-		if (!guard.ok) return guard.response;
-		const res = await db
-			.prepare('SELECT * FROM note_uploads ORDER BY created_at DESC LIMIT 30')
-			.all<Record<string, unknown>>();
-		const uploads = (res.results || []).map((r) => ({
-			id: r.id,
-			filename: r.filename,
-			mime_type: r.mime_type,
-			course_hint: r.course_hint,
-			auto_route: r.auto_route,
-			note_text: r.note_text,
-			has_voice: Boolean(r.voice_r2_key),
-			size_bytes: r.size_bytes,
-			status: r.status,
-			routed_to: r.routed_to,
-			badge: r.badge,
-			summary: r.summary,
-			created_at: r.created_at,
-			synced_at: r.synced_at
-		}));
-		return jsonResponse({ ok: true, uploads });
+		return jsonResponse({ ok: true, uploads: await listUploads(db), courses: (await noteCourses(db)).courses });
 	}
-
-	if (action === 'pending_uploads') {
-		const guard = await requireOwner(request, platform);
-		if (!guard.ok) return guard.response;
-		const res = await db
-			.prepare("SELECT * FROM note_uploads WHERE status = 'queued' ORDER BY created_at ASC LIMIT 20")
-			.all<Record<string, unknown>>();
-		const pending = (res.results || []).map((r) => ({
-			id: r.id,
-			filename: r.filename,
-			mime_type: r.mime_type,
-			course_hint: r.course_hint,
-			auto_route: r.auto_route,
-			note_text: r.note_text,
-			has_voice: Boolean(r.voice_r2_key),
-			size_bytes: r.size_bytes,
-			status: r.status,
-			created_at: r.created_at
-		}));
-		return jsonResponse({ ok: true, pending });
-	}
-
-	if (action === 'download_upload') {
-		const guard = await requireOwner(request, platform);
-		if (!guard.ok) return guard.response;
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
-
+	if (action === 'upload') {
 		const id = (url.searchParams.get('id') || '').trim();
-		const part = url.searchParams.get('part') === 'voice' ? 'voice' : 'file';
-		const row = await db
-			.prepare('SELECT * FROM note_uploads WHERE id = ?')
-			.bind(id)
-			.first<{ filename: string; mime_type: string; r2_key: string; voice_r2_key: string }>();
-		if (!row) return jsonResponse({ ok: false, error: 'Note upload not found' }, 404);
-
-		const r2Key = part === 'voice' ? row.voice_r2_key : row.r2_key;
-		if (!r2Key) return jsonResponse({ ok: false, error: 'Requested upload blob not present' }, 404);
-
-		const obj = await bucket.get(r2Key);
-		if (!obj) return jsonResponse({ ok: false, error: 'Blob not found in R2 storage' }, 404);
-
-		const contentType =
-			part === 'voice'
-				? obj.httpMetadata?.contentType || 'audio/webm'
-				: row.mime_type || obj.httpMetadata?.contentType || 'application/octet-stream';
-		const fname = part === 'voice' ? `${id}_voice.webm` : row.filename;
+		const row = await db.prepare('SELECT filename, mime_type FROM note_uploads WHERE id = ?').bind(id).first<{ filename: string; mime_type: string }>();
+		const scan = url.searchParams.get('part') === 'scan';
+		const obj = row && (await getDriveBucket(platform)?.get(`note-uploads/${id}/${scan ? 'scan' : 'file'}`));
+		if (!row || !obj) return jsonResponse({ ok: false, error: 'Photo not found' }, 404);
 		return new Response(obj.body, {
-			status: 200,
-			headers: {
-				'Content-Type': contentType,
-				'Content-Disposition': `inline; filename="${encodeURIComponent(fname)}"`,
-				'Cache-Control': 'private, max-age=3600',
-				...API_CORS_HEADERS
-			}
+			headers: { 'Content-Type': scan ? 'image/jpeg' : row.mime_type, 'Content-Disposition': disposition('inline', row.filename), 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' }
 		});
 	}
 
 	return jsonResponse({ ok: false, error: `Unknown GET action: ${action}` }, 400);
 };
 
-/** The photo inbox. Notes themselves are edited in Obsidian. */
+/**
+ * Making notes (owner only). The notes themselves are edited in Obsidian.
+ *   a form or a raw body                     a photo of a page: read on the rig and filed in the vault
+ *   {action:'file_upload', id, course, date} files a page that was waiting
+ *   {action:'delete_upload', id}
+ *   {action:'lecture', file, course, date}   notes from a recording in Cosmo; answers with a job id
+ */
 export const POST: RequestHandler = async ({ request, platform }) => {
-	const db = getNotesDb(platform);
-	if (!db) return jsonResponse({ ok: false, error: 'NOTES_DB binding not available' }, 500);
 	const guard = await requireOwner(request, platform);
 	if (!guard.ok) return guard.response;
-
+	const notes = getNotesDb(platform);
+	const drive = getDriveDb(platform);
+	const bucket = getDriveBucket(platform);
+	if (!notes || !drive || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
 	const now = Date.now();
-	const contentType = (request.headers.get('content-type') || '').toLowerCase();
-
-	// Support multipart/form-data or raw binary upload directly to Note Upload Inbox (from iOS Shortcuts or /notes UI)
-	if (contentType.includes('multipart/form-data')) {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
-		const form = await request.formData();
-		const file = form.get('file');
-		if (!(file instanceof File)) {
-			return jsonResponse({ ok: false, error: 'Missing file in form data' }, 400);
+	const ownerId = guard.auth.user.id;
+	const runnerSecret = getEnvVar(platform, 'RUNNER_SECRET') || getEnvVar(platform, 'RIG_RUNNER_SECRET');
+	const type = (request.headers.get('content-type') || '').toLowerCase();
+	try {
+		if (!type.includes('application/json')) {
+			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string) => addPhoto({ drive, notes }, bucket, { ownerId, name, mime, bytes, course, hint, runnerSecret }, now);
+			if (type.includes('multipart/form-data')) {
+				const form = await request.formData();
+				const files = form.getAll('file').filter((f): f is File => f instanceof File);
+				if (!files.length) throw new KeyError('Send a photo', 400);
+				const ids: string[] = [];
+				for (const f of files) ids.push(await add(f.name || 'photo.jpg', f.type || 'image/jpeg', await f.arrayBuffer(), String(form.get('course') || ''), String(form.get('hint') || '')));
+				return jsonResponse({ ok: true, ids });
+			}
+			const h = (name: string) => decodeURIComponent(request.headers.get(name) || '');
+			return jsonResponse({ ok: true, ids: [await add(h('x-filename') || 'photo.jpg', type.split(';')[0] || 'image/jpeg', await request.arrayBuffer(), h('x-course'), h('x-note-text'))] });
 		}
-		const voice = form.get('voice');
-		const courseHint = String(form.get('course_hint') || 'auto');
-		const autoRoute = String(form.get('auto_route') ?? '1') === '0' ? 0 : 1;
-		const noteText = String(form.get('note_text') || '');
-		const id = makeUploadId();
-		const filename = file.name || `note_${now}.jpg`;
-		const mimeType = file.type || 'image/jpeg';
-		const r2Key = `note-uploads/${id}/file`;
-
-		const buf = await file.arrayBuffer();
-		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mimeType } });
-
-		let voiceR2Key = '';
-		if (voice instanceof File && voice.size > 0) {
-			voiceR2Key = `note-uploads/${id}/voice`;
-			await bucket.put(voiceR2Key, await voice.arrayBuffer(), {
-				httpMetadata: { contentType: voice.type || 'audio/webm' }
-			});
+		const body = (await request.json()) as Record<string, unknown>;
+		const s = (k: string) => String(body[k] || '').trim();
+		if (body.action === 'file_upload') return jsonResponse({ ok: true, ...(await fileUpload(notes, bucket, s('id'), { course: s('course'), date: s('date') }, now)) });
+		if (body.action === 'delete_upload') {
+			await deleteUpload(notes, bucket, s('id'));
+			return jsonResponse({ ok: true });
 		}
-
-		await db
-			.prepare(
-				`INSERT INTO note_uploads
-				 (id, filename, mime_type, r2_key, voice_r2_key, course_hint, auto_route, note_text, size_bytes, status, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
-			)
-			.bind(id, filename, mimeType, r2Key, voiceR2Key, courseHint, autoRoute, noteText, buf.byteLength, now)
-			.run();
-
-		return jsonResponse({
-			ok: true,
-			id,
-			filename,
-			size_bytes: buf.byteLength,
-			has_voice: Boolean(voiceR2Key),
-			status: 'queued'
-		});
-	}
-
-	if (!contentType.includes('application/json')) {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
-		const rawFname = request.headers.get('x-filename') || `note_${now}.jpg`;
-		const filename = decodeURIComponent(rawFname);
-		const courseHint = request.headers.get('x-course') || 'auto';
-		const autoRoute = request.headers.get('x-auto-route') === '0' ? 0 : 1;
-		const noteText = decodeURIComponent(request.headers.get('x-note-text') || '');
-		const mimeType = contentType.split(';')[0].trim() || 'image/jpeg';
-		const id = makeUploadId();
-		const r2Key = `note-uploads/${id}/file`;
-		const buf = await request.arrayBuffer();
-		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mimeType } });
-
-		await db
-			.prepare(
-				`INSERT INTO note_uploads
-				 (id, filename, mime_type, r2_key, voice_r2_key, course_hint, auto_route, note_text, size_bytes, status, created_at)
-				 VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, 'queued', ?)`
-			)
-			.bind(id, filename, mimeType, r2Key, courseHint, autoRoute, noteText, buf.byteLength, now)
-			.run();
-
-		return jsonResponse({ ok: true, id, filename, size_bytes: buf.byteLength, status: 'queued' });
-	}
-
-	const body = (await request.json()) as Record<string, any>;
-	const action = String(body.action || '');
-
-	if (action === 'upload_note') {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET R2 binding not available' }, 500);
-		const filename = String(body.filename || `note_${now}.jpg`);
-		const mimeType = String(body.mime_type || 'image/jpeg');
-		const courseHint = String(body.course_hint || 'auto');
-		const autoRoute = body.auto_route === false || body.auto_route === 0 ? 0 : 1;
-		const noteText = String(body.note_text || '');
-		let b64 = String(body.data_b64 || '');
-		const commaIdx = b64.indexOf(',');
-		if (b64.startsWith('data:') && commaIdx !== -1) b64 = b64.slice(commaIdx + 1);
-		if (!b64) return jsonResponse({ ok: false, error: 'Missing file data' }, 400);
-
-		const bytes = base64ToUint8Array(b64);
-		const id = makeUploadId();
-		const r2Key = `note-uploads/${id}/file`;
-		await bucket.put(r2Key, bytes, { httpMetadata: { contentType: mimeType } });
-
-		let voiceR2Key = '';
-		let voiceB64 = String(body.voice_b64 || '');
-		if (voiceB64) {
-			const vc = voiceB64.indexOf(',');
-			if (voiceB64.startsWith('data:') && vc !== -1) voiceB64 = voiceB64.slice(vc + 1);
-			const vBytes = base64ToUint8Array(voiceB64);
-			voiceR2Key = `note-uploads/${id}/voice`;
-			await bucket.put(voiceR2Key, vBytes, {
-				httpMetadata: { contentType: String(body.voice_mime || 'audio/webm') }
-			});
+		if (body.action === 'lecture') {
+			const tree = getCosmoTree(platform);
+			const f = await drive.prepare('SELECT name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(s('file'), ownerId).first<{ name: string; mime_type: string; r2_key: string }>();
+			if (!tree || !f?.r2_key.startsWith(COSMO_KEY)) throw new KeyError('That recording isn’t in Cosmo', 404);
+			const from = { path: tree.abs(f.r2_key.slice(COSMO_KEY.length)) };
+			return jsonResponse({ ok: true, id: await queueLecture({ drive, notes }, bucket, { ownerId, name: f.name, mime: f.mime_type, from, course: s('course'), date: s('date'), runnerSecret }, now) });
 		}
-
-		await db
-			.prepare(
-				`INSERT INTO note_uploads
-				 (id, filename, mime_type, r2_key, voice_r2_key, course_hint, auto_route, note_text, size_bytes, status, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
-			)
-			.bind(id, filename, mimeType, r2Key, voiceR2Key, courseHint, autoRoute, noteText, bytes.byteLength, now)
-			.run();
-
-		return jsonResponse({
-			ok: true,
-			id,
-			filename,
-			size_bytes: bytes.byteLength,
-			has_voice: Boolean(voiceR2Key),
-			status: 'queued'
-		});
+		return jsonResponse({ ok: false, error: 'Unknown action. Notes are edited in Obsidian' }, 400);
+	} catch (err) {
+		if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
+		throw err;
 	}
-
-	if (action === 'ack_upload') {
-		const id = String(body.id || '').trim();
-		const status = String(body.status || 'synced').trim();
-		const routedTo = String(body.routed_to || '');
-		const badge = String(body.badge || '');
-		const summary = String(body.summary || '');
-		if (!id) return jsonResponse({ ok: false, error: 'Missing upload id' }, 400);
-		await db
-			.prepare(
-				`UPDATE note_uploads
-				 SET status = ?, synced_at = ?,
-				     routed_to = COALESCE(NULLIF(?, ''), routed_to),
-				     badge = COALESCE(NULLIF(?, ''), badge),
-				     summary = COALESCE(NULLIF(?, ''), summary)
-				 WHERE id = ?`
-			)
-			.bind(status, now, routedTo, badge, summary, id)
-			.run();
-		return jsonResponse({ ok: true, id, status });
-	}
-
-	if (action === 'delete_upload') {
-		const id = String(body.id || '').trim();
-		const row = await db
-			.prepare('SELECT r2_key, voice_r2_key FROM note_uploads WHERE id = ?')
-			.bind(id)
-			.first<{ r2_key: string; voice_r2_key: string }>();
-		const bucket = getDriveBucket(platform);
-		if (bucket && row) {
-			if (row.r2_key) await bucket.delete(row.r2_key).catch(() => {});
-			if (row.voice_r2_key) await bucket.delete(row.voice_r2_key).catch(() => {});
-		}
-		await db.prepare('DELETE FROM note_uploads WHERE id = ?').bind(id).run();
-		return jsonResponse({ ok: true, deleted: id });
-	}
-
-	return jsonResponse({ ok: false, error: `Unknown POST action: ${action}. Notes are edited in Obsidian` }, 400);
 };

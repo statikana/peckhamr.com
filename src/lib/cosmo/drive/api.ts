@@ -27,10 +27,9 @@ export interface DriveFile {
 	match_snippet?: string;
 	text_source?: string;
 }
-export interface DeviceInfo {
-	online: boolean;
-	hostname: string;
-	shared_clipboard?: string;
+export interface SharedClipboard {
+	text: string;
+	updated_at: number;
 }
 export interface Storage {
 	used_bytes: number;

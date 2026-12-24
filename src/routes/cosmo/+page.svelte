@@ -14,7 +14,7 @@
 	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
 	import FolderTree from '../../lib/cosmo/drive/FolderTree.svelte';
 	import SideCards from '../../lib/cosmo/drive/SideCards.svelte';
-	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type DeviceInfo, type DriveFile, type DriveFolder, type Storage } from '../../lib/cosmo/drive/api';
+	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type SharedClipboard, type DriveFile, type DriveFolder, type Storage } from '../../lib/cosmo/drive/api';
 	import { RigJobs, rigOpFor, type RigOp } from '../../lib/cosmo/drive/rigJobs.svelte';
 	import { uploads, type Batch } from '../../lib/cosmo/drive/uploads.svelte';
 	import { TextIndex, toIndexItem } from '../../lib/cosmo/drive/textIndex.svelte';
@@ -120,7 +120,7 @@
 	let folderShared = $state(false);
 	let keys = $state.raw<KeyRow[]>([]);
 	let storage = $state.raw<Storage>({ used_bytes: 0, file_count: 0, trash_count: 0, quota_bytes: 0 });
-	let device = $state.raw<DeviceInfo>({ online: false, hostname: 'ryan-nixos' });
+	let clipboard = $state.raw<SharedClipboard>({ text: '', updated_at: 0 });
 	let loading = $state(false);
 	let loaded = $state(false);
 	let failed = $state('');
@@ -152,7 +152,7 @@
 			crumbs = d.breadcrumbs ?? [];
 			folderShared = !!d.folder_share_token;
 			if (d.storage) storage = d.storage;
-			if (d.device) device = d.device;
+			if (d.clipboard) clipboard = d.clipboard;
 			// Changed, moved or gone since it was opened.
 			if (preview) preview = files.find((f) => f.id === preview!.id) ?? (quiet ? preview : null);
 			loaded = true;
@@ -539,7 +539,7 @@
 						{/if}
 					</nav>
 					{#if place.at === 'rig' && (access.allowed || access.openUntil)}<OutsideSwitch openUntil={access.openUntil} via={access.via} />{/if}
-					<SideCards {storage} {device} {index} {toast} />
+					<SideCards {storage} {clipboard} {index} {toast} />
 				</div>
 			</aside>
 

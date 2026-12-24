@@ -1,8 +1,7 @@
 /**
  * Studio API (/studio/api): convert, transcribe or OCR a file, or compile TeX, through the
  * studio_jobs queue. Jobs are signed for the rig runner (~/statikana/rig-runner), which runs each
- * in a sandbox on the rig. Guitar tabs are the exception: that tool lives in Auto Suite, so those
- * jobs go unsigned to the laptop's bridge (~/Documents/auto/bridge), which needs the laptop on.
+ * in a sandbox on the rig.
  *
  * Callers: the owner (session or an API token: Authorization: Bearer pk_…), or anyone holding an
  * access key with the convert permission (?key=<token>), up to the key's per-file size cap.
@@ -15,6 +14,8 @@ import { RUNNER_TYPES, TICKET_TTL_MS, TICKET_VERSION, sha256Hex, sha256Stream, s
 import { notifyUpload } from './webPush.ts';
 
 export type StudioOp = 'convert' | 'transcribe' | 'ocr' | 'tex';
+/** What the rig can be asked to do: Studio's jobs, and class notes (noteJobs.ts). */
+export type JobOp = StudioOp | 'note_photo' | 'lecture_notes';
 export const STUDIO_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr', 'tex'];
 /** Ops that need a link's Studio permission; 'tex' has its own. */
 export const MEDIA_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];
@@ -40,7 +41,7 @@ const ALLOWED: Record<Media, readonly string[]> = {
 	],
 	audio: [
 		'bitrate', 'sample_rate', 'channels', 'trim_start', 'trim_end', 'speed', 'pitch_semitones', 'gain_db', 'fade_in',
-		'fade_out', 'normalize_audio', 'strip_silence', 'voice_clean', 'reverse', 'guitar_tab'
+		'fade_out', 'normalize_audio', 'strip_silence', 'voice_clean', 'reverse'
 	]
 };
 
@@ -134,7 +135,7 @@ export function pageJob(mime: string, name: string, raw: Record<string, unknown>
 export interface QueueInput {
 	ownerId: string;
 	key: KeyRow | null;
-	op: StudioOp;
+	op: JobOp;
 	name: string;
 	mime: string;
 	options: Record<string, unknown>;
@@ -171,33 +172,29 @@ export type JobInput = ArrayBuffer | { path: string };
 export async function queueJob(db: D1Database, bucket: R2Bucket, input: QueueInput, from: JobInput, now: number) {
 	const id = `sjob_${now.toString(36)}_${randomHex(8)}`;
 	const r2Key = `studio-jobs/${id}/in`;
-	const forRunner = input.op in RUNNER_TYPES && !input.options.guitar_tab;
-	if (forRunner && !input.runnerSecret) throw new KeyError('The rig isn’t set up for this yet', 503);
+	if (!input.runnerSecret) throw new KeyError('The rig isn’t set up for this yet', 503);
 	const meta = { httpMetadata: { contentType: input.mime || 'application/octet-stream' } };
 	// Always a copy, so the job doesn't notice if the original changes and cleaning up can't touch it.
 	if (from instanceof ArrayBuffer) await bucket.put(r2Key, from, meta);
 	else await bucket.putFile(r2Key, from.path, meta);
-	let ticket = '';
-	if (forRunner) {
-		const sum = from instanceof ArrayBuffer ? { sha256: await sha256Hex(from), bytes: from.byteLength } : await sha256Stream((await bucket.get(r2Key))!.body);
-		const ref = input.key ? (await sha256Hex(new TextEncoder().encode(input.key.token).buffer as ArrayBuffer)).slice(0, 8) : 'owner';
-		const signed = await signTicket(
-			{
-				v: TICKET_VERSION,
-				job: id,
-				type: input.op,
-				input: { r2_key: r2Key, ...sum, name: input.name },
-				// Tickets hold whole numbers only, and Studio's settings don't, so they go in as text.
-				options: input.op === 'tex' ? (input.options as Record<string, string>) : { studio: JSON.stringify(input.options) },
-				limits: { ...RUNNER_TYPES[input.op], gpu: RUNNER_TYPES[input.op].gpu && (input.op === 'transcribe' || !!input.options.burn_subtitles) },
-				caller: { kind: input.key ? 'key' : 'owner', ref },
-				issued_at: now,
-				expires_at: now + TICKET_TTL_MS
-			},
-			input.runnerSecret!
-		);
-		ticket = JSON.stringify(signed);
-	}
+	const sum = from instanceof ArrayBuffer ? { sha256: await sha256Hex(from), bytes: from.byteLength } : await sha256Stream((await bucket.get(r2Key))!.body);
+	const ref = input.key ? (await sha256Hex(new TextEncoder().encode(input.key.token).buffer as ArrayBuffer)).slice(0, 8) : 'owner';
+	const signed = await signTicket(
+		{
+			v: TICKET_VERSION,
+			job: id,
+			type: input.op,
+			input: { r2_key: r2Key, ...sum, name: input.name },
+			// Tickets hold whole numbers only, and Studio's settings don't, so they go in as text.
+			options: input.op === 'tex' ? (input.options as Record<string, string>) : { studio: JSON.stringify(input.options) },
+			limits: { ...RUNNER_TYPES[input.op], gpu: RUNNER_TYPES[input.op].gpu && (input.op === 'transcribe' || input.op === 'lecture_notes' || !!input.options.burn_subtitles) },
+			caller: { kind: input.key ? 'key' : 'owner', ref },
+			issued_at: now,
+			expires_at: now + TICKET_TTL_MS
+		},
+		input.runnerSecret
+	);
+	const ticket = JSON.stringify(signed);
 	await db
 		.prepare(
 			`INSERT INTO studio_jobs
@@ -259,6 +256,8 @@ export function jobView(job: JobRow, base: string, auth: string) {
 		output_size: done ? meta.output_size_bytes || 0 : 0,
 		download_url: done && job.output_r2_key ? `${base}?job=${job.id}&download=1${auth}` : '',
 		text: done ? meta.transcript || '' : '',
+		/** lecture_notes: where the note is in the vault. */
+		note_path: done ? meta.note_path || '' : '',
 		progress: job.status === 'running' ? { pct: Number(meta.progress_pct) || 0, what: String(meta.progress_what || '') } : null,
 		/** TeX: the compiler's log (on success and on failure). */
 		log: meta.log || '',

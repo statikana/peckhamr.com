@@ -218,14 +218,14 @@
 				headers: { 'Content-Type': zipFile ? 'application/zip' : 'application/x-tex' },
 				body
 			});
-			const queued = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status_url?: string; pc_online?: boolean };
+			const queued = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status_url?: string; rig_online?: boolean };
 			if (!res.ok || !queued.ok || !queued.status_url) throw new Error(queued.error || `HTTP ${res.status}`);
-			runnerOnline = !!queued.pc_online;
-			compileStatus = queued.pc_online ? 'Compiling on the rig…' : 'Queued; the rig runner is offline, it will compile when it comes back…';
+			runnerOnline = !!queued.rig_online;
+			compileStatus = queued.rig_online ? 'Compiling on the rig…' : 'Queued; the rig runner is offline, it will compile when it comes back…';
 
 			for (;;) {
 				await new Promise((r) => setTimeout(r, 1200));
-				const st = (await fetch(queued.status_url, { cache: 'no-store' }).then((r) => r.json())) as { job?: Record<string, any>; error?: string; pc_online?: boolean };
+				const st = (await fetch(queued.status_url, { cache: 'no-store' }).then((r) => r.json())) as { job?: Record<string, any>; error?: string; rig_online?: boolean };
 				const job = st?.job;
 				if (!job) throw new Error(st?.error || 'Lost the job');
 				if (job.status === 'converted') {
@@ -251,7 +251,7 @@
 				}
 				const secs = Math.round((Date.now() - started) / 1000);
 				if (secs > 300) throw new Error('Still waiting after 5 minutes; check the rig runner');
-				compileStatus = `${job.status === 'running' ? 'Compiling on the rig' : st.pc_online ? 'Waiting for the rig' : 'Queued; the rig runner is offline'}… ${secs}s`;
+				compileStatus = `${job.status === 'running' ? 'Compiling on the rig' : st.rig_online ? 'Waiting for the rig' : 'Queued; the rig runner is offline'}… ${secs}s`;
 			}
 		} catch (e) {
 			compileError = e instanceof Error ? e.message : String(e);

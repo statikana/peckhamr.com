@@ -6,7 +6,6 @@
  * - Lazy-loaded single-threaded ffmpeg.wasm (works without COOP/COEP / SharedArrayBuffer)
  * - Lazy-loaded Tesseract.js browser OCR
  * - Lazy-loaded Transformers.js Whisper (WebGPU / WASM) transcription with SRT & VTT output
- * - Pure WebAudio onset + autocorrelation Guitar-to-Tab transcriber
  */
 
 export type ProgressCallback = (pct: number, label: string) => void;
@@ -56,11 +55,6 @@ export interface TimedChunk {
 	startSec: number;
 	endSec: number;
 	text: string;
-}
-
-export interface GuitarOnsetNote {
-	timeSec: number;
-	midi: number;
 }
 
 const VIDEO_HEIGHT_MAP: Record<string, number> = {
@@ -780,139 +774,4 @@ export async function runBrowserWhisperTranscribe(
 	const vtt = timed.length > 0 ? buildVttFromChunks(timed) : '';
 	onProgress?.(100, 'transcription complete');
 	return { transcript, srt, vtt };
-}
-
-// --- Pure Browser Guitar-to-Tab Transcriber (WebAudio Onset + Autocorrelation) ---
-
-const STD_GUITAR_OPEN_MIDI = [40, 45, 50, 55, 59, 64]; // E2 A2 D3 G3 B3 E4 (Strings 6..1)
-const STD_STRING_LABELS = ['e|', 'B|', 'G|', 'D|', 'A|', 'E|'];
-
-function detectFundamentalHz(frame: Float32Array, sampleRate: number): number {
-	const size = frame.length;
-	let rms = 0;
-	for (let i = 0; i < size; i++) rms += frame[i] * frame[i];
-	rms = Math.sqrt(rms / size);
-	if (rms < 0.015) return -1;
-
-	const minLag = Math.floor(sampleRate / 1100);
-	const maxLag = Math.min(size - 2, Math.floor(sampleRate / 72));
-	let bestLag = -1;
-	let bestCorr = 0;
-	let norm0 = 0;
-	for (let i = 0; i < size - maxLag; i++) norm0 += frame[i] * frame[i];
-	if (norm0 < 1e-6) return -1;
-
-	for (let lag = minLag; lag <= maxLag; lag++) {
-		let sum = 0;
-		for (let i = 0; i < size - maxLag; i++) {
-			sum += frame[i] * frame[i + lag];
-		}
-		const corr = sum / norm0;
-		if (corr > bestCorr) {
-			bestCorr = corr;
-			bestLag = lag;
-		}
-	}
-	if (bestLag <= 0 || bestCorr < 0.42) return -1;
-	return sampleRate / bestLag;
-}
-
-export function buildAsciiTabFromNotes(notes: GuitarOnsetNote[], title: string): string {
-	const lines = STD_STRING_LABELS.map((lbl) => `${lbl}-`);
-	let lastFret = 3;
-
-	for (let i = 0; i < notes.length; i++) {
-		const midi = notes[i].midi;
-		// Find lowest biomechanical cost string/fret in standard tuning
-		let bestStrIdx = -1; // 0 = high e (string 1), 5 = low E (string 6)
-		let bestFret = 0;
-		let bestCost = 1e9;
-		for (let s = 0; s < 6; s++) {
-			const openMidi = STD_GUITAR_OPEN_MIDI[5 - s];
-			const fret = midi - openMidi;
-			if (fret < 0 || fret > 19) continue;
-			const cost = fret === 0 ? 0.4 : Math.abs(fret - lastFret) * 0.7 + fret * 0.2;
-			if (cost < bestCost) {
-				bestCost = cost;
-				bestStrIdx = s;
-				bestFret = fret;
-			}
-		}
-		if (bestStrIdx === -1) continue;
-		if (bestFret > 0) lastFret = bestFret;
-		const tok = String(bestFret);
-		const colW = Math.max(3, tok.length + 1);
-		for (let s = 0; s < 6; s++) {
-			lines[s] += (s === bestStrIdx ? tok : '-').padEnd(colW, '-');
-		}
-		if ((i + 1) % 8 === 0 && i < notes.length - 1) {
-			for (let s = 0; s < 6; s++) lines[s] += '|-';
-		}
-	}
-
-	const header = [
-		`# ${title} (Browser Local Guitar Tab)`,
-		`- Tuning: Standard (E2 A2 D3 G3 B3 E4)`,
-		`- Detected notes: ${notes.length}`,
-		'',
-		'```text',
-		...lines.map((l) => `${l}|`),
-		'```'
-	];
-	return header.join('\n');
-}
-
-export async function runBrowserGuitarTab(
-	file: File,
-	onProgress?: ProgressCallback
-): Promise<string> {
-	onProgress?.(15, 'decoding audio for pitch tracking...');
-	const buf = await file.arrayBuffer();
-	const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-	const actx = new AudioCtx();
-	let decoded: AudioBuffer;
-	try {
-		decoded = await actx.decodeAudioData(buf);
-	} finally {
-		await actx.close();
-	}
-
-	const sr = decoded.sampleRate;
-	const mono = decoded.getChannelData(0);
-	const winSize = 2048;
-	const hop = Math.max(512, Math.floor(sr * 0.08)); // 80ms step
-	const detected: GuitarOnsetNote[] = [];
-	let prevRms = 0;
-	let lastMidi = -1;
-	let lastEmitTime = -1;
-
-	onProgress?.(45, 'tracking guitar pitches...');
-	for (let pos = 0; pos + winSize < mono.length && detected.length < 96; pos += hop) {
-		const slice = mono.subarray(pos, pos + winSize);
-		let rms = 0;
-		for (let i = 0; i < slice.length; i++) rms += slice[i] * slice[i];
-		rms = Math.sqrt(rms / slice.length);
-
-		const tSec = pos / sr;
-		const isOnset = rms > 0.025 && (rms > prevRms * 1.32 || tSec - lastEmitTime > 0.32);
-		prevRms = rms;
-		if (!isOnset) continue;
-
-		const hz = detectFundamentalHz(slice, sr);
-		if (hz > 0) {
-			const midi = Math.round(69 + 12 * Math.log2(hz / 440));
-			if (midi >= 40 && midi <= 84 && (midi !== lastMidi || tSec - lastEmitTime > 0.25)) {
-				detected.push({ timeSec: tSec, midi });
-				lastMidi = midi;
-				lastEmitTime = tSec;
-			}
-		}
-	}
-
-	onProgress?.(100, `detected ${detected.length} notes`);
-	const stem = file.name.replace(/\.[^.]+$/, '');
-	if (detected.length === 0) {
-		return `# ${stem}\n\nNo clear guitar pitches detected in browser pass. Try a cleaner solo guitar clip or switch to the rig, with the laptop on, for a cleaner separation.`;
-	}
-	return buildAsciiTabFromNotes(detected, stem);
 }

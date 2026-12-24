@@ -174,7 +174,5 @@ export const AUDIO_HELP = {
 
 	reverse: `Plays the audio backwards. Applied last, so a fade in becomes a fade at the end.`,
 
-	transcribe: `Writes a transcript plus SRT/VTT subtitles with Whisper (English), shown in the transcription panel. It reads the original file, so edits don't change it.`,
-
-	guitarTab: `Guesses single notes from a solo guitar recording and writes rough tab in standard tuning. Works best on clean single-note lines; chords won't come out right.`
+	transcribe: `Writes a transcript plus SRT/VTT subtitles with Whisper (English), shown in the transcription panel. It reads the original file, so edits don't change it.`
 } as const;

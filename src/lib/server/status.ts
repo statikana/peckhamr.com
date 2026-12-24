@@ -5,8 +5,8 @@
  *   - the rig itself: a root timer on the rig (~/nixos/modules/rig/status.nix) writes GPU, disk,
  *     memory, load and service states to $RIG_STATUS_FILE (/run/rig-status/status.json) every
  *     30 s, because the site's sandbox can't see the GPU or other services;
- *   - what the site knows: Ollama's loaded models (its local API), the rig runner's and the
- *     laptop's last check-ins, Studio jobs, the last nightly maintenance run, database sizes
+ *   - what the site knows: Ollama's loaded models (its local API), the rig runner's last
+ *     check-in, Studio jobs, the last nightly maintenance run, database sizes
  *     and the deployed version.
  * Every part is optional: a missing source shows up as null, never as an error page.
  */
@@ -48,7 +48,6 @@ export interface StatusReport {
 	rig: (RigStatus & { stale: boolean }) | null;
 	ollama: { ok: boolean; models: OllamaModel[] };
 	runner: { name: string; last_seen: number; online: boolean } | null;
-	laptop: { last_seen: number; online: boolean } | null;
 	jobs: { queued: number; running: number; last24h: Array<{ op: string; status: string; n: number }> };
 	maintenance: { at: number; ok: boolean; steps: Array<{ step: string; ok: boolean; error?: string }> } | null;
 	databases: Array<{ name: string; bytes: number }>;
@@ -58,7 +57,6 @@ export interface StatusReport {
 }
 
 const RUNNER_ONLINE_MS = 60_000;
-const LAPTOP_ONLINE_MS = 45_000;
 const RIG_STALE_MS = 2 * 60_000;
 
 export async function readRig(now: number): Promise<StatusReport['rig']> {
@@ -91,24 +89,10 @@ async function readOllama(platform: App.Platform | undefined): Promise<StatusRep
 	}
 }
 
-async function readDeviceState(db: D1Database | undefined, now: number) {
-	if (!db) return { runner: null, laptop: null };
-	const rows = await db
-		.prepare("SELECT key, value, updated_at FROM device_state WHERE key IN ('runner_last_seen', 'last_heartbeat')")
-		.all<{ key: string; value: string; updated_at: number }>()
-		.catch(() => ({ results: [] as Array<{ key: string; value: string; updated_at: number }> }));
-	let runner: StatusReport['runner'] = null;
-	let laptop: StatusReport['laptop'] = null;
-	for (const r of rows.results || []) {
-		if (r.key === 'runner_last_seen') {
-			const lastSeen = Number(r.updated_at || 0);
-			runner = { name: String(r.value || '').split('@')[0] || 'runner', last_seen: lastSeen, online: now - lastSeen < RUNNER_ONLINE_MS };
-		} else {
-			const lastSeen = Number(r.value || 0);
-			laptop = { last_seen: lastSeen, online: now - lastSeen < LAPTOP_ONLINE_MS };
-		}
-	}
-	return { runner, laptop };
+async function readRunner(db: D1Database | undefined, now: number): Promise<StatusReport['runner']> {
+	const row = await db?.prepare("SELECT value, updated_at FROM device_state WHERE key = 'runner_last_seen'").first<{ value: string; updated_at: number }>().catch(() => null);
+	if (!row) return null;
+	return { name: row.value.split('@')[0] || 'runner', last_seen: row.updated_at, online: now - row.updated_at < RUNNER_ONLINE_MS };
 }
 
 async function readJobs(db: D1Database | undefined, now: number): Promise<StatusReport['jobs']> {
@@ -166,10 +150,10 @@ async function readDatabases(): Promise<StatusReport['databases']> {
 
 export async function getStatus(platform: App.Platform | undefined, now = Date.now()): Promise<StatusReport> {
 	const db = getDriveDb(platform);
-	const [rig, ollama, devices, jobs, maintenance, databases, alerts] = await Promise.all([
+	const [rig, ollama, runner, jobs, maintenance, databases, alerts] = await Promise.all([
 		readRig(now),
 		readOllama(platform),
-		readDeviceState(db, now),
+		readRunner(db, now),
 		readJobs(db, now),
 		readMaintenance(platform),
 		readDatabases(),
@@ -179,7 +163,7 @@ export async function getStatus(platform: App.Platform | undefined, now = Date.n
 		now,
 		rig,
 		ollama,
-		...devices,
+		runner,
 		jobs,
 		maintenance,
 		databases,

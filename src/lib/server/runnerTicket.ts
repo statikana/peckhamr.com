@@ -30,7 +30,10 @@ export const RUNNER_TYPES: Record<string, RunnerLimits> = {
 	// (queueJob leaves it out otherwise). The vision model behind ocr runs outside the job.
 	convert: { max_seconds: 3600, max_memory_mb: 12288, max_output_bytes: 4096 * MB, gpu: true },
 	transcribe: { max_seconds: 3600, max_memory_mb: 12288, max_output_bytes: 4096 * MB, gpu: true },
-	ocr: { max_seconds: 900, max_memory_mb: 8192, max_output_bytes: 4096 * MB, gpu: false }
+	ocr: { max_seconds: 900, max_memory_mb: 8192, max_output_bytes: 4096 * MB, gpu: false },
+	// Class notes, for the owner only (noteJobs.ts).
+	note_photo: { max_seconds: 900, max_memory_mb: 8192, max_output_bytes: 64 * MB, gpu: false },
+	lecture_notes: { max_seconds: 4 * 3600, max_memory_mb: 12288, max_output_bytes: 1024 * MB, gpu: true }
 };
 
 export type TicketValue = string | number | boolean | null | TicketValue[] | { [k: string]: TicketValue };

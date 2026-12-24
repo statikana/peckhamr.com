@@ -14,7 +14,15 @@ export async function isRunning(db: D1Database, id: string): Promise<boolean> {
 }
 
 /** Answers a runner's call, or null if `action` isn't one. */
-export async function runnerAction(db: D1Database, bucket: R2Bucket | undefined, action: string, body: Record<string, unknown>, now: number): Promise<Response | null> {
+export async function runnerAction(
+	db: D1Database,
+	bucket: R2Bucket | undefined,
+	action: string,
+	body: Record<string, unknown>,
+	now: number,
+	/** Told when a job is over, either way. */
+	done: (id: string) => Promise<void> = async () => {}
+): Promise<Response | null> {
 	const id = String(body.id || '');
 	const runner = cleanRunnerName(body.runner);
 	switch (action) {
@@ -32,6 +40,7 @@ export async function runnerAction(db: D1Database, bucket: R2Bucket | undefined,
 				const summary = body.summary && typeof body.summary === 'object' ? (body.summary as Record<string, unknown>) : {};
 				const output = { name: String(body.output_name || 'output'), mime: String(body.output_mime || 'application/octet-stream') };
 				const saved = await completeJob(db, bucket, id, runner, output, summary, now);
+				await done(id);
 				return jsonResponse({ ok: true, saved_file_id: saved?.savedFileId || '', save_error: saved?.error || '' });
 			} catch (err) {
 				return refused(err, 'complete failed');
@@ -39,6 +48,7 @@ export async function runnerAction(db: D1Database, bucket: R2Bucket | undefined,
 		case 'runner_fail':
 			try {
 				await failJob(db, id, runner, String(body.error || 'failed'), String(body.log || ''), now);
+				await done(id);
 				return jsonResponse({ ok: true });
 			} catch (err) {
 				return refused(err, 'fail failed');

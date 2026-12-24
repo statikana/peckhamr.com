@@ -169,9 +169,3 @@ test('a file from Cosmo is copied for the job, so cleaning up never touches the 
 	assert.ok(!(await has(row!.input_r2_key)) && existsSync(original));
 });
 
-test('guitar tabs still go to the laptop, unsigned', async () => {
-	const { db, bucket } = await setup();
-	const options = buildJobOptions('convert', '', 'riff.wav', 'mp3', { guitar_tab: true });
-	const id = await queueJob(db, bucket, { ownerId: 'owner', key: null, op: 'convert', name: 'riff.wav', mime: '', options, saveFolderId: null, runnerSecret: 's' }, new ArrayBuffer(1), NOW);
-	assert.equal((await db.prepare('SELECT ticket FROM studio_jobs WHERE id = ?').bind(id).first<{ ticket: string }>())!.ticket, '');
-});

@@ -12,7 +12,6 @@
 		encodeBmp24,
 		encodeTiffRgb,
 		runBrowserFfmpeg,
-		runBrowserGuitarTab,
 		runBrowserPhotoOcr,
 		runBrowserWhisperTranscribe,
 		wrapPngAsIco
@@ -24,17 +23,11 @@
 	import CropOverlay from '../../lib/studio/CropOverlay.svelte';
 	import { defaultOutputFormat } from '../../lib/studio/defaultFormat';
 	import InfoTip from '../../lib/studio/InfoTip.svelte';
-	import SaveToNotes from '../../lib/studio/SaveToNotes.svelte';
 	import { AUDIO_HELP, PDF_HELP, PHOTO_HELP, VIDEO_HELP } from '../../lib/studio/controlHelp';
 	import { estimateEncodedSize, findQualityForSize, formatEstimate, type SizeEstimate } from '../../lib/studio/estimateSize';
 
 	type MediaKind = 'photo' | 'video' | 'audio';
 	type EngineMode = 'local' | 'gpu';
-
-	interface DeviceInfo {
-		online: boolean;
-		hostname: string;
-	}
 
 	interface JobResult {
 		id: string;
@@ -48,15 +41,10 @@
 		transcript?: string;
 		srt?: string;
 		vtt?: string;
-		guitarTab?: string;
 		elapsedSec?: number;
 		engine: string;
 	}
 
-	let device = $state<DeviceInfo>({
-		online: false,
-		hostname: 'ryan-nixos'
-	});
 	let rigOnline = $state(false);
 	let cosmoOwner = $state(false);
 
@@ -82,11 +70,9 @@
 	let activeTranscript = $state('');
 	let activeSrt = $state('');
 	let activeVtt = $state('');
-	let activeGuitarTab = $state('');
 	let theme = $state<'light' | 'dark'>('light');
 
-	// The rig runs jobs itself (~/statikana/rig-runner), for the owner only. Guitar tabs are the exception:
-	// that tool is in Auto Suite, so they also need the laptop.
+	// The rig runs jobs itself (~/statikana/rig-runner), for the owner only.
 	let rigAvailable = $derived(cosmoOwner && rigOnline);
 	let rigStatusDetail = $derived(rigOnline ? 'Ready for jobs' : 'Off, in Windows, or streaming a game');
 
@@ -202,7 +188,6 @@
 	let audioVoiceClean = $state(false);
 	let audioReverse = $state(false);
 	let audioTranscribe = $state(false);
-	let audioGuitarTab = $state(false);
 
 	let fileInputEl: HTMLInputElement | undefined = $state();
 	let videoPreviewEl: HTMLVideoElement | undefined = $state();
@@ -242,8 +227,7 @@
 		checkingRig = true;
 		try {
 			const res = await fetch(appUrl('cosmo', '/api?action=device_status'), { cache: 'no-store' });
-			const data = (await res.json()) as { ok?: boolean; device?: DeviceInfo; rig?: { online: boolean } };
-			if (data.device) device = data.device;
+			const data = (await res.json()) as { ok?: boolean; rig?: { online: boolean } };
 			rigOnline = !!data.rig?.online;
 		} catch {
 			rigOnline = false;
@@ -479,15 +463,10 @@
 		void saveToCosmo(key, new Blob([text], { type: mime }), `${stem}.${ext}`, `Text from ${src}`);
 	}
 
-	// ---- Transcript -> class note (owner only) ----
-	let notesFormOpen = $state(false);
-	/** Transcript text that was saved, with its note path; a new transcript gets a fresh button. */
-	let notesSaved = $state<{ text: string; path: string } | null>(null);
-
 	// Keyed by content so a new transcript doesn't inherit the previous one's "saved" state.
 	const textSaveKey = $derived.by(() => {
-		const text = activeGuitarTab || activeTranscript;
-		return `${activeGuitarTab ? 'tab' : 'tx'}:${text.length}:${text.slice(0, 48)}`;
+		const text = activeTranscript;
+		return `tx:${text.length}:${text.slice(0, 48)}`;
 	});
 
 	// ---- Live output-size estimate for the photo quality slider ----
@@ -885,7 +864,6 @@
 		audioVoiceClean = false;
 		audioReverse = false;
 		audioTranscribe = false;
-		audioGuitarTab = false;
 	}
 
 	function formatBytes(bytes: number): string {
@@ -1428,7 +1406,7 @@
 		};
 	}
 
-	// Browser-side Audio Conversion (fast WebAudio for WAV, ffmpeg.wasm for MP3/FLAC/M4A/OGG/Opus) + Whisper + Guitar Tab
+	// Browser-side Audio Conversion (fast WebAudio for WAV, ffmpeg.wasm for MP3/FLAC/M4A/OGG/Opus) + Whisper
 	async function convertAudioInBrowser(file: File): Promise<JobResult> {
 		const t0 = performance.now();
 		const fmt = (audioFormat || 'mp3').toLowerCase();
@@ -1556,7 +1534,6 @@
 		let transcript = '';
 		let srt = '';
 		let vtt = '';
-		let guitarTab = '';
 		const extras: string[] = [];
 
 		if (audioTranscribe) {
@@ -1574,16 +1551,6 @@
 			extras.push('whisper');
 		}
 
-		if (audioGuitarTab) {
-			guitarTab = await runBrowserGuitarTab(file, (pct, lbl) => {
-				progressPct = pct;
-				progressLabel = lbl;
-				statusMsg = lbl;
-			});
-			if (guitarTab) activeGuitarTab = guitarTab;
-			extras.push('guitar-tab');
-		}
-
 		const url = URL.createObjectURL(outBlob);
 		return {
 			id: `audio_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1596,7 +1563,6 @@
 			transcript: transcript || undefined,
 			srt: srt || undefined,
 			vtt: vtt || undefined,
-			guitarTab: guitarTab || undefined,
 			elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(2)),
 			engine: extras.length > 0 ? `${baseEngine} + ${extras.join('+')}` : baseEngine
 		};
@@ -1713,8 +1679,7 @@
 			strip_silence: audioStripSilence,
 			voice_clean: audioVoiceClean,
 			reverse: audioReverse,
-			transcribe: audioTranscribe,
-			guitar_tab: audioGuitarTab
+			transcribe: audioTranscribe
 		};
 	}
 
@@ -1763,7 +1728,6 @@
 					if (meta.transcript) activeTranscript = meta.transcript;
 					if (meta.srt) activeSrt = meta.srt;
 					if (meta.vtt) activeVtt = meta.vtt;
-					if (meta.guitar_tab) activeGuitarTab = meta.guitar_tab;
 					return {
 						id: up.id,
 						inputName: file.name,
@@ -1776,7 +1740,6 @@
 						transcript: meta.transcript,
 						srt: meta.srt,
 						vtt: meta.vtt,
-						guitarTab: meta.guitar_tab,
 						elapsedSec: meta.elapsed_sec,
 						engine: 'the rig'
 					};
@@ -1804,10 +1767,9 @@
 		statusMsg = 'processing...';
 		const options = buildOptionsPayload();
 
-		const needsLaptop = !!options.guitar_tab && !device.online;
-		const onRig = engineMode === 'gpu' && rigAvailable && !needsLaptop;
+		const onRig = engineMode === 'gpu' && rigAvailable;
 		const fellBack = engineMode === 'gpu' && !onRig;
-		if (fellBack) statusMsg = needsLaptop ? 'guitar tabs on the rig need the laptop on: using this browser...' : 'the rig is not available: using this browser...';
+		if (fellBack) statusMsg = 'the rig is not available: using this browser...';
 
 		// Multi-file Image/PDF -> single merged PDF in browser
 		if (
@@ -2744,14 +2706,13 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 					<label class="chk"><input type="checkbox" bind:checked={audioVoiceClean} /><span>voice bandpass</span><InfoTip text={AUDIO_HELP.voiceClean} label="voice bandpass" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioReverse} /><span>reverse</span><InfoTip text={AUDIO_HELP.reverse} label="reverse" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && rigAvailable ? 'on the rig' : 'browser whisper'})</span><InfoTip text={AUDIO_HELP.transcribe} label="transcribe" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && rigAvailable && device.online ? 'on the rig, through the laptop' : 'browser'})</span><InfoTip text={AUDIO_HELP.guitarTab} label="guitar tab" /></label>
 				</div>
 			{/if}
 		</section>
 	</div>
 
-	<!-- Transcription / OCR / Guitar Tab Output Panel -->
-	{#if activeTranscript || activeGuitarTab}
+	<!-- Transcription / OCR output Panel -->
+	{#if activeTranscript}
 		<section class="panel">
 			<div class="panel-head">
 				<span>transcription output</span>
@@ -2759,7 +2720,7 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 					<button
 						type="button"
 						class="btn-xs"
-						onclick={() => navigator.clipboard.writeText(activeTranscript || activeGuitarTab)}
+						onclick={() => navigator.clipboard.writeText(activeTranscript)}
 					>
 						copy
 					</button>
@@ -2778,11 +2739,6 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 							.vtt
 						</button>
 					{/if}
-					{#if activeGuitarTab}
-						<button type="button" class="btn-xs" onclick={() => downloadTextBlob(activeGuitarTab, 'guitar_tab.md')}>
-							.md tab
-						</button>
-					{/if}
 					{#if cosmoOwner}
 						{@const txKey = textSaveKey}
 						{#if txKey in cosmoSaved}
@@ -2792,38 +2748,15 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 								type="button"
 								class="btn-xs"
 								disabled={cosmoSaving[txKey]}
-								onclick={() =>
-									activeGuitarTab
-										? saveTextToCosmo(txKey, activeGuitarTab, 'md')
-										: saveTextToCosmo(txKey, activeTranscript, 'txt')}
+								onclick={() => saveTextToCosmo(txKey, activeTranscript, 'txt')}
 							>
 								{cosmoSaving[txKey] ? 'saving…' : '→ cosmo'}
 							</button>
 						{/if}
-						{#if activeTranscript && !activeGuitarTab}
-							{#if notesSaved?.text === activeTranscript}
-								<a class="btn-xs accent-link" href={`${appUrl('notes', '/')}?note=${encodeURIComponent(notesSaved.path)}`}>in notes ↗</a>
-							{:else}
-								<button type="button" class="btn-xs" class:on={notesFormOpen} aria-expanded={notesFormOpen} onclick={() => (notesFormOpen = !notesFormOpen)}>
-									→ notes
-								</button>
-							{/if}
 						{/if}
-					{/if}
 				</div>
 			</div>
-			{#if notesFormOpen && cosmoOwner && activeTranscript && !activeGuitarTab && notesSaved?.text !== activeTranscript}
-				<SaveToNotes
-					text={activeTranscript}
-					sourceName={filesQueue[selectedIdx]?.name || 'transcript'}
-					onSaved={(path) => {
-						notesSaved = { text: activeTranscript, path };
-						notesFormOpen = false;
-					}}
-					onCancel={() => (notesFormOpen = false)}
-				/>
-			{/if}
-			<textarea class="transcript-box" readonly value={activeGuitarTab || activeTranscript}></textarea>
+			<textarea class="transcript-box" readonly value={activeTranscript}></textarea>
 		</section>
 	{/if}
 

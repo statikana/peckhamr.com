@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	buildAsciiTabFromNotes,
 	buildAtempoChain,
 	buildAudioFfmpegArgs,
 	buildSrtFromChunks,
@@ -152,19 +151,8 @@ test('pure binary BMP, TIFF, and ICO encoders produce valid headers', () => {
 	assert.equal(ico.byteLength, 22 + fakePng.byteLength);
 });
 
-test('SRT, VTT, and ASCII guitar tab generators format cleanly', () => {
+test('SRT and VTT generators format cleanly', () => {
 	const chunks = [{ startSec: 1.25, endSec: 4.5, text: 'Quantum photonics' }];
 	assert.ok(buildSrtFromChunks(chunks).includes('00:00:01,250 --> 00:00:04,500'));
 	assert.ok(buildVttFromChunks(chunks).startsWith('WEBVTT'));
-
-	const tab = buildAsciiTabFromNotes(
-		[
-			{ timeSec: 0, midi: 43 }, // G2 -> low E fret 3
-			{ timeSec: 0.5, midi: 50 }, // D3 -> open D string
-			{ timeSec: 1.0, midi: 64 } // E4 -> open high e string
-		],
-		'Test Riff'
-	);
-	assert.ok(tab.includes('e|-'));
-	assert.ok(tab.includes('E|-3-'));
 });

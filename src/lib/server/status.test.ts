@@ -37,15 +37,13 @@ test('status combines the rig file, check-ins, jobs and the last maintenance run
 		})
 	});
 	await db.batch([
-		db.prepare("INSERT INTO device_state (key, value, updated_at) VALUES ('runner_last_seen', 'rig@1', ?)").bind(NOW - 5_000),
-		db.prepare("INSERT INTO device_state (key, value, updated_at) VALUES ('last_heartbeat', ?, ?)").bind(String(NOW - 600_000), NOW - 600_000)
+		db.prepare("INSERT INTO device_state (key, value, updated_at) VALUES ('runner_last_seen', 'rig@1', ?)").bind(NOW - 5_000)
 	]);
 
 	const st = await getStatus(platform, NOW);
 	assert.equal(st.rig?.gpu?.name, 'RTX 4090');
 	assert.equal(st.rig?.stale, false);
 	assert.deepEqual(st.runner, { name: 'rig', last_seen: NOW - 5_000, online: true });
-	assert.equal(st.laptop?.online, false);
 	assert.equal(st.ollama.ok, false, 'unreachable Ollama is reported, not thrown');
 	assert.equal(st.maintenance?.ok, false);
 	assert.equal(st.maintenance?.at, NOW - 3_600_000);
