@@ -40,7 +40,7 @@ const ALLOWED: Record<Media, readonly string[]> = {
 	],
 	audio: [
 		'bitrate', 'sample_rate', 'channels', 'trim_start', 'trim_end', 'speed', 'pitch_semitones', 'gain_db', 'fade_in',
-		'fade_out', 'normalize_audio', 'strip_silence', 'voice_clean', 'guitar_tab'
+		'fade_out', 'normalize_audio', 'strip_silence', 'voice_clean', 'reverse', 'guitar_tab'
 	]
 };
 

@@ -1712,6 +1712,7 @@
 			normalize_audio: audioNormalize,
 			strip_silence: audioStripSilence,
 			voice_clean: audioVoiceClean,
+			reverse: audioReverse,
 			transcribe: audioTranscribe,
 			guitar_tab: audioGuitarTab
 		};
