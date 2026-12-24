@@ -1,16 +1,13 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import ThemeToggle from '../ThemeToggle.svelte';
+	import ToolsButton from '../../bloom/ToolsButton.svelte';
 	import { profile, socials } from '../content';
 	let {
 		children,
 		header = true,
 		footer = true
 	}: { children: Snippet; header?: boolean; footer?: boolean } = $props();
-
-	function openTools() {
-		window.dispatchEvent(new CustomEvent('peckhamr:open-launcher'));
-	}
 </script>
 
 <div class="bloom-shell">
@@ -25,7 +22,7 @@
 					<a href="mailto:{profile.email}">Contact</a>
 				</nav>
 				<div class="b-top-actions">
-					<button type="button" class="b-icon-btn" onclick={openTools} title="Tools (⌘K)">⌘K</button>
+					<ToolsButton class="b-icon-btn" />
 					<ThemeToggle compact class="b-icon-btn" />
 				</div>
 			</header>
@@ -107,7 +104,6 @@
 		gap: 0.4rem;
 		color: var(--ink);
 	}
-	.b-icon-btn,
 	.b-top-actions :global(.b-icon-btn) {
 		font: 600 0.74rem var(--sans);
 		color: var(--ink);
@@ -118,9 +114,16 @@
 		cursor: pointer;
 		opacity: 1;
 	}
-	.b-icon-btn:hover,
 	.b-top-actions :global(.b-icon-btn:hover) {
 		background: var(--t2);
+	}
+	/* Big enough for a thumb. */
+	@media (pointer: coarse) {
+		.b-top-actions :global(.b-icon-btn) {
+			min-width: 2.6rem;
+			min-height: 2.6rem;
+			justify-content: center;
+		}
 	}
 
 	/* ---------------- Outro ---------------- */

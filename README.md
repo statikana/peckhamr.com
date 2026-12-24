@@ -55,6 +55,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 
 | Piece | Where |
 |---|---|
+| The tool launcher on every page (add new apps to its `TOOLS`) | `src/lib/ToolLauncher.svelte`, icons in `src/lib/bloom/ToolIcon.svelte` |
 | Databases, file bucket, background tasks | `src/lib/server/platform.ts` |
 | How code reaches them (`getAuthDb`, `getDriveBucket`, `getEnvVar`...) | `src/lib/server/cf.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |

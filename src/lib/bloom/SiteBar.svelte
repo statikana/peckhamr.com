@@ -1,10 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import ThemeToggle from '../home/ThemeToggle.svelte';
+	import ToolsButton from './ToolsButton.svelte';
 
 	/**
 	 * Shared Bloom header for every sub-page: "RP." home mark, a serif page title,
-	 * the page's own controls (children), then ⌘K tools + theme toggle.
+	 * the page's own controls (children), then the tools button and the theme toggle.
 	 */
 	let {
 		title,
@@ -22,10 +23,6 @@
 		/** Full-bleed apps (notes, courses): no max-width, tighter padding. */
 		flush?: boolean;
 	} = $props();
-
-	function openTools() {
-		window.dispatchEvent(new CustomEvent('peckhamr:open-launcher'));
-	}
 </script>
 
 <header class="site-bar" class:sticky class:flush>
@@ -38,7 +35,7 @@
 		<div class="sb-actions">{@render children()}</div>
 	{/if}
 	<div class="sb-tools">
-		<button type="button" class="sb-btn" onclick={openTools} title="Tools & apps (⌘K)" aria-label="Open tools menu">⌘K</button>
+		<ToolsButton class="sb-btn" />
 		<ThemeToggle compact class="sb-btn" />
 	</div>
 </header>
@@ -107,7 +104,6 @@
 	.site-bar:not(:has(.sb-actions)) .sb-tools {
 		margin-left: auto;
 	}
-	.sb-btn,
 	.sb-tools :global(.sb-btn) {
 		font: 600 0.76rem var(--sans);
 		color: var(--ink);
@@ -118,9 +114,16 @@
 		cursor: pointer;
 		opacity: 1;
 	}
-	.sb-btn:hover,
 	.sb-tools :global(.sb-btn:hover) {
 		background: var(--t2);
+	}
+	/* Big enough for a thumb. */
+	@media (pointer: coarse) {
+		.sb-tools :global(.sb-btn) {
+			min-width: 2.6rem;
+			min-height: 2.6rem;
+			justify-content: center;
+		}
 	}
 	@media (max-width: 640px) {
 		.sb-actions {
