@@ -1,0 +1,17 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	const TABS = [
+		['/status/', 'The rig'],
+		['/status/visitors/', 'Visitors']
+	];
+</script>
+
+<nav aria-label="Status">
+	{#each TABS as [href, label] (href)}<a {href} aria-current={page.url.pathname === href ? 'page' : undefined}>{label}</a>{/each}
+</nav>
+
+<style>
+	nav { display: flex; gap: 0.15rem; width: max-content; padding: 0.22rem; border-radius: 999px; background: var(--card); }
+	a { padding: 0.38rem 0.9rem; border-radius: 999px; font: 600 0.82rem var(--ui-font); color: var(--body); text-decoration: none; }
+	a[aria-current] { background: var(--mp-btn-bg); color: var(--mp-btn-fg); }
+</style>

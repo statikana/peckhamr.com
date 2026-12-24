@@ -1,7 +1,7 @@
-export const APPS = ['magic', 'cosmo', 'notes', 'studio', 'convert', 'terminal', 'courses', 'tex', 'keys'] as const;
+export const APPS = ['magic', 'cosmo', 'notes', 'studio', 'convert', 'terminal', 'courses', 'tex'] as const;
 
-/** Apps that moved: old path segment -> current app. Old links get a permanent redirect. */
-export const RENAMED_APPS: Readonly<Record<string, AppName>> = { media: 'studio' };
+/** Pages that moved: first part of the old path -> where it is now. Old links get a permanent redirect. */
+export const MOVED: Readonly<Record<string, string>> = { media: 'studio', keys: 'cosmo#shared', 'stats-ff2c94980836': 'status/visitors' };
 
 export type AppName = (typeof APPS)[number];
 export type AppTarget = AppName | 'home';

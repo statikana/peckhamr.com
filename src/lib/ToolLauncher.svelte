@@ -48,7 +48,7 @@
 		{ id: 'tex', label: 'TeX', hint: 'LaTeX editor and PDFs', keywords: 'compile katex math paper overleaf', href: appUrl('tex'), tint: 't3' },
 		{ id: 'magic', label: 'Magic', hint: 'Commander with friends', keywords: 'mtg edh arena deck game multiplayer', href: appUrl('magic'), tint: 't1' },
 		{ id: 'terminal', label: 'Terminal', hint: 'The site as a shell', keywords: 'cli bash command', href: appUrl('terminal'), tint: 't4' },
-		{ id: 'keys', label: 'Keys', hint: 'Share links and API keys', keywords: 'token access permissions', href: appUrl('keys'), tint: 't5' },
+		{ id: 'keys', label: 'Links and keys', hint: 'What you share, and API keys', keywords: 'token access permissions', href: '/cosmo/#shared', tint: 't5' },
 		{ id: 'home', label: 'Home', hint: 'About Ryan', keywords: 'main index portfolio peckham about', href: appUrl('home'), tint: 't2' }
 	];
 	const RESUME: Tool = { id: 'resume', label: 'Résumé', hint: 'View or download the PDF', keywords: 'resume cv', href: appUrl('home', '/resume'), tint: 't3' };

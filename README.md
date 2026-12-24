@@ -16,15 +16,14 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 | Path | What |
 |---|---|
 | `/`, `/resume` | Portfolio home with an embedded terminal, and the resume |
-| `/cosmo` | File drive over a real folder: share and upload links, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
+| `/cosmo` | File drive over a real folder: share and upload links, API keys for Studio and TeX, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
 | `/notes` | Class notes from the Obsidian vault on the rig, public and read-only. In Cosmo they're under Notes, with questions answered from them (the rig's model), photos of pages and lecture notes |
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
 | `/tex` | LaTeX editor: live preview, PDF builds on the server |
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
 | `/magic` | Multiplayer Commander table and rules engine |
 | `/terminal` | The terminal, full screen |
-| `/keys` | Every access key: share and upload links, Studio and TeX API keys |
-| `/status` | Owner only: GPU, services, jobs, backups, disks, open problems |
+| `/status` | Owner only: GPU, services, jobs, backups, disks, open problems; `/status/visitors` has who visited |
 
 ## Develop
 

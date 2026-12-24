@@ -1,19 +1,19 @@
 import type { Handle } from '@sveltejs/kit/hooks';
-import { RENAMED_APPS, getAppFromHost, stripPort } from './lib/apps.ts';
+import { MOVED, getAppFromHost, stripPort } from './lib/apps.ts';
 
 /**
- * Permanent redirect for apps that moved paths (e.g. `/media/...` -> `/studio/...`),
+ * Permanent redirect for pages that moved (e.g. `/media/...` -> `/studio/...`),
  * keeping the rest of the path and the query string.
  */
 export function buildRenamedAppRedirect(url: URL, method: string): Response | null {
 	const [, first = '', ...rest] = url.pathname.split('/');
-	const target = Object.hasOwn(RENAMED_APPS, first) ? RENAMED_APPS[first] : null;
-	if (!target) return null;
+	if (!Object.hasOwn(MOVED, first)) return null;
+	const [target, hash] = MOVED[first].split('#');
 	const tail = rest.length ? `/${rest.join('/')}` : '';
 	const upper = method.toUpperCase();
 	return new Response(null, {
 		status: upper === 'GET' || upper === 'HEAD' ? 301 : 308,
-		headers: { Location: `/${target}${tail}${url.search}` }
+		headers: { Location: `/${target}${tail}${url.search}${hash ? `#${hash}` : ''}` }
 	});
 }
 

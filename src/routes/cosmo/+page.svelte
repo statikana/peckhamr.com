@@ -9,9 +9,9 @@
 	import Dialog from '../../lib/cosmo/Dialog.svelte';
 	import DriveAuthGate from '../../lib/cosmo/DriveAuthGate.svelte';
 	import FileList, { type Item } from '../../lib/cosmo/FileList.svelte';
+	import LinkList from '../../lib/cosmo/LinkList.svelte';
 	import KeyModal from '../../lib/cosmo/KeyModal.svelte';
 	import Menu from '../../lib/cosmo/Menu.svelte';
-	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
 	import FolderTree from '../../lib/cosmo/drive/FolderTree.svelte';
 	import SideCards from '../../lib/cosmo/drive/SideCards.svelte';
 	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type SharedClipboard, type DriveFile, type DriveFolder, type Storage } from '../../lib/cosmo/drive/api';
@@ -19,7 +19,7 @@
 	import { uploads, type Batch } from '../../lib/cosmo/drive/uploads.svelte';
 	import { TextIndex, toIndexItem } from '../../lib/cosmo/drive/textIndex.svelte';
 	import { summarize } from '../../lib/cosmo/folderSummary';
-	import { keyKind, keyUrl, permSummary, type KeyRow, type KeyTarget, type Preset } from '../../lib/cosmo/keys';
+	import { PRESETS, isToolKey, type KeyRow, type KeyTarget, type Preset } from '../../lib/cosmo/keys';
 	import FileIcon from '../../lib/cosmo/rig/FileIcon.svelte';
 	import FilePreview from '../../lib/cosmo/rig/FilePreview.svelte';
 	import OutsideSwitch from '../../lib/cosmo/rig/OutsideSwitch.svelte';
@@ -321,16 +321,9 @@
 		keyDialog = { target: { type: id && !isFolder(id) ? 'file' : 'folder', id, name: id ? nameOf(id) : 'My Drive' }, preset, pickFolder: preset === 'upload', editing: null };
 		void loadKeys();
 	}
-	async function revoke(token: string) {
-		await driveAction({ action: 'revoke_key', token }).then(() => toast('Link closed. Files already sent stay here.', 'info'), (err) => toast(err.message, 'err'));
-		await loadKeys();
-	}
-	function keyWhen(k: KeyRow): string {
-		if (k.status === 'expired') return `closed ${when(k.expires_at)}`;
-		if (k.status === 'full') return 'full';
-		if (!k.expires_at) return 'no end date';
-		return `until ${new Date(k.expires_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
-	}
+	const newApiKey = () => (keyDialog = { target: { type: 'folder', id: '', name: 'My Drive' }, preset: 'tex_api', pickFolder: true, editing: null });
+	const editKey = (k: KeyRow) => (keyDialog = { target: { type: k.target_type, id: k.target_id, name: k.target_name }, preset: isToolKey(k) ? 'tex_api' : 'view', pickFolder: false, editing: k });
+
 	const canConvert = (f: DriveFile) => mediaKindOf(f.mime_type, f.name) !== null;
 	const canStudio = (f: DriveFile) => canConvert(f) || f.mime_type === 'application/pdf' || /\.pdf$/i.test(f.name);
 	const studioUrl = (f: DriveFile) => `/studio/?cosmo=${encodeURIComponent(f.id)}${f.folder_id ? `&folder=${encodeURIComponent(f.folder_id)}` : ''}`;
@@ -487,7 +480,7 @@
 		e.preventDefault();
 	}
 
-	const TITLES = { recent: 'Recent', starred: 'Starred', shared: 'Shared links', trash: 'Trash', notes: 'Notes', ask: 'Ask your notes', pages: 'Photos of pages' } as const;
+	const TITLES = { recent: 'Recent', starred: 'Starred', shared: 'Links and keys', trash: 'Trash', notes: 'Notes', ask: 'Ask your notes', pages: 'Photos of pages' } as const;
 	const NOTES = [
 		['notes', 'Notes'],
 		['ask', 'Ask'],
@@ -497,7 +490,7 @@
 	const NAV = [
 		['recent', 'Recent'],
 		['starred', 'Starred'],
-		['shared', 'Shared links'],
+		['shared', 'Links and keys'],
 		['trash', 'Trash']
 	] as const;
 	const title = $derived(place.at === 'rig' ? place.path.split('/').pop() || 'Rig' : place.at === 'drive' ? (crumbs.at(-1)?.name ?? 'Cosmo') : TITLES[place.at]);
@@ -619,6 +612,7 @@
 							<div class="cv-acts">
 								{#if place.at === 'shared'}
 									<button type="button" class="cv-btn" onclick={() => share('', 'upload')}>New link</button>
+									<button type="button" class="cv-btn" onclick={newApiKey}>New API key</button>
 								{:else if inTrash}
 									<button type="button" class="cv-btn danger" disabled={!items.length} onclick={() => begin({ kind: 'empty' })}>Empty the trash</button>
 								{:else}
@@ -651,29 +645,7 @@
 						{/snippet}
 
 						{#if place.at === 'shared'}
-							<div class="cv-scroll">
-								<PushToggle {toast} />
-								{#if keys.length}
-									<ul class="links">
-										{#each keys as k (k.token)}
-											<li class:dim={k.status !== 'active'}>
-												<div>
-													<strong>{k.label || k.target_name || 'Link'}</strong>
-													<span>{keyKind(k) === 'IN' ? 'Into' : 'To'} {k.target_ok ? k.target_name || 'My Drive' : `a deleted ${k.target_type}`}. {permSummary(k)}, {keyWhen(k)}{k.download_count ? `, ${count(k.download_count, 'download')}` : ''}{k.in_progress ? `, ${k.in_progress} uploading` : ''}</span>
-												</div>
-												<div class="row">
-													{#if k.status !== 'expired'}<button type="button" class="cv-btn" onclick={() => navigator.clipboard.writeText(keyUrl(k.token)).then(() => toast('Link copied', 'ok'))}>Copy</button>{/if}
-													<button type="button" class="cv-btn" onclick={() => (keyDialog = { target: { type: k.target_type, id: k.target_id, name: k.target_name }, preset: 'view', pickFolder: false, editing: k })}>Edit</button>
-													<button type="button" class="cv-btn danger" onclick={() => revoke(k.token)}>{k.status === 'expired' ? 'Remove' : 'Close'}</button>
-												</div>
-											</li>
-										{/each}
-									</ul>
-									<p class="note"><a href="/keys/">All keys, API keys too</a></p>
-								{:else}
-									<p class="cv-msg">No links yet. Share a file or folder to let people see it, or make an upload link to let them send you files.</p>
-								{/if}
-							</div>
+							<LinkList {keys} {toast} onchanged={() => void loadKeys()} onedit={editKey} />
 						{:else if grid && !searching}
 							<div class="cv-scroll">
 								{#if gridItems.length}
@@ -766,7 +738,7 @@
 		<nav class="tabs" aria-label="Sections">
 			<button type="button" class:here={place.at === 'drive'} onclick={() => go({ at: 'drive', folder: '' })}>Drive</button>
 			<button type="button" class:here={inNotes} onclick={() => go({ at: 'notes' })}>Notes</button>
-			<button type="button" class:here={place.at === 'shared'} onclick={() => go({ at: 'shared' })}>Shared</button>
+			<button type="button" class:here={place.at === 'shared'} onclick={() => go({ at: 'shared' })}>Links</button>
 			<button type="button" class:here={place.at === 'rig'} onclick={() => go({ at: 'rig', path: '' })}>Rig</button>
 			<button type="button" aria-expanded={drawer} onclick={() => (drawer = !drawer)}>Menu</button>
 		</nav>
@@ -843,6 +815,7 @@
 		folders={allFolders}
 		target={keyDialog.target}
 		preset={keyDialog.preset}
+		presetGroup={PRESETS[keyDialog.preset].group}
 		pickFolder={keyDialog.pickFolder}
 		editing={keyDialog.editing}
 		{keys}
@@ -890,15 +863,9 @@
 	.hit { font-size: 0.72rem; color: var(--mp-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	mark { background: var(--t5); color: inherit; border-radius: 3px; }
 
-	.links { list-style: none; margin: 1rem 0 0; padding: 0; }
-	.links li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--mp-border-subtle); font-size: 0.8rem; color: var(--mp-text-muted); }
-	.links li > div:first-child { display: grid; gap: 0.15rem; flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
-	.links strong { font-size: 0.88rem; color: var(--mp-text); }
-	.links .dim { opacity: 0.6; }
 	.note-tools { display: flex; gap: 0.5rem; padding: 0 0.8rem; }
 	.note-tools a { flex: 1; }
 	.note { font-size: 0.8rem; }
-	.note a { color: var(--mp-accent); }
 
 	.grid { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.8rem; }
 	.grid li { position: relative; border-radius: var(--r-md); }

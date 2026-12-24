@@ -8,7 +8,6 @@ interface MakeEventOpts {
 	routeId?: string | null;
 	headers?: Record<string, string>;
 	body?: BodyInit | null;
-	env?: Record<string, unknown>;
 }
 
 function makeEvent(urlStr: string, methodOrOpts: string | MakeEventOpts = 'GET') {
@@ -37,17 +36,19 @@ function makeEvent(urlStr: string, methodOrOpts: string | MakeEventOpts = 'GET')
 		route: { id: opts.routeId ?? null },
 		params: {},
 		locals: {},
-		platform: opts.env ? { env: opts.env } : undefined
+		platform: undefined
 	} as any;
 }
 
 describe('renamed app paths', () => {
-	it('sends /media (and anything under it) to /studio, keeping path and query', async () => {
+	it('sends moved pages to where they are now, keeping path and query', async () => {
 		const cases: Array<[string, string, string, number]> = [
 			['https://peckhamr.com/media', 'GET', '/studio', 301],
 			['https://peckhamr.com/media/', 'GET', '/studio/', 301],
 			['https://peckhamr.com/media/?cosmo=fil_1&folder=fld_2', 'GET', '/studio/?cosmo=fil_1&folder=fld_2', 301],
-			['https://peckhamr.com/media/x/y', 'POST', '/studio/x/y', 308]
+			['https://peckhamr.com/media/x/y', 'POST', '/studio/x/y', 308],
+			['https://peckhamr.com/keys/', 'GET', '/cosmo/#shared', 301],
+			['https://peckhamr.com/stats-ff2c94980836/?range=30d', 'GET', '/status/visitors/?range=30d', 301]
 		];
 		for (const [url, method, location, status] of cases) {
 			const res = await handle({

@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
+	import StatusTabs from '../../lib/StatusTabs.svelte';
 	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
 	import type { PageData } from './$types';
 
@@ -57,6 +58,7 @@
 	{:else}
 		{@const st = data.status}
 		{@const rig = st.rig}
+		<StatusTabs />
 		<header>
 			<h1>Status</h1>
 			<p class="muted">

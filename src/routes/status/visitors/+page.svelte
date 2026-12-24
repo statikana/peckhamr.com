@@ -1,5 +1,6 @@
 <script lang="ts">
-	import SiteBar from '../../lib/bloom/SiteBar.svelte';
+	import SiteBar from '../../../lib/bloom/SiteBar.svelte';
+	import StatusTabs from '../../../lib/StatusTabs.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -57,14 +58,15 @@
 </script>
 
 <svelte:head>
-	<title>Stats · peckhamr.com</title>
+	<title>Visitors</title>
 	<meta name="robots" content="noindex, nofollow, noarchive" />
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>
 
-<SiteBar title="Stats" accent="private" />
+<SiteBar title="Status" accent="private" />
 
 <main class="stats">
+	<StatusTabs />
 	{#if !data.authorized}
 		<section class="card denied">
 			<h1>Not authorized</h1>

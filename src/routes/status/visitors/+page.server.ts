@@ -3,10 +3,9 @@ import type { PageServerLoad } from './$types';
 import {
 	checkMetricsAccess,
 	getDashboard,
-	METRICS_PATH,
 	RANGES,
 	type RangeKey
-} from '../../lib/server/metrics.ts';
+} from '../../../lib/server/metrics.ts';
 
 export const prerender = false;
 export const ssr = true;
@@ -36,7 +35,7 @@ export const load: PageServerLoad = async ({ request, url, setHeaders }) => {
 	});
 
 	const access = await checkMetricsAccess(request);
-	const loginUrl = `/api/auth?action=login&provider=google&select=1&next=${encodeURIComponent(`${METRICS_PATH}/`)}`;
+	const loginUrl = `/api/auth?action=login&provider=google&select=1&next=${encodeURIComponent('/status/visitors/')}`;
 	if (access.status === 'anonymous') {
 		redirect(302, loginUrl);
 	}

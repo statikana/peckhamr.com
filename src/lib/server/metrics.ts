@@ -3,7 +3,7 @@
  *
  * - Page views are recorded by a client beacon (POST /api/metrics/hit) so that
  *   SvelteKit client-side navigations are counted, and non-JS crawlers mostly aren't.
- * - The dashboard lives at an unlisted URL (METRICS_PATH) and additionally
+ * - The dashboard is /status/visitors. Being the owner isn't enough: it
  *   requires a session that was created via *Google* OAuth with one of
  *   METRICS_ALLOWED_EMAILS (verified). That is tracked in `metrics_grants`, keyed
  *   by the sha256 of the session token, written only by the Google OAuth callback.
@@ -12,7 +12,8 @@ import { sha256Hex } from './crypto.ts';
 import { services } from './services.ts';
 import { resolveAuth } from './auth.ts';
 
-export const METRICS_PATH = '/stats-ff2c94980836';
+/** Looking at the numbers isn't a visit. */
+export const METRICS_PATH = '/status';
 export const METRICS_ALLOWED_EMAILS = ['peckhamr@umich.edu', 'ryanoc1026@gmail.com'];
 const GRANT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
