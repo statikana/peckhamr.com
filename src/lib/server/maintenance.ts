@@ -80,6 +80,12 @@ interface SchemaRow {
 }
 
 /**
+ * Names of the full-text indexes. They are saved empty and filled again from what they index
+ * (notesIndex.ts); SQLite makes their inner tables, `<name>_...`, itself.
+ */
+const searchIndexes = (schema: Array<{ name: string; sql: string | null }>) => schema.filter((i) => /^CREATE VIRTUAL TABLE/i.test(i.sql || '')).map((i) => i.name);
+
+/**
  * Full logical dump: CREATE TABLE statements, one INSERT per row, then indexes.
  * One row per statement keeps each statement under D1's statement size limit for ordinary rows.
  */
@@ -91,9 +97,7 @@ export async function dumpDatabase(db: D1Database, pageSize = 500): Promise<{ sq
 			 ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`
 		)
 		.all<SchemaRow>();
-	// A search index is saved empty and filled again from the notes (notesIndex.ts). SQLite makes its
-	// inner tables itself.
-	const virtual = (schema.results || []).filter((i) => /^CREATE VIRTUAL TABLE/i.test(i.sql)).map((i) => i.name);
+	const virtual = searchIndexes(schema.results || []);
 	const items = (schema.results || []).filter((i) => !virtual.some((v) => i.name.startsWith(`${v}_`)));
 	const out: string[] = [`-- D1 backup, ${new Date().toISOString()}`];
 	const rows: Record<string, number> = {};
@@ -178,10 +182,11 @@ export async function verifyBackups(bucket: MaintenanceBucket, now: number): Pro
 			const check = db.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
 			if (check?.integrity_check !== 'ok') throw new Error(`${name}: integrity check says ${check?.integrity_check}`);
 			const tables = db
-				.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
-				.all() as Array<{ name: string }>;
+				.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
+				.all() as Array<{ name: string; sql: string | null }>;
+			const virtual = searchIndexes(tables);
 			let rows = 0;
-			for (const t of tables) rows += Number((db.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(t.name)}`).get() as { n: number }).n);
+			for (const t of tables.filter((t) => !virtual.some((v) => t.name === v || t.name.startsWith(`${v}_`)))) rows += Number((db.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(t.name)}`).get() as { n: number }).n);
 			const expected = Number(obj.customMetadata?.rows);
 			if (Number.isFinite(expected) && obj.customMetadata?.rows !== undefined && expected !== rows) {
 				throw new Error(`${name}: restored ${rows} rows, the backup recorded ${expected}`);

@@ -8,7 +8,7 @@ SvelteKit site and apps, self-hosted on the rig under Node. Production (deploys,
 Every push to `master` goes live by itself once CI passes, so unfinished work belongs on a branch. Commit, `git push`, then `npm run deploy` to watch it go live, without stopping to ask in between. Exception: stop and flag it first if the change adds a migration that drops or rewrites data, or touches what `server/files/main.ts` is built from. The rig holds such versions; only use `DEPLOY_APPROVE=1` after Ryan said yes to that change.
 
 ## Before every commit
-- `npm run check` and `npm run test:core`
+- `npm run verify` (types and tests). A hook runs it again before `master` is pushed
 - For Magic changes: `node --test 'src/lib/magic/**/*.test.ts'`, and read `src/lib/magic/docs/` before touching the engine
 - `npm run build` if you touched dependencies, `server/site/` or anything loaded at startup
 

@@ -9,12 +9,13 @@
     "start": "node build/server.mjs",
     "preview": "npm run build && PECKHAMR_DATA=.data node build/server.mjs",
     "deploy": "bash scripts/deploy-rig.sh",
-    "prepare": "svelte-kit sync || echo ''",
+    "prepare": "svelte-kit sync || echo ''; git config core.hooksPath .githooks || true",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "test:core": "node --test src/lib/courses/*.test.ts src/lib/notes/*.test.ts src/lib/studio/*.test.ts src/lib/cosmo/*.test.ts src/lib/cosmo/rig/*.test.ts src/lib/cosmo/drive/*.test.ts src/lib/tex/*.test.ts src/lib/apps.test.ts src/hooks.server.test.ts src/lib/server/*.test.ts src/lib/server/node/*.test.ts scripts/*.test.ts",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
-    "courses:sync": "node scripts/sync-umich-catalog.mjs --sync"
+    "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
+    "verify": "npm run check && npm run test:core"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "^6.0.8",

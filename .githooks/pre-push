@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Pushing master puts it live, so the quick checks have to pass first. `npm install` turns this on.
+set -euo pipefail
+while read -r _ sha ref _; do
+    [[ "$ref" == refs/heads/master && "$sha" != 0000000* ]] || continue
+    npm run --silent verify >/tmp/peckhamr-verify.$$ 2>&1 || { grep -E "ERROR|✖|AssertionError" /tmp/peckhamr-verify.$$ | head -20 >&2; rm -f /tmp/peckhamr-verify.$$; echo "pre-push: the checks fail, so master isn't pushed (npm run verify)" >&2; exit 1; }
+    rm -f /tmp/peckhamr-verify.$$
+done
