@@ -29,17 +29,22 @@ export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1) ||
  * neither Cloudflare nor the visit counter.
  *
  *   (nothing)  #folder=ID  #file=ID  #recent  #starred  #shared  #trash   Cosmo
+ *   #notes     #notes=quantum/notes/x.md&h=Heading  #ask  #pages         class notes
  *   #rig       #/mnt/steam/Games                                         the rig's disks
  */
 export type Place =
 	| { at: 'drive'; folder: string }
 	| { at: 'file'; id: string }
 	| { at: 'recent' | 'starred' | 'shared' | 'trash' }
+	| { at: 'notes'; note?: string; heading?: string }
+	/** Questions about the notes, and photos of pages on their way into them. */
+	| { at: 'ask' | 'pages' }
 	| { at: 'rig'; path: string };
 
 export function toHash(p: Place): string {
 	if (p.at === 'rig') return p.path ? `#${p.path.split('/').map(encodeURIComponent).join('/')}` : '#rig';
 	if (p.at === 'drive') return p.folder ? `#folder=${encodeURIComponent(p.folder)}` : '#';
+	if (p.at === 'notes') return p.note ? `#notes=${p.note.split('/').map(encodeURIComponent).join('/')}${p.heading ? `&h=${encodeURIComponent(p.heading)}` : ''}` : '#notes';
 	if (p.at === 'file') return `#file=${encodeURIComponent(p.id)}`;
 	return `#${p.at}`;
 }
@@ -48,6 +53,11 @@ export function fromHash(hash: string): Place {
 	try {
 		if (h.startsWith('/')) return { at: 'rig', path: decodeURIComponent(h) };
 		if (h === 'rig') return { at: 'rig', path: '' };
+		if (h === 'notes' || h === 'ask' || h === 'pages') return { at: h };
+		if (h.startsWith('notes=')) {
+			const [note, heading = ''] = h.slice(6).split('&h=').map(decodeURIComponent);
+			return { at: 'notes', note, heading };
+		}
 		if (h === 'recent' || h === 'starred' || h === 'shared' || h === 'trash') return { at: h };
 		if (h.startsWith('folder=')) return { at: 'drive', folder: decodeURIComponent(h.slice(7)) };
 		if (h.startsWith('file=')) return { at: 'file', id: decodeURIComponent(h.slice(5)) };

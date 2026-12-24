@@ -15,6 +15,7 @@ import { request as httpRequest } from 'node:http';
 import { getCourseMeta } from '../notes/organization.ts';
 import { randomHex } from './cf.ts';
 import { KeyError } from './driveKeys.ts';
+import { notifyOwner } from './webPush.ts';
 import { queueJob, type JobInput, type JobRow } from './studioApi.ts';
 
 export interface ReadPage {
@@ -86,7 +87,7 @@ export async function noteCourses(notesDb: D1Database): Promise<{ courses: Recor
 export async function addPhoto(
 	dbs: { drive: D1Database; notes: D1Database },
 	bucket: R2Bucket,
-	input: { ownerId: string; name: string; mime: string; bytes: ArrayBuffer; course: string; hint: string; runnerSecret: string },
+	input: { ownerId: string; name: string; mime: string; bytes: ArrayBuffer; course: string; hint: string; taken?: string; runnerSecret: string },
 	now: number
 ): Promise<string> {
 	if (!input.mime.startsWith('image/') && !/\.(jpe?g|png|heic|heif|webp)$/i.test(input.name)) throw new KeyError('Send a photo of the page', 415);
@@ -101,7 +102,7 @@ export async function addPhoto(
 		.bind(id, input.name.slice(0, 180), input.mime, key, input.course, input.hint.slice(0, 500), input.bytes.byteLength, now)
 		.run();
 	const { courses, topics } = await noteCourses(dbs.notes);
-	const options = { upload: id, courses, topics, course: input.course, hint: input.hint.slice(0, 500) };
+	const options = { upload: id, courses, topics, course: input.course, hint: input.hint.slice(0, 500), taken: input.taken || '' };
 	await queueJob(dbs.drive, bucket, { ownerId: input.ownerId, key: null, op: 'note_photo', name: input.name, mime: input.mime, options, saveFolderId: null, runnerSecret: input.runnerSecret }, input.bytes, now);
 	return id;
 }
@@ -122,12 +123,15 @@ export async function queueLecture(
 const isDay = (s: string) => /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s);
 const dayOf = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Detroit' });
 
-/** The day a page is about. A handwritten date can be misread, so it has to be near when the photo was taken. */
+/**
+ * The day a page is about; '' if nothing says. A handwritten date can be misread, so it has to be near
+ * when the photo was taken. The day it was uploaded says nothing: old pages get sent too.
+ */
 export function pageDay(page: Pick<ReadPage, 'date' | 'taken'>, uploadedAt: number): string {
-	const taken = isDay(page.taken) && Date.parse(page.taken) <= uploadedAt + 86_400_000 ? page.taken : dayOf(uploadedAt);
+	const taken = isDay(page.taken) && Date.parse(page.taken) <= uploadedAt + 86_400_000 ? page.taken : '';
 	if (!isDay(page.date)) return taken;
-	const before = (Date.parse(taken) - Date.parse(page.date)) / 86_400_000;
-	return before >= -1 && before <= 60 ? page.date : taken;
+	const before = (Date.parse(taken || dayOf(uploadedAt)) - Date.parse(page.date)) / 86_400_000;
+	return before >= -1 && before <= (taken ? 60 : 200) ? page.date : taken;
 }
 
 const pageOf = (summary: string): (ReadPage & { error?: string }) | null => {
@@ -142,7 +146,7 @@ const pageOf = (summary: string): (ReadPage & { error?: string }) | null => {
 export async function noteJobDone(dbs: { drive: D1Database; notes: D1Database }, bucket: R2Bucket, jobId: string, now: number, place: Place = placeInVault): Promise<void> {
 	const job = await dbs.drive.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
 	if (!job || (job.op !== 'note_photo' && job.op !== 'lecture_notes')) return;
-	const options = JSON.parse(job.options_json || '{}') as { upload?: string; course?: string; date?: string };
+	const options = JSON.parse(job.options_json || '{}') as { upload?: string; course?: string; date?: string; taken?: string };
 	const summary = JSON.parse(job.summary_json || '{}') as { note?: Partial<ReadPage>; error?: string };
 	const ok = job.status === 'converted' && !!summary.note;
 	const out = ok ? await bucket.get(job.output_r2_key) : null;
@@ -152,6 +156,7 @@ export async function noteJobDone(dbs: { drive: D1Database; notes: D1Database },
 		try {
 			const { path } = await place({ kind: 'lecture', course: options.course || '', date: options.date || dayOf(job.created_at), title: String(summary.note!.title || '') }, await out.bytes());
 			await dbs.drive.prepare('UPDATE studio_jobs SET summary_json = ? WHERE id = ?').bind(JSON.stringify({ ...summary, note_path: path }), jobId).run();
+			await notifyOwner(dbs.drive, job.owner_id, { title: 'Lecture notes are ready', body: String(summary.note!.title || job.filename), url: `/cosmo#notes=${encodeURIComponent(path.replace(/^classes\//, ''))}`, tag: jobId }).catch((err) => console.warn('push', err));
 		} catch (err) {
 			await dbs.drive.prepare('UPDATE studio_jobs SET save_error = ? WHERE id = ?').bind(`The notes are ready but couldn’t be filed: ${(err as Error).message}`, jobId).run();
 		}
@@ -163,9 +168,10 @@ export async function noteJobDone(dbs: { drive: D1Database; notes: D1Database },
 		dbs.notes.prepare("UPDATE note_uploads SET status = ?, summary = COALESCE(?, summary), routed_to = COALESCE(?, routed_to), synced_at = ? WHERE id = ?").bind(status, more.summary ?? null, more.routed_to ?? null, now, id).run();
 	if (!out) return void (await set('error', { summary: JSON.stringify({ error: summary.error || 'The photo couldn’t be read' }) }));
 	const page = summary.note as ReadPage;
+	page.taken ||= options.taken || ''; // no camera data in it: the file's own date
 	await bucket.put(`note-uploads/${id}/scan`, await out.arrayBuffer(), { httpMetadata: { contentType: 'image/jpeg' } });
 	await set(page.kind === 'personal' ? 'personal' : 'waiting', { summary: JSON.stringify(page) });
-	if (page.kind !== 'personal' && page.course && page.sure !== 'low') await fileUpload(dbs.notes, bucket, id, {}, now, place).catch(() => {}); // it stays waiting, with the reason
+	if (page.kind !== 'personal' && page.course && page.sure !== 'low' && pageDay(page, job.created_at)) await fileUpload(dbs.notes, bucket, id, {}, now, place).catch(() => {}); // it stays waiting, with the reason
 }
 
 /** Files a page that was read, where it seems to belong or where someone says. */
@@ -178,8 +184,10 @@ export async function fileUpload(notesDb: D1Database, bucket: R2Bucket, id: stri
 	if (!page || !scan) throw new KeyError('This photo hasn’t been read yet', 409);
 	if (where.date && !isDay(where.date)) throw new KeyError('The date has to look like 2026-12-24', 400);
 	const course = where.course || page.course;
+	const date = where.date || pageDay(page, row.created_at);
+	if (!course || !date) throw new KeyError(course ? 'Say which day it’s from' : 'Say which course it’s for', 400);
 	try {
-		const { path } = await place({ kind: 'photo', course, date: where.date || pageDay(page, row.created_at), title: page.title, text: page.text, name: row.filename }, await scan.bytes());
+		const { path } = await place({ kind: 'photo', course, date, title: page.title, text: page.text, name: row.filename }, await scan.bytes());
 		await notesDb.prepare("UPDATE note_uploads SET status = 'filed', routed_to = ?, synced_at = ? WHERE id = ?").bind(path, now, id).run();
 		return { path };
 	} catch (err) {

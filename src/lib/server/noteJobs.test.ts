@@ -52,10 +52,12 @@ test('a photo is read and filed by itself', async (t) => {
 
 test('what is unclear waits for someone, personal photos go nowhere', async (t) => {
 	const { dbs, bucket, sent, place, photo, read } = setup(t);
-	for (const p of [page({ sure: 'low' }), page({ course: '' }), page({ kind: 'personal', course: '' })]) await read((await photo()).job.job.id, p);
+	for (const p of [page({ sure: 'low' }), page({ course: '' }), page({ taken: '' }), page({ kind: 'personal', course: '' })]) await read((await photo()).job.job.id, p);
 	assert.equal(sent.length, 0);
 	const list = await listUploads(dbs.notes);
-	assert.deepEqual(list.map((u) => u.status).sort(), ['personal', 'waiting', 'waiting']);
+	assert.deepEqual(list.map((u) => u.status).sort(), ['personal', 'waiting', 'waiting', 'waiting']);
+	const undated = list.find((u) => u.page?.course && !u.page.date)!;
+	await assert.rejects(fileUpload(dbs.notes, bucket, undated.id, {}, NOW, place), /which day/);
 	const unclear = list.find((u) => u.status === 'waiting' && !u.page!.course)!;
 	await assert.rejects(fileUpload(dbs.notes, bucket, unclear.id, { course: 'stats', date: 'tomorrow' }, NOW, place), /date/);
 	await fileUpload(dbs.notes, bucket, unclear.id, { course: 'stats', date: '2026-12-01' }, NOW, place);
@@ -105,13 +107,15 @@ test('a lecture becomes a note in its course', async (t) => {
 	assert.deepEqual(sent, [{ kind: 'lecture', course: 'quantum', date: '2026-11-09', title: 'Noise' }]);
 });
 
-test('the day of a page: written if believable, else the camera, else today', () => {
+test('the day of a page: written if believable, else the camera, else nobody knows', () => {
 	const day = (date: string, taken: string) => pageDay({ date, taken }, NOW);
 	assert.equal(day('2026-12-18', '2026-12-20'), '2026-12-18');
 	assert.equal(day('2021-12-18', '2026-12-20'), '2026-12-20');
 	assert.equal(day('2026-12-30', '2026-12-20'), '2026-12-20');
-	assert.equal(day('', ''), '2026-12-24');
-	assert.equal(day('nonsense', '2030-01-01'), '2026-12-24');
+	assert.equal(day('2026-11-05', ''), '2026-11-05');
+	assert.equal(day('2021-11-05', ''), '');
+	assert.equal(day('', ''), '');
+	assert.equal(day('nonsense', '2030-01-01'), '');
 });
 
 test('courses come from the vault', async (t) => {

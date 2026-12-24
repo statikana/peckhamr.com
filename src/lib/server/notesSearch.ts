@@ -1,4 +1,5 @@
 /** Search in the class notes, by section (the note_sections index, kept by notesIndex.ts). */
+import { plain } from '../notes/sections.ts';
 
 export interface NoteHit {
 	path: string;
@@ -46,8 +47,15 @@ export async function searchSections(db: D1Database, q: string, { course = '', l
 	const all = await run(terms.join(' AND '));
 	const seen = new Set(all.map((h) => `${h.path}\n${h.heading}`));
 	const some = all.length < limit && terms.length > 1 ? (await run(terms.join(' OR '))).filter((h) => !seen.has(`${h.path}\n${h.heading}`)) : [];
-	return [...all, ...some].slice(0, limit).map((h) => ({ ...h, snippet: (h.snippet || h.body.slice(0, 180)).replace(/\s+/g, ' ').trim() }));
+	return [...all, ...some].slice(0, limit).map((h) => ({ ...h, snippet: unmarked(h.snippet || h.body.slice(0, 180)) }));
 }
+
+/** A cut-out of a note without its markup, some of which may be cut in half. */
+const unmarked = (s: string) =>
+	plain(s.replace(/\s+/g, ' '))
+		.replace(/!?\[\[(?:[^\]|]*\|)?|\]\]/g, '')
+		.replace(/\*+|(^|… )(?:[->#]+ )+/g, '$1')
+		.trim();
 
 /** One hit per note, its best section. */
 export async function searchNotes(db: D1Database, q: string, { course = '', limit = 20 } = {}): Promise<NoteHit[]> {

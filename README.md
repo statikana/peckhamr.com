@@ -17,7 +17,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 |---|---|
 | `/`, `/resume` | Portfolio home with an embedded terminal, and the resume |
 | `/cosmo` | File drive over a real folder: share and upload links, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
-| `/notes` | Notes app and sync API (an Obsidian vault publishes here) |
+| `/notes` | Class notes from the Obsidian vault on the rig, public and read-only. In Cosmo they're under Notes, with questions answered from them (the rig's model), photos of pages and lecture notes |
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
 | `/tex` | LaTeX editor: live preview, PDF builds on the server |
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
@@ -59,6 +59,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Databases, file bucket, background tasks | `src/lib/server/platform.ts` |
 | How code reaches them (`getAuthDb`, `getDriveBucket`, `getEnvVar`...) | `src/lib/server/cf.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
+| Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/node/notesIndex.ts` / `src/lib/server/notesAsk.ts` / `src/lib/server/noteJobs.ts` |
 | Cosmo's folder, and keeping the database in step with it | `src/lib/server/node/cosmoTree.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/ownerUploads.ts` / `src/lib/server/driveKeys.ts` |
 | SQLite wrapper and file store | `src/lib/server/sqliteD1.ts`, `src/lib/server/node/fsBucket.ts` |

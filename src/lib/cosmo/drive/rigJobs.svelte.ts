@@ -6,7 +6,7 @@ export type RigOp = 'transcribe' | 'ocr';
 export interface RigJob {
 	id: string;
 	name: string;
-	op: RigOp;
+	op: RigOp | 'lecture';
 	/** What it's doing, with a percentage once there is one. */
 	state: string;
 }
@@ -33,8 +33,13 @@ export class RigJobs {
 		const q = new URLSearchParams({ op, file: f.id, ...(saveTo === undefined ? {} : { save: '1', folder_id: saveTo }) });
 		const sent = await fetch(`/studio/api?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: 'cosmo' }).then((r) => r.json()).catch(() => null);
 		if (!sent?.ok) throw new Error(sent?.error || 'Couldn’t reach the rig');
-		const id: string = sent.job.id;
-		this.running = [...this.running, { id, name: f.name, op, state: 'waiting its turn' }];
+		return this.follow(sent.job.id, f.name, op);
+	}
+
+	/** Waits for a job, showing how far it is. Throws what went wrong. */
+	async follow(id: string, name: string, op: RigJob['op']): Promise<{ text: string; savedId: string; note: string }> {
+		this.running = [...this.running.filter((j) => j.id !== id), { id, name, op, state: 'waiting its turn' }];
+		this.#remember();
 		const say = (state: string) => (this.running = this.running.map((j) => (j.id === id ? { ...j, state } : j)));
 		try {
 			for (let misses = 0; ; ) {
@@ -50,12 +55,29 @@ export class RigJobs {
 				if (j.status === 'error') throw new Error(j.error);
 				if (j.status === 'converted') {
 					if (j.save_error) throw new Error(j.save_error);
-					return { text: j.text, savedId: j.saved_file_id };
+					return { text: j.text, savedId: j.saved_file_id, note: j.note_path ?? '' };
 				}
 				say(j.progress ? `${j.progress.what.toLowerCase() || 'working'}, ${j.progress.pct}%` : d.rig_online ? 'waiting its turn' : 'waiting for the rig');
 			}
 		} finally {
 			this.running = this.running.filter((j) => j.id !== id);
+			this.#remember();
+		}
+	}
+
+	/** Lecture jobs outlast the page. */
+	#remember() {
+		try {
+			localStorage.setItem('cosmo-lectures', JSON.stringify(this.running.filter((j) => j.op === 'lecture').map(({ id, name }) => ({ id, name }))));
+		} catch {
+			// private window
+		}
+	}
+	remembered(): Array<{ id: string; name: string }> {
+		try {
+			return JSON.parse(localStorage.getItem('cosmo-lectures') ?? '[]');
+		} catch {
+			return [];
 		}
 	}
 

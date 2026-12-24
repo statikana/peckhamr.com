@@ -1,9 +1,25 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { Config } from 'dompurify';
+	import type { NoteLinks } from './markdown';
+	import { scrollToward } from './scroll';
 
-	/** A Markdown file, rendered (default) or as source. Used by the drive preview and share links. */
-	let { source }: { source: string } = $props();
+	/**
+	 * A Markdown file, rendered (default) or as source. Used by the drive preview, share links and,
+	 * with `notes`, class notes: links between them and their pictures work, and there is no source view.
+	 */
+	let {
+		source,
+		notes,
+		heading = '',
+		onready
+	}: {
+		source: string;
+		notes?: NoteLinks;
+		/** Scroll to this heading once it's there. */
+		heading?: string;
+		onready?: (root: HTMLElement) => void;
+	} = $props();
 
 	let mode = $state<'preview' | 'source'>('preview');
 	let html = $state('');
@@ -12,11 +28,12 @@
 
 	$effect(() => {
 		const text = source;
+		const links = notes;
 		let stale = false;
 		failed = false;
 		(async () => {
 			try {
-				const [{ renderMarkdown, SANITIZE, OWN_NAME }, { default: createPurify }] = await Promise.all([
+				const [{ renderMarkdown, SANITIZE, SANITIZE_NOTES, OWN_NAME }, { default: createPurify }] = await Promise.all([
 					import('./markdown'),
 					import('dompurify')
 				]);
@@ -26,7 +43,7 @@
 					if ((data.attrName === 'class' || data.attrName === 'id') && !OWN_NAME.test(data.attrValue)) data.keepAttr = false;
 				});
 				purify.addHook('afterSanitizeAttributes', (node) => {
-					if (node.tagName === 'A' && !(node.getAttribute('href') ?? '#').startsWith('#')) {
+					if (node.tagName === 'A' && !/^(#|\/notes\/)/.test(node.getAttribute('href') ?? '#')) {
 						node.setAttribute('target', '_blank');
 						node.setAttribute('rel', 'noopener noreferrer nofollow');
 					}
@@ -35,7 +52,7 @@
 						node.setAttribute('referrerpolicy', 'no-referrer');
 					}
 				});
-				const clean = purify.sanitize(renderMarkdown(text), SANITIZE as Config) as unknown as string;
+				const clean = purify.sanitize(renderMarkdown(text, links), (links ? SANITIZE_NOTES : SANITIZE) as Config) as unknown as string;
 				if (!stale) html = clean;
 			} catch (err) {
 				console.error('[cosmo] markdown preview failed', err);
@@ -64,31 +81,58 @@
 
 	// Math is typeset after sanitizing, from plain text. Without KaTeX (offline) the TeX stays readable.
 	$effect(() => {
+		const to = heading;
 		if (mode !== 'preview' || !html || !root) return;
 		const el = root;
 		void (async () => {
 			await tick();
 			const math = [...el.querySelectorAll<HTMLElement>('.md-math')];
-			if (!math.length) return;
-			const katex = await loadKatex();
-			if (!katex) return;
-			for (const m of math) {
+			const katex = math.length ? await loadKatex() : null;
+			for (const m of katex ? math : []) {
 				if (!m.isConnected || m.querySelector('.katex')) continue;
-				katex.render(m.textContent ?? '', m, { displayMode: m.classList.contains('md-display'), throwOnError: false, trust: false });
+				katex!.render(m.textContent ?? '', m, { displayMode: m.classList.contains('md-display'), throwOnError: false, trust: false });
 			}
+			if (!el.isConnected) return;
+			onready?.(el);
+			if (to) await showHeading(el, to);
 		})();
 	});
+
+	async function showHeading(el: HTMLElement, name: string) {
+		const { slug } = await import('./markdown');
+		const words = (s: string | null) => (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+		const all = [...el.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')];
+		const at = all.find((h) => h.id === `md-${slug(name)}`) ?? all.find((h) => words(h.textContent) === words(name));
+		if (!at) return;
+		const go = () => scrollToward(at);
+		go();
+		// Pictures above it push it down as they load, until someone scrolls.
+		const stop = new AbortController();
+		el.addEventListener('load', go, { capture: true, signal: stop.signal });
+		for (const e of ['wheel', 'touchstart', 'keydown', 'mousedown']) window.addEventListener(e, () => stop.abort(), { signal: stop.signal, passive: true });
+		setTimeout(() => stop.abort(), 5000);
+	}
+
+	/** Links to a heading in this file. The address after the # belongs to the app around it. */
+	function onclick(e: MouseEvent) {
+		const a = (e.target as HTMLElement).closest?.('a[href^="#md-"]');
+		if (!a) return;
+		e.preventDefault();
+		const at = root?.querySelector(`#${CSS.escape(decodeURIComponent(a.getAttribute('href')!.slice(1)))}`);
+		if (at) scrollToward(at, 'top', 'smooth');
+	}
 </script>
 
 <div class="md-view">
-	<div class="md-modes" role="group" aria-label="View">
+	{#if !notes}<div class="md-modes" role="group" aria-label="View">
 		<button type="button" class:active={mode === 'preview'} aria-pressed={mode === 'preview'} onclick={() => (mode = 'preview')}>Preview</button>
 		<button type="button" class:active={mode === 'source'} aria-pressed={mode === 'source'} onclick={() => (mode = 'source')}>Source</button>
-	</div>
+	</div>{/if}
 	{#if mode === 'source' || failed}
 		<pre class="md-source">{source}</pre>
 	{:else if html}
-		<article class="md" bind:this={root}>{@html html}</article>
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+		<article class="md" bind:this={root} {onclick}>{@html html}</article>
 	{:else}
 		<p class="md-wait">Loading preview…</p>
 	{/if}
@@ -137,6 +181,17 @@
 	.md :global([align='center']) { text-align: center; }
 	.md :global([align='right']) { text-align: right; }
 	.md :global(img) { max-width: 100%; height: auto; border-radius: var(--r-sm); }
+	.md :global(mark) { background: color-mix(in srgb, var(--mp-yellow) 32%, transparent); color: inherit; border-radius: 3px; padding: 0 0.12em; }
+	.md :global(.md-gone) { color: var(--mp-text-muted); }
+	.md :global(.md-cite) { font-size: 0.72em; line-height: 0; margin-left: 0.1em; }
+	.md :global(.md-callout) { --tone: var(--mp-accent-secondary); margin: 0 0 1em; padding: 0.7em 1em; border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--mp-border)); border-radius: var(--r-sm); background: color-mix(in srgb, var(--tone) 7%, transparent); }
+	.md :global(.md-callout > :last-child) { margin-bottom: 0; }
+	.md :global(.md-callout-title), .md :global(.md-callout > summary) { margin: 0 0 0.4em; font-weight: 650; color: var(--mp-text); }
+	.md :global(details.md-callout:not([open]) > summary) { margin: 0; }
+	.md :global(:is(.md-call-tip, .md-call-success, .md-call-check, .md-call-done, .md-call-hint)) { --tone: var(--mp-green); }
+	.md :global(:is(.md-call-warning, .md-call-caution, .md-call-attention, .md-call-question, .md-call-help, .md-call-faq, .md-call-example, .md-call-todo)) { --tone: var(--mp-yellow); }
+	.md :global(:is(.md-call-danger, .md-call-error, .md-call-bug, .md-call-failure, .md-call-fail)) { --tone: var(--mp-red); }
+	.md :global(:is(.md-call-quote, .md-call-cite)) { --tone: var(--mp-text-muted); }
 	.md :global(.md-noimg) { color: var(--mp-text-muted); font-style: italic; }
 	.md :global(hr) { border: 0; border-top: 1px solid var(--mp-border); margin: 1.6em 0; }
 	.md :global(summary) { cursor: pointer; }

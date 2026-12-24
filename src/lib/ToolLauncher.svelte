@@ -42,7 +42,7 @@
 
 	const TOOLS: Tool[] = [
 		{ id: 'cosmo', label: 'Cosmo', hint: 'Files, share links, clipboard', keywords: 'drive cloud folders storage upload sync', href: appUrl('cosmo'), tint: 't2' },
-		{ id: 'notes', label: 'Notes', hint: 'Class notes and scans', keywords: 'markdown latex study lectures upload obsidian vault', href: appUrl('notes'), tint: 't5' },
+		{ id: 'notes', label: 'Notes', hint: 'Class notes to read and search', keywords: 'markdown latex study lectures obsidian vault', href: appUrl('notes'), tint: 't5' },
 		{ id: 'studio', label: 'Studio', hint: 'Convert, trim, transcribe', keywords: 'media ffmpeg pdf audio video ocr transcribe', href: appUrl('studio'), tint: 't1' },
 		{ id: 'courses', label: 'Courses', hint: 'UMich degree planner', keywords: 'degree audit flowchart roadmap minors eecs schedule', href: appUrl('courses'), tint: 't4' },
 		{ id: 'tex', label: 'TeX', hint: 'LaTeX editor and PDFs', keywords: 'compile katex math paper overleaf', href: appUrl('tex'), tint: 't3' },

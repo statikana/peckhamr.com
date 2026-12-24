@@ -1,8 +1,4 @@
-export type NoteKind = 'overview' | 'personal' | 'recording' | 'homework' | 'topic' | 'crib';
-
-export type NoteKindFilter = 'all' | 'personal' | 'recording' | 'homework' | 'topic' | 'crib' | 'starred';
-
-export type NoteSortMode = 'smart' | 'recent' | 'alpha';
+/** The class notes: which files are public, their courses, and the order they're listed in. */
 
 export interface NoteSummaryItem {
 	path: string;
@@ -21,32 +17,6 @@ export interface CourseMeta {
 	name: string;
 	accent: 'purple' | 'cyan' | 'green' | 'yellow' | 'orange' | 'red' | 'muted';
 	order: number;
-}
-
-export interface ClassifiedNote {
-	note: NoteSummaryItem;
-	courseKey: string;
-	subfolderKey: string;
-	subfolderLabel: string;
-	subfolderOrder: number;
-	kind: NoteKind;
-	kindLabel: string;
-	displayRel: string;
-	vaultDisplayPath: string;
-	isIndex: boolean;
-}
-
-export interface SubfolderGroup {
-	key: string;
-	label: string;
-	order: number;
-	items: ClassifiedNote[];
-}
-
-export interface CourseSectionGroup {
-	meta: CourseMeta;
-	totalCount: number;
-	subfolders: SubfolderGroup[];
 }
 
 export interface FrontmatterMeta {
@@ -173,14 +143,6 @@ export function inferCourseFromPath(normPath: string): string {
 }
 
 /**
- * Display the true path inside `/home/ryan/obsidian/umich/classes/`.
- */
-export function toVaultDisplayPath(notePath: string): string {
-	const clean = notePath.replace(/^classes\//i, '');
-	return `classes/${clean}`;
-}
-
-/**
  * Extract lightweight YAML frontmatter metadata (title, date, tags, course) and fallback H1 title.
  */
 export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitled'): FrontmatterMeta {
@@ -270,298 +232,52 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 	};
 }
 
-function titleCaseSegment(seg: string): string {
-	return seg
-		.replace(/[-_]+/g, ' ')
-		.replace(/\b\w/g, (m) => m.toUpperCase());
+export interface NoteGroup {
+	label: string;
+	notes: NoteSummaryItem[];
+}
+export interface CourseGroup {
+	meta: CourseMeta;
+	count: number;
+	groups: NoteGroup[];
 }
 
-export function classifyNote(note: NoteSummaryItem): ClassifiedNote {
-	const p = note.path;
-	const inferred = inferCourseFromPath(p);
-	const courseKey =
-		note.course && note.course !== 'general' && !BLOCKED_COURSES.has(note.course.toLowerCase())
-			? note.course.toLowerCase()
-			: inferred;
-	const meta = getCourseMeta(courseKey);
-	const vaultDisplayPath = toVaultDisplayPath(p);
-	const fileName = p.split('/').pop() || p;
-	const stem = fileName.replace(/\.md$/i, '');
-	const stemLow = stem.toLowerCase();
+/** Folders inside a course, in the order they're most used. Others follow, by name. */
+const FOLDERS: Record<string, string> = { '': 'Overview', notes: 'My notes', recordings: 'Lectures', homework: 'Homework and exams', topics: 'Topics' };
+const order = Object.keys(FOLDERS);
+const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+const folderOf = (path: string) => (path.split('/').length > 2 ? path.split('/')[1].toLowerCase() : '');
+const DATED = /\/lecture_\d{4}_\d{2}_\d{2}/i;
 
-	const parts = p.split('/');
-	const subDir = parts.length >= 3 ? parts[1].toLowerCase() : '';
-	const rest = parts.length >= 2 ? parts.slice(1).join('/') : p;
-
-	if (subDir === 'notes') {
-		return {
-			note,
-			courseKey: meta.key,
-			subfolderKey: 'notes',
-			subfolderLabel: 'Personal Notes',
-			subfolderOrder: 1,
-			kind: 'personal',
-			kindLabel: 'personal',
-			displayRel: parts.slice(2).join('/'),
-			vaultDisplayPath,
-			isIndex: false
-		};
+export function groupNotes(notes: NoteSummaryItem[]): CourseGroup[] {
+	const courses = new Map<string, Map<string, NoteSummaryItem[]>>();
+	for (const n of notes) {
+		const folders = courses.get(n.course) ?? new Map<string, NoteSummaryItem[]>();
+		courses.set(n.course, folders);
+		folders.set(folderOf(n.path), [...(folders.get(folderOf(n.path)) ?? []), n]);
 	}
-
-	if (subDir === 'recordings' || subDir === 'lectures') {
-		return {
-			note,
-			courseKey: meta.key,
-			subfolderKey: 'recordings',
-			subfolderLabel: 'Lecture Recordings',
-			subfolderOrder: 2,
-			kind: 'recording',
-			kindLabel: 'recording',
-			displayRel: parts.slice(2).join('/'),
-			vaultDisplayPath,
-			isIndex: false
-		};
-	}
-
-	if (subDir === 'homework') {
-		return {
-			note,
-			courseKey: meta.key,
-			subfolderKey: 'homework',
-			subfolderLabel: 'Homework & Exams',
-			subfolderOrder: 3,
-			kind: 'homework',
-			kindLabel: 'hw / exam',
-			displayRel: parts.slice(2).join('/'),
-			vaultDisplayPath,
-			isIndex: false
-		};
-	}
-
-	if (subDir === 'topics') {
-		return {
-			note,
-			courseKey: meta.key,
-			subfolderKey: 'topics',
-			subfolderLabel: 'Topic Hubs',
-			subfolderOrder: 4,
-			kind: 'topic',
-			kindLabel: 'topic',
-			displayRel: parts.slice(2).join('/'),
-			vaultDisplayPath,
-			isIndex: false
-		};
-	}
-
-	if (subDir) {
-		return {
-			note,
-			courseKey: meta.key,
-			subfolderKey: subDir,
-			subfolderLabel: titleCaseSegment(parts[1]),
-			subfolderOrder: 5,
-			kind: 'personal',
-			kindLabel: subDir,
-			displayRel: parts.slice(2).join('/'),
-			vaultDisplayPath,
-			isIndex: false
-		};
-	}
-
-	const isCrib = /crib|roadmap|notecard|formula|template|ci mean/i.test(stem);
-	const isIndex =
-		stemLow === meta.key ||
-		stemLow === meta.code.toLowerCase() ||
-		stemLow === 'index' ||
-		stemLow === 'eecs 280';
-
-	return {
-		note,
-		courseKey: meta.key,
-		subfolderKey: 'overview',
-		subfolderLabel: 'Overview & Crib Sheets',
-		subfolderOrder: 0,
-		kind: isCrib ? 'crib' : 'overview',
-		kindLabel: isCrib ? 'crib sheet' : 'overview',
-		displayRel: rest,
-		vaultDisplayPath,
-		isIndex
-	};
+	const rank = (f: string) => (order.includes(f) ? order.indexOf(f) : order.length);
+	return [...courses]
+		.map(([course, folders]) => ({
+			meta: getCourseMeta(course),
+			count: [...folders.values()].reduce((n, f) => n + f.length, 0),
+			groups: [...folders]
+				.sort(([a], [b]) => rank(a) - rank(b) || collator.compare(a, b))
+				.map(([f, list]) => ({
+					label: FOLDERS[f] ?? f.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase()),
+					// Named notes first, then the dated ones, newest on top.
+					notes: list.sort((a, b) => Number(DATED.test(a.path)) - Number(DATED.test(b.path)) || (DATED.test(a.path) ? collator.compare(b.path, a.path) : collator.compare(a.path, b.path)))
+				}))
+		}))
+		.sort((a, b) => a.meta.order - b.meta.order || collator.compare(a.meta.code, b.meta.code));
 }
 
-const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-
-export function compareClassifiedNotes(
-	a: ClassifiedNote,
-	b: ClassifiedNote,
-	sortMode: NoteSortMode
-): number {
-	if (sortMode === 'recent') {
-		if (b.note.updated_at !== a.note.updated_at) {
-			return b.note.updated_at - a.note.updated_at;
-		}
-		return naturalCollator.compare(a.displayRel, b.displayRel);
+/** The notes before and after one, within its course. */
+export function neighbours(groups: CourseGroup[], path: string): { prev?: NoteSummaryItem; next?: NoteSummaryItem } {
+	for (const c of groups) {
+		const all = c.groups.flatMap((g) => g.notes);
+		const i = all.findIndex((n) => n.path === path);
+		if (i >= 0) return { prev: all[i - 1], next: all[i + 1] };
 	}
-
-	if (sortMode === 'alpha') {
-		return naturalCollator.compare(a.note.title || a.displayRel, b.note.title || b.displayRel);
-	}
-
-	// Smart mode: Index notes first, then Crib Sheets, then natural numeric order
-	if (a.isIndex !== b.isIndex) return a.isIndex ? -1 : 1;
-	if (a.kind === 'crib' && b.kind !== 'crib') return -1;
-	if (b.kind === 'crib' && a.kind !== 'crib') return 1;
-
-	const aDated = /^lecture_\d{4}_\d{2}_\d{2}/i.test(a.displayRel);
-	const bDated = /^lecture_\d{4}_\d{2}_\d{2}/i.test(b.displayRel);
-	if (aDated !== bDated) return aDated ? 1 : -1;
-	if (aDated && bDated) {
-		return b.displayRel.localeCompare(a.displayRel);
-	}
-
-	return naturalCollator.compare(a.displayRel, b.displayRel);
+	return {};
 }
-
-export interface BuildTreeOptions {
-	kindFilter?: NoteKindFilter;
-	tagFilter?: string;
-	quickFilter?: string;
-	sortMode?: NoteSortMode;
-	starredPaths?: ReadonlySet<string>;
-}
-
-export interface OrganizedTreeResult {
-	courses: CourseSectionGroup[];
-	flatOrdered: ClassifiedNote[];
-	allTags: Array<{ tag: string; count: number }>;
-	totalMatched: number;
-}
-
-export function buildOrganizedTree(
-	notes: NoteSummaryItem[],
-	opts: BuildTreeOptions = {}
-): OrganizedTreeResult {
-	const kindFilter = opts.kindFilter || 'all';
-	const tagFilter = (opts.tagFilter || '').trim().toLowerCase();
-	const quickFilter = (opts.quickFilter || '').trim().toLowerCase();
-	const sortMode = opts.sortMode || 'smart';
-	const starredPaths = opts.starredPaths || new Set<string>();
-
-	const classNotesOnly = notes.filter((n) => isAllowedClassNotePath(n.path, n.course));
-	const tagCounts = new Map<string, number>();
-	const classifiedAll = classNotesOnly.map((n) => {
-		for (const t of n.tags || []) {
-			const tl = t.toLowerCase();
-			tagCounts.set(tl, (tagCounts.get(tl) || 0) + 1);
-		}
-		return classifyNote(n);
-	});
-
-	const filtered = classifiedAll.filter((item) => {
-		if (kindFilter === 'starred') {
-			if (!starredPaths.has(item.note.path)) return false;
-		} else if (kindFilter === 'crib') {
-			if (item.kind !== 'crib' && item.kind !== 'overview') return false;
-		} else if (kindFilter !== 'all' && item.kind !== kindFilter) {
-			return false;
-		}
-		if (tagFilter) {
-			const noteTags = (item.note.tags || []).map((t) => t.toLowerCase());
-			if (!noteTags.includes(tagFilter)) return false;
-		}
-		if (quickFilter) {
-			const meta = getCourseMeta(item.courseKey);
-			const hay = `${item.note.title} ${item.note.path} ${meta.code} ${meta.name} ${(item.note.tags || []).join(' ')}`.toLowerCase();
-			if (!hay.includes(quickFilter)) return false;
-		}
-		return true;
-	});
-
-	const courseMap = new Map<string, Map<string, SubfolderGroup>>();
-	for (const item of filtered) {
-		if (!courseMap.has(item.courseKey)) courseMap.set(item.courseKey, new Map());
-		const sMap = courseMap.get(item.courseKey)!;
-		if (!sMap.has(item.subfolderKey)) {
-			sMap.set(item.subfolderKey, {
-				key: item.subfolderKey,
-				label: item.subfolderLabel,
-				order: item.subfolderOrder,
-				items: []
-			});
-		}
-		sMap.get(item.subfolderKey)!.items.push(item);
-	}
-
-	const courses: CourseSectionGroup[] = [];
-	const flatOrdered: ClassifiedNote[] = [];
-
-	const sortedCourseKeys = Array.from(courseMap.keys()).sort((a, b) => {
-		const ma = getCourseMeta(a);
-		const mb = getCourseMeta(b);
-		if (ma.order !== mb.order) return ma.order - mb.order;
-		return ma.code.localeCompare(mb.code);
-	});
-
-	for (const cKey of sortedCourseKeys) {
-		const sMap = courseMap.get(cKey)!;
-		const subfolders = Array.from(sMap.values()).sort((a, b) => {
-			if (a.order !== b.order) return a.order - b.order;
-			return a.label.localeCompare(b.label);
-		});
-
-		let courseTotal = 0;
-		for (const sf of subfolders) {
-			sf.items.sort((a, b) => compareClassifiedNotes(a, b, sortMode));
-			courseTotal += sf.items.length;
-			flatOrdered.push(...sf.items);
-		}
-
-		courses.push({
-			meta: getCourseMeta(cKey),
-			totalCount: courseTotal,
-			subfolders
-		});
-	}
-
-	const allTags = Array.from(tagCounts.entries())
-		.map(([tag, count]) => ({ tag, count }))
-		.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-
-	return {
-		courses,
-		flatOrdered,
-		allTags,
-		totalMatched: filtered.length
-	};
-}
-
-export function getPrevNextNotes(
-	flatOrdered: ClassifiedNote[],
-	currentPath: string
-): { prev: ClassifiedNote | null; next: ClassifiedNote | null } {
-	const idx = flatOrdered.findIndex((c) => c.note.path === currentPath);
-	if (idx === -1) return { prev: null, next: null };
-	const cur = flatOrdered[idx];
-	const prevCand = idx > 0 ? flatOrdered[idx - 1] : null;
-	const nextCand = idx < flatOrdered.length - 1 ? flatOrdered[idx + 1] : null;
-	return {
-		prev: prevCand && prevCand.courseKey === cur.courseKey ? prevCand : null,
-		next: nextCand && nextCand.courseKey === cur.courseKey ? nextCand : null
-	};
-}
-
-export const NEW_NOTE_FOLDER_PRESETS = [
-	{ label: 'EECS 498 — Personal Notes', prefix: 'quantum/notes/' },
-	{ label: 'EECS 498 — Homework', prefix: 'quantum/homework/' },
-	{ label: 'EECS 498 — Topic Hubs', prefix: 'quantum/topics/' },
-	{ label: 'PHYSICS 240 — Personal Notes', prefix: 'physics/notes/' },
-	{ label: 'PHYSICS 240 — Homework', prefix: 'physics/homework/' },
-	{ label: 'PHYSICS 240 — Topic Hubs', prefix: 'physics/topics/' },
-	{ label: 'STATS 412 — Personal Notes', prefix: 'stats/notes/' },
-	{ label: 'STATS 412 — Homework', prefix: 'stats/homework/' },
-	{ label: 'STATS 412 — Topic Hubs', prefix: 'stats/topics/' },
-	{ label: 'GERMAN 375 — Personal Notes', prefix: 'german/notes/' },
-	{ label: 'GERMAN 375 — Homework', prefix: 'german/homework/' },
-	{ label: 'GERMAN 375 — Topic Hubs', prefix: 'german/topics/' },
-	{ label: 'EECS 280 — Course Folder', prefix: 'eecs280/' }
-] as const;

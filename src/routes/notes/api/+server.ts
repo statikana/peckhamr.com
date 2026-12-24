@@ -17,6 +17,7 @@ import { API_CORS_HEADERS, getCosmoTree, getDriveBucket, getDriveDb, getEnvVar, 
 import { KeyError } from '../../../lib/server/driveKeys.ts';
 import { COSMO_KEY } from '../../../lib/server/node/cosmoTree.ts';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/noteJobs.ts';
+import { askNotes } from '../../../lib/server/notesAsk.ts';
 import { searchNotes } from '../../../lib/server/notesSearch.ts';
 import { getNotesIndex } from '../../../lib/server/platform.ts';
 import { disposition } from '../../../lib/server/rigFiles.ts';
@@ -115,6 +116,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
  *   {action:'file_upload', id, course, date} files a page that was waiting
  *   {action:'delete_upload', id}
  *   {action:'lecture', file, course, date}   notes from a recording in Cosmo; answers with a job id
+ *   {action:'ask', question, course, before} an answer from the notes, streamed (notesAsk.ts)
  */
 export const POST: RequestHandler = async ({ request, platform }) => {
 	const guard = await requireOwner(request, platform);
@@ -129,17 +131,17 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	const type = (request.headers.get('content-type') || '').toLowerCase();
 	try {
 		if (!type.includes('application/json')) {
-			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string) => addPhoto({ drive, notes }, bucket, { ownerId, name, mime, bytes, course, hint, runnerSecret }, now);
+			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string, taken: string) => addPhoto({ drive, notes }, bucket, { ownerId, name, mime, bytes, course, hint, taken, runnerSecret }, now);
 			if (type.includes('multipart/form-data')) {
 				const form = await request.formData();
 				const files = form.getAll('file').filter((f): f is File => f instanceof File);
 				if (!files.length) throw new KeyError('Send a photo', 400);
 				const ids: string[] = [];
-				for (const f of files) ids.push(await add(f.name || 'photo.jpg', f.type || 'image/jpeg', await f.arrayBuffer(), String(form.get('course') || ''), String(form.get('hint') || '')));
+				for (const f of files) ids.push(await add(f.name || 'photo.jpg', f.type || 'image/jpeg', await f.arrayBuffer(), String(form.get('course') || ''), String(form.get('hint') || ''), String(form.get('taken') || '')));
 				return jsonResponse({ ok: true, ids });
 			}
 			const h = (name: string) => decodeURIComponent(request.headers.get(name) || '');
-			return jsonResponse({ ok: true, ids: [await add(h('x-filename') || 'photo.jpg', type.split(';')[0] || 'image/jpeg', await request.arrayBuffer(), h('x-course'), h('x-note-text'))] });
+			return jsonResponse({ ok: true, ids: [await add(h('x-filename') || 'photo.jpg', type.split(';')[0] || 'image/jpeg', await request.arrayBuffer(), h('x-course'), h('x-note-text'), h('x-taken'))] });
 		}
 		const body = (await request.json()) as Record<string, unknown>;
 		const s = (k: string) => String(body[k] || '').trim();
@@ -147,6 +149,13 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (body.action === 'delete_upload') {
 			await deleteUpload(notes, bucket, s('id'));
 			return jsonResponse({ ok: true });
+		}
+		if (body.action === 'ask') {
+			if (!s('question')) throw new KeyError('Ask something', 400);
+			const before = (Array.isArray(body.before) ? body.before : []).map((t: Record<string, unknown>) => ({ question: String(t?.question || ''), answer: String(t?.answer || '') }));
+			return new Response(askNotes(notes, platform, { question: s('question').slice(0, 2000), course: s('course'), before }, request.signal), {
+				headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' }
+			});
 		}
 		if (body.action === 'lecture') {
 			const tree = getCosmoTree(platform);

@@ -28,7 +28,12 @@
 	import TreeNode from '../../lib/cosmo/rig/TreeNode.svelte';
 	import { bytes, count, fromHash, toHash, when, type Place, type RigPlace, type SortKey } from '../../lib/cosmo/rig/paths';
 	import { loadEntries, loadPlaces } from '../../lib/cosmo/rig/rigApi';
+	import AskNotes from '../../lib/notes/AskNotes.svelte';
+	import LectureDialog from '../../lib/notes/LectureDialog.svelte';
+	import NotePages from '../../lib/notes/NotePages.svelte';
+	import NotesView from '../../lib/notes/NotesView.svelte';
 	import { mediaKindOf } from '../../lib/studio/convertFile';
+	import type { NoteHref } from '../../lib/notes/client';
 	import '../../lib/cosmo/view.css';
 	import type { PageData } from './$types';
 
@@ -105,7 +110,7 @@
 		place = to;
 		picked.clear();
 		query = '';
-		if (to.at !== 'rig') {
+		if (!elsewhere) {
 			folders = [];
 			files = [];
 			await load();
@@ -128,11 +133,14 @@
 	let asked = 0;
 
 	const folder = $derived(place.at === 'drive' ? place.folder : '');
-	const searching = $derived(!!query.trim() && place.at !== 'rig' && place.at !== 'shared');
+	/** Not the drive: the rig's disks and the notes bring their own list. */
+	const inNotes = $derived(place.at === 'notes' || place.at === 'ask' || place.at === 'pages');
+	const elsewhere = $derived(place.at === 'rig' || inNotes);
+	const searching = $derived(!!query.trim() && !elsewhere && place.at !== 'shared');
 	const inTrash = $derived(place.at === 'trash' && !searching);
 
 	async function load(quiet = false) {
-		if (!isOwner || place.at === 'rig') return;
+		if (!isOwner || elsewhere) return;
 		const mine = ++asked;
 		if (!quiet) loading = true;
 		try {
@@ -242,7 +250,8 @@
 	let answer = $state('');
 	let keyDialog = $state.raw<{ target: KeyTarget; preset: Preset; pickFolder: boolean; editing: KeyRow | null } | null>(null);
 	let converting = $state.raw<DriveFile | null>(null);
-	const dialogOpen = $derived(!!(menu || addMenu || ask || keyDialog || converting || accounts));
+	let lecture = $state.raw<DriveFile | null>(null);
+	const dialogOpen = $derived(!!(menu || addMenu || ask || keyDialog || converting || lecture || accounts));
 
 	const nameOf = (id: string) => byId.get(id)?.name ?? allFolders.find((f) => f.id === id)?.name ?? '';
 	const what = (ids: string[]) => (ids.length === 1 ? `"${nameOf(ids[0])}"` : `${ids.length} items`);
@@ -329,7 +338,7 @@
 	// ---------------------------------------------------------------- adding files
 	let dragging = $state(0);
 	let input = $state<HTMLInputElement>();
-	const canAdd = $derived(isOwner && place.at !== 'rig' && place.at !== 'trash');
+	const canAdd = $derived(isOwner && !elsewhere && place.at !== 'trash');
 	const canReadClipboard = typeof navigator !== 'undefined' && typeof navigator.clipboard?.read === 'function';
 
 	function upload(chosen: Iterable<File> | null | undefined) {
@@ -395,9 +404,22 @@
 		await load(true);
 	}
 
+	const JOB_WORDS = { ocr: 'Reading', transcribe: 'Transcribing', lecture: 'Making notes from' } as const;
+	/** Lecture notes take an hour or so; the job is remembered, so the page can be closed meanwhile. */
+	async function makingNotes(id: string, name: string) {
+		if (!jobs.online) toast('The rig isn’t taking jobs right now. This one waits until it does.', 'info');
+		try {
+			const { note } = await jobs.follow(id, name, 'lecture');
+			toast(`The notes from "${name}" are in ${note.replace(/^classes\//, '')}`, 'ok');
+		} catch (err) {
+			toast(`${name}: ${(err as Error).message}`, 'err');
+		}
+	}
+
 	async function start() {
 		await arrive();
 		await jobs.check();
+		for (const j of jobs.remembered()) void makingNotes(j.id, j.name);
 		void index.load();
 	}
 	$effect(() => {
@@ -448,7 +470,7 @@
 
 	let searchBox = $state<HTMLInputElement | null>(null);
 	function onKey(e: KeyboardEvent) {
-		if (dialogOpen || place.at === 'rig' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+		if (dialogOpen || elsewhere || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
 		if (e.key === 'Escape') {
 			if (drawer) drawer = false;
 			else if (preview) closePreview();
@@ -465,7 +487,13 @@
 		e.preventDefault();
 	}
 
-	const TITLES = { recent: 'Recent', starred: 'Starred', shared: 'Shared links', trash: 'Trash' } as const;
+	const TITLES = { recent: 'Recent', starred: 'Starred', shared: 'Shared links', trash: 'Trash', notes: 'Notes', ask: 'Ask your notes', pages: 'Photos of pages' } as const;
+	const NOTES = [
+		['notes', 'Notes'],
+		['ask', 'Ask'],
+		['pages', 'Photos of pages']
+	] as const;
+	const noteHref: NoteHref = (note, heading) => toHash({ at: 'notes', note, heading });
 	const NAV = [
 		['recent', 'Recent'],
 		['starred', 'Starred'],
@@ -528,6 +556,11 @@
 							<button type="button" class="nav" class:here={place.at === at} onclick={() => go({ at })}>{label}{#if at === 'trash' && storage.trash_count}<span>{storage.trash_count}</span>{/if}</button>
 						{/each}
 					</nav>
+					<nav aria-label="Class notes">
+						{#each NOTES as [at, label] (at)}
+							<button type="button" class="nav" class:here={place.at === at} onclick={() => go({ at })}>{label}</button>
+						{/each}
+					</nav>
 					<nav aria-label="The rig's disks">
 						<button type="button" class="nav" class:here={place.at === 'rig' && !place.path} onclick={() => go({ at: 'rig', path: '' })}>The rig</button>
 						{#if access.allowed}
@@ -545,6 +578,16 @@
 
 			{#if place.at === 'rig'}
 				{#if access.allowed}<RigView path={place.path} places={disks} {toast} />{:else}<RigGate needs={access.needs} tailnetUrl={access.tailnetUrl} />{/if}
+			{:else if place.at === 'notes'}
+				<NotesView path={place.note} heading={place.heading} href={noteHref} home="#notes" mine>
+					{#snippet more()}
+						<div class="note-tools"><a class="cv-btn" href="#ask">Ask</a><a class="cv-btn" href="#pages">Photos of pages</a></div>
+					{/snippet}
+				</NotesView>
+			{:else if place.at === 'ask'}
+				<div class="cv"><AskNotes href={noteHref} /></div>
+			{:else if place.at === 'pages'}
+				<div class="cv"><NotePages href={noteHref} {toast} /></div>
 			{:else}
 				<div class="cv" class:has-pane={!!preview}>
 					<main class="cv-main">
@@ -592,7 +635,7 @@
 							</div>
 						{/if}
 						{#each jobs.running as j (j.id)}
-							<div class="cv-job"><span>{j.op === 'ocr' ? 'Reading' : 'Transcribing'} {j.name}: {j.state}</span><button type="button" onclick={() => jobs.cancel(j.id)}>Cancel</button></div>
+							<div class="cv-job"><span>{JOB_WORDS[j.op]} {j.name}: {j.state}</span><button type="button" onclick={() => jobs.cancel(j.id)}>Cancel</button></div>
 						{/each}
 
 						{#snippet nothing()}
@@ -722,7 +765,7 @@
 		{#if canAdd && place.at !== 'shared' && !preview && !picked.size}<button type="button" class="fab" aria-label="Add files or a folder" onclick={() => (addMenu = { x: 0, y: 0 })}>+</button>{/if}
 		<nav class="tabs" aria-label="Sections">
 			<button type="button" class:here={place.at === 'drive'} onclick={() => go({ at: 'drive', folder: '' })}>Drive</button>
-			<button type="button" class:here={place.at === 'recent'} onclick={() => go({ at: 'recent' })}>Recent</button>
+			<button type="button" class:here={inNotes} onclick={() => go({ at: 'notes' })}>Notes</button>
 			<button type="button" class:here={place.at === 'shared'} onclick={() => go({ at: 'shared' })}>Shared</button>
 			<button type="button" class:here={place.at === 'rig'} onclick={() => go({ at: 'rig', path: '' })}>Rig</button>
 			<button type="button" aria-expanded={drawer} onclick={() => (drawer = !drawer)}>Menu</button>
@@ -756,6 +799,7 @@
 				{#if file && rigOpFor(file)}
 					{@const op = rigOpFor(file)!}
 					<button type="button" role="menuitem" onclick={() => readOnRig(file, op)}>{op === 'ocr' ? 'Write out its text' : 'Transcribe'}</button>
+					{#if op === 'transcribe'}<button type="button" role="menuitem" onclick={() => (lecture = file)}>Make lecture notes</button>{/if}
 				{/if}
 				{#if file && toIndexItem(file)}<button type="button" role="menuitem" onclick={() => index.add([toIndexItem(file)!])}>Make its text searchable</button>{/if}
 				<hr />
@@ -789,6 +833,10 @@
 	</Dialog>
 {/if}
 
+{#if lecture}
+	{@const f = lecture}
+	<LectureDialog file={f} folder={pathOf(f.folder_id)} onqueued={(id) => makingNotes(id, f.name)} onclose={() => (lecture = null)} />
+{/if}
 <AccountDevicesModal open={!!accounts} initialTab={accounts || 'pair'} initialPairCode={pairCode} onClose={() => (accounts = '')} onSignedOut={signedIn} />
 {#if keyDialog}
 	<KeyModal
@@ -847,6 +895,8 @@
 	.links li > div:first-child { display: grid; gap: 0.15rem; flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 	.links strong { font-size: 0.88rem; color: var(--mp-text); }
 	.links .dim { opacity: 0.6; }
+	.note-tools { display: flex; gap: 0.5rem; padding: 0 0.8rem; }
+	.note-tools a { flex: 1; }
 	.note { font-size: 0.8rem; }
 	.note a { color: var(--mp-accent); }
 

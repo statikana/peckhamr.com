@@ -5,7 +5,8 @@ import { bytes, fromHash, isDir, join, jsonLines, nameOf, parentOf, sortItems, t
 test('places survive the hash, odd characters included', () => {
 	const places: Place[] = [
 		...['', '/', '/mnt/steam/Half Life 2', '/a/50%/#1?/é&=+'].map((path) => ({ at: 'rig' as const, path })),
-		{ at: 'drive', folder: '' }, { at: 'drive', folder: 'fld_1' }, { at: 'file', id: 'fil_1' }, { at: 'recent' }, { at: 'starred' }, { at: 'shared' }, { at: 'trash' }
+		{ at: 'drive', folder: '' }, { at: 'drive', folder: 'fld_1' }, { at: 'file', id: 'fil_1' }, { at: 'recent' }, { at: 'starred' }, { at: 'shared' }, { at: 'trash' }, { at: 'notes' }, { at: 'ask' }, { at: 'pages' },
+		{ at: 'notes', note: 'quantum/notes/A & B #1=50%.md', heading: 'x&h=y' }
 	];
 	for (const p of places) assert.deepEqual(fromHash(toHash(p)), p);
 	for (const h of ['', '#', '#nope', '#/%E0%A4%A']) assert.deepEqual(fromHash(h), { at: 'drive', folder: '' });
