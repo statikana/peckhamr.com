@@ -29,9 +29,11 @@
 		onSaved: (name: string) => void | Promise<void>;
 		/** Called after extracted text was stored for search. */
 		onIndexed?: (fileId: string) => void;
+		/** Set when the rig is taking jobs: video and audio go there, straight from its own disk. */
+		onrig?: (format: string, options: Record<string, string>) => void;
 	}
 
-	let { file, siblingNames, onClose, onSaved, onIndexed }: Props = $props();
+	let { file, siblingNames, onClose, onSaved, onIndexed, onrig }: Props = $props();
 
 	const kind = $derived(mediaKindOf(file.mime_type, file.name));
 	const targets = $derived(convertTargetsFor(file.mime_type, file.name));
@@ -76,8 +78,9 @@
 	const showPageSize = $derived(kind === 'image' && target === 'pdf');
 	const showResolution = $derived(kind === 'video' && !isText && !isAudioOut);
 	const showBitrate = $derived(isAudioOut && !['wav', 'flac'].includes(target));
+	const rig = $derived(kind !== 'image' && onrig);
 	const engineNote = $derived(
-		isText
+		rig ? `The rig does this, and the result appears next to the file. ${isText && target !== 'txt' ? 'Keep Cosmo open until it’s done.' : 'You can close the page meanwhile.'}` : isText
 			? kind === 'image'
 				? 'Reads text with Tesseract OCR in your browser (English).'
 				: 'Transcribes with Whisper tiny in your browser (English). The model downloads once; expect roughly real time or slower on phones.'
@@ -199,6 +202,10 @@
 
 	async function run() {
 		if (!target || busy) return;
+		if (rig) {
+			rig(target, { ...(showResolution && resolution ? { resolution } : {}), ...(showBitrate ? { bitrate } : {}) });
+			return onClose();
+		}
 		busy = true;
 		error = '';
 		clearResult();

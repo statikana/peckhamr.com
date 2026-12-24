@@ -32,7 +32,7 @@
 	import LectureDialog from '../../lib/notes/LectureDialog.svelte';
 	import NotePages from '../../lib/notes/NotePages.svelte';
 	import NotesView from '../../lib/notes/NotesView.svelte';
-	import { mediaKindOf } from '../../lib/studio/convertFile';
+	import { convertedName, mediaKindOf } from '../../lib/studio/convertFile';
 	import type { NoteHref } from '../../lib/notes/client';
 	import '../../lib/cosmo/view.css';
 	import type { PageData } from './$types';
@@ -397,7 +397,24 @@
 		await load(true);
 	}
 
-	const JOB_WORDS = { ocr: 'Reading', transcribe: 'Transcribing', lecture: 'Making notes from' } as const;
+	/** Video and audio, from Convert. Subtitles come with a transcript, so those are saved from its answer. */
+	async function convertOnRig(f: DriveFile, format: string, options: Record<string, string>) {
+		if (format === 'txt') return readOnRig(f, 'transcribe');
+		try {
+			if (format === 'srt' || format === 'vtt') {
+				const words = (await jobs.run(f, 'transcribe'))[format];
+				if (!words.trim()) throw new Error('there were no words in it');
+				const name = convertedName(f.name, format, files.filter((x) => x.folder_id === f.folder_id).map((x) => x.name));
+				uploads.add([new File([words], name, { type: 'text/plain' })], f.folder_id);
+			} else await jobs.run(f, 'convert', f.folder_id, { format, options });
+			toast(`"${f.name}" as ${format.toUpperCase()} is next to it`, 'ok');
+		} catch (err) {
+			toast(`${f.name}: ${(err as Error).message}`, 'err');
+		}
+		await load(true);
+	}
+
+	const JOB_WORDS = { ocr: 'Reading', transcribe: 'Transcribing', convert: 'Converting', lecture: 'Making notes from' } as const;
 	/** Lecture notes take an hour or so; the job is remembered, so the page can be closed meanwhile. */
 	async function makingNotes(id: string, name: string) {
 		if (!jobs.online) toast('The rig isn’t taking jobs right now. This one waits until it does.', 'info');
@@ -839,6 +856,7 @@
 			void index.load();
 		}}
 		onIndexed={(id) => index.forget(id)}
+		onrig={jobs.online ? (format, options) => void convertOnRig(c, format, options) : undefined}
 	/>
 {/if}
 

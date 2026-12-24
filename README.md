@@ -65,6 +65,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/ownerUploads.ts` / `src/lib/server/driveKeys.ts` |
 | SQLite wrapper and file store | `src/lib/server/sqlite.ts`, `src/lib/server/node/fileStore.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/oauth.ts`, `src/lib/server/auth.ts` |
+| Studio: the page / its state / converting in the browser / on the rig / each tab's controls | `src/routes/studio/+page.svelte` / `src/lib/studio/studio.svelte.ts` / `convertHere.ts` / `rigConvert.ts` / `PhotoPanel.svelte`, `VideoPanel.svelte`, `AudioPanel.svelte` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rigFiles.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |
 | Phone alerts about the rig / sending notifications | `src/lib/server/alerts.ts` / `src/lib/server/webPush.ts` |
 | Schemas: `auth`, `drive`, `notes`, `magic` | `migrations/<database>/NNNN_name.sql` |

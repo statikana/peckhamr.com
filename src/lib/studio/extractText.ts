@@ -5,6 +5,7 @@
  */
 import type { ProgressCallback } from './browserEngine.ts';
 import { extOf, mediaKindOf, ocrText, transcribeMedia } from './convertFile.ts';
+import { openPdf } from './pdfjs.ts';
 
 export type TextSource = 'ocr' | 'pdf' | 'transcript';
 
@@ -38,28 +39,10 @@ export function normalizeExtractedText(text: string): string {
 		.trim();
 }
 
-const PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
-let _pdfjs: Promise<any> | null = null;
-
-function loadPdfJs(): Promise<any> {
-	if (!_pdfjs) {
-		_pdfjs = (async () => {
-			const pdfjs: any = await import(/* @vite-ignore */ `${PDFJS_BASE}/pdf.min.mjs`);
-			pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}/pdf.worker.min.mjs`;
-			return pdfjs;
-		})().catch((e) => {
-			_pdfjs = null;
-			throw e;
-		});
-	}
-	return _pdfjs;
-}
-
 /** Text layer of a PDF ('' for scanned PDFs with no text). */
 export async function pdfText(file: File, onProgress?: ProgressCallback, maxPages = 300): Promise<string> {
 	onProgress?.(5, 'loading pdf.js...');
-	const pdfjs = await loadPdfJs();
-	const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+	const doc = await openPdf(file);
 	try {
 		const pages = Math.min(doc.numPages, maxPages);
 		const parts: string[] = [];

@@ -1,0 +1,42 @@
+/* What Studio's panels share. Everything here sits inside .studio. */
+.studio {
+	max-width: 74rem; margin: 0 auto 4rem; padding: 0 var(--gutter); display: flex; flex-direction: column; gap: 1rem;
+	font-family: var(--ui-font); font-size: 0.9rem; color: var(--mp-text);
+
+	.panel { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; padding: 1.1rem 1.2rem; border-radius: 24px; background: var(--card); }
+	.panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; color: var(--soft); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
+	.muted { color: var(--mp-text-muted); font-weight: 400; text-transform: none; }
+	.row { display: flex; align-items: center; gap: 0.35rem; }
+
+	.ctrl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 0.65rem; }
+	.field { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; color: var(--mp-text-muted); font-size: 0.74rem; }
+	.field.wide { grid-column: 1 / -1; }
+	.s-label { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 1.15rem; }
+	.toggles-row { display: flex; flex-wrap: wrap; gap: 0.45rem 0.85rem; padding-top: 0.6rem; border-top: 1px solid var(--mp-border); }
+	.chk { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--mp-text-body); font-size: 0.75rem; cursor: pointer; }
+
+	select, input[type='text'], input[type='number'] { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.45rem 0.6rem; border: 1px solid var(--mp-border-strong); border-radius: 10px; background: var(--card-solid); color: var(--mp-text); font: 0.85rem var(--sans); }
+	:is(select, input[type='text'], input[type='number']):focus { outline: none; border-color: var(--mp-cyan); }
+	:is(input[type='range'], input[type='checkbox']) { accent-color: var(--hot); }
+
+	.btn { padding: 0.55rem 1.05rem; border: 0; border-radius: 999px; background: var(--card); color: var(--mp-text); font: 600 0.85rem var(--ui-font); cursor: pointer; }
+	.btn:hover { background: var(--t2); }
+	.btn.accent { background: var(--grad); color: #fff; }
+	.btn.accent:hover { filter: brightness(1.06); }
+	.btn.rec { background: var(--t1); color: var(--mp-red); }
+	.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+	.btn-xs { padding: 0.2rem 0.45rem; border: 1px solid var(--mp-border); border-radius: 6px; background: var(--mp-bg); color: var(--mp-text-body); font: 0.72rem var(--ui-font); text-decoration: none; white-space: nowrap; cursor: pointer; }
+	.btn-xs:hover, .btn-xs.on { border-color: var(--mp-green); color: var(--mp-green); }
+	.btn-xs.accent-link { background: var(--mp-bg-subtle); border-color: var(--mp-green); color: var(--mp-green); }
+	.btn-xs:disabled { opacity: 0.5; cursor: default; }
+	.btn-link { padding: 0; border: 0; background: none; color: var(--mp-text-muted); font: 0.74rem var(--ui-font); cursor: pointer; }
+	.btn-link:hover { color: var(--mp-text); }
+
+	/* As big as what's in it, with a cap so tall pictures still fit on the screen. */
+	.stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.45rem; min-height: 6rem; padding: 0.5rem; overflow: hidden; border: 1px solid var(--mp-border); border-radius: var(--r-sm); background: var(--mp-bg); }
+	.stage-media { display: block; max-width: 100%; max-height: min(75vh, 900px); height: auto; object-fit: contain; transition: transform 0.15s ease, opacity 0.15s ease; }
+	.stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.4rem; width: 100%; }
+	.stage-bar .muted { margin-right: auto; }
+}
+[data-theme='dark'] .studio .btn.accent { color: #1a1320; }
+@media (max-width: 520px) { .studio .ctrl-grid { grid-template-columns: minmax(0, 1fr); } }

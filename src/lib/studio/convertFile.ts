@@ -1,7 +1,7 @@
 /**
  * convertFile.ts: one-shot, client-side format conversion for a single file.
- * Used by Cosmo's "Convert" action. Images go through Canvas (plus the pure
- * BMP/TIFF/ICO encoders); video and audio go through lazy-loaded ffmpeg.wasm.
+ * Used by Cosmo's "Convert" action. Images go through Canvas and
+ * encodeImage.ts; video and audio go through lazy-loaded ffmpeg.wasm.
  * Text targets reuse Studio's engines: Tesseract OCR for images, Whisper for speech.
  * Nothing leaves the browser except the final upload back to Drive.
  */
@@ -9,15 +9,13 @@ import {
 	AUDIO_ONLY_FORMATS,
 	buildAudioFfmpegArgs,
 	buildVideoFfmpegArgs,
-	encodeBmp24,
-	encodeTiffRgb,
 	runBrowserFfmpeg,
 	runBrowserPhotoOcr,
 	runBrowserWhisperTranscribe,
-	wrapPngAsIco,
 	type ProgressCallback
 } from './browserEngine.ts';
-import { buildPdfFromCanvases, type PdfPageLayout } from './pdf.ts';
+import { IMAGE_MIME, encodeImage, flattensAlpha, newCanvas } from './encodeImage.ts';
+import type { PdfPageLayout } from './pdf.ts';
 
 export type MediaKind = 'image' | 'video' | 'audio';
 
@@ -113,16 +111,6 @@ export interface ConvertOptions {
 	pageLayout?: PdfPageLayout;
 }
 
-const IMAGE_MIME: Record<string, string> = {
-	jpg: 'image/jpeg',
-	png: 'image/png',
-	webp: 'image/webp',
-	bmp: 'image/bmp',
-	tiff: 'image/tiff',
-	ico: 'image/x-icon',
-	pdf: 'application/pdf'
-};
-
 export function mimeForTarget(target: string): string {
 	if (IMAGE_MIME[target]) return IMAGE_MIME[target];
 	const map: Record<string, string> = {
@@ -144,10 +132,6 @@ export function mimeForTarget(target: string): string {
 	return map[target] || 'application/octet-stream';
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob | null> {
-	return new Promise((resolve) => canvas.toBlob(resolve, mime, quality));
-}
-
 async function decodeImage(file: File): Promise<ImageBitmap> {
 	try {
 		return await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -164,12 +148,7 @@ async function decodeImage(file: File): Promise<ImageBitmap> {
 export async function ocrText(file: File, onProgress?: ProgressCallback): Promise<string> {
 	onProgress?.(5, 'decoding image...');
 	const bitmap = await decodeImage(file);
-	const canvas = document.createElement('canvas');
-	canvas.width = bitmap.width;
-	canvas.height = bitmap.height;
-	const ctx = canvas.getContext('2d')!;
-	ctx.fillStyle = '#fff';
-	ctx.fillRect(0, 0, canvas.width, canvas.height);
+	const { canvas, ctx } = newCanvas(bitmap.width, bitmap.height, true);
 	ctx.drawImage(bitmap, 0, 0);
 	bitmap.close();
 	return (await runBrowserPhotoOcr(canvas, onProgress)).trim();
@@ -220,43 +199,13 @@ async function convertImage(file: File, opts: ConvertOptions, onProgress?: Progr
 		w = Math.max(1, Math.round(w * s));
 		h = Math.max(1, Math.round(h * s));
 	}
-	const canvas = document.createElement('canvas');
-	canvas.width = w;
-	canvas.height = h;
-	const ctx = canvas.getContext('2d')!;
-	// JPEG/BMP/TIFF/PDF pages have no alpha: flatten onto white instead of black.
-	if (['jpg', 'bmp', 'tiff', 'pdf'].includes(opts.target)) {
-		ctx.fillStyle = '#fff';
-		ctx.fillRect(0, 0, w, h);
-	}
+	const { canvas, ctx } = newCanvas(w, h, flattensAlpha(opts.target));
 	ctx.imageSmoothingQuality = 'high';
 	ctx.drawImage(bitmap, 0, 0, w, h);
 	bitmap.close();
 
 	onProgress?.(60, `encoding ${opts.target.toUpperCase()}...`);
-	const t = opts.target;
-	if (t === 'pdf') {
-		return buildPdfFromCanvases([canvas], opts.pageLayout || 'fit', opts.quality);
-	}
-	if (t === 'bmp' || t === 'tiff') {
-		const data = ctx.getImageData(0, 0, w, h).data;
-		const bytes = t === 'bmp' ? encodeBmp24(data, w, h) : encodeTiffRgb(data, w, h);
-		return new Blob([bytes.slice()], { type: IMAGE_MIME[t] });
-	}
-	if (t === 'ico') {
-		const png = await canvasToBlob(canvas, 'image/png');
-		if (!png) throw new Error('PNG encode failed');
-		const ico = wrapPngAsIco(new Uint8Array(await png.arrayBuffer()), w, h);
-		return new Blob([ico.slice()], { type: IMAGE_MIME.ico });
-	}
-	const mime = IMAGE_MIME[t];
-	const q = LOSSY_IMAGE_TARGETS.has(t) ? Math.max(1, Math.min(100, opts.quality)) / 100 : undefined;
-	const blob = await canvasToBlob(canvas, mime, q);
-	// Unsupported encoders silently fall back to PNG; don't save a PNG named .webp.
-	if (!blob || blob.type !== mime) {
-		throw new Error(`This browser cannot encode ${t.toUpperCase()}.`);
-	}
-	return blob;
+	return encodeImage(canvas, opts.target, opts.quality, opts.pageLayout);
 }
 
 async function convertAv(
