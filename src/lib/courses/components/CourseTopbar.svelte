@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ToolsButton from '../../bloom/ToolsButton.svelte';
 	import { appUrl } from '../../apps';
 	import type { ParsedDegreeAudit } from '../degreeAudit.ts';
 	import type { BootstrapResponse, FlowchartResponse, ProgramDefinition } from '../types.ts';
@@ -86,6 +87,7 @@
 		<a class="b-mark" href={appUrl('home', '/')} aria-label="Back to peckhamr.com">RP<span>.</span></a>
 		<span class="title-sep" aria-hidden="true"></span>
 		<h1 class="app-title">Courses <em class="b-grad">planner</em></h1>
+		<ToolsButton class="action-btn tools" />
 		{#if bootstrap}
 			<select
 				class="program-select"

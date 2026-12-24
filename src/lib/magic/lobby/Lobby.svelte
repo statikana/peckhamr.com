@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** Everything outside a game: signing in, setting up games, decks. */
 	import type { Component } from 'svelte';
+	import ToolsButton from '../../bloom/ToolsButton.svelte';
 	import '../table/table.css';
 	import { switchTableMode, tableMode } from '../table/tableMode.svelte.ts';
 	import Home from './Home.svelte';
@@ -70,6 +71,7 @@
 				<button type="button" class="t-btn quiet" onclick={switchTableMode}>{tableMode.value === 'dark' ? 'Light look' : 'Dark look'}</button>
 			{/if}
 		</div>
+		<ToolsButton class="t-btn tools" />
 	</header>
 
 	{#if m.error}
@@ -180,6 +182,9 @@
 	.menu .t-btn {
 		justify-content: flex-start;
 	}
+	header :global(.tools) {
+		flex: none;
+	}
 	main {
 		flex: 1;
 		display: flex;
@@ -230,6 +235,10 @@
 		}
 		.name {
 			max-width: 6.5rem;
+		}
+		header :global(.tools) {
+			min-height: 2.6rem;
+			padding-inline: 0.7rem;
 		}
 	}
 </style>

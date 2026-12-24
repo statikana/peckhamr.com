@@ -49,6 +49,11 @@
 		font-size: 0.92rem;
 	}
 
+	/* The bar is full: the icon alone. */
+	.brand .tools .keys {
+		display: none;
+	}
+
 	.sep {
 		color: var(--mp-text-faint);
 	}
@@ -3212,6 +3217,16 @@
 	.courses-shell {
 		.topbar {
 			flex-wrap: wrap;
+		}
+
+		.brand {
+			width: 100%;
+		}
+
+		.brand .tools {
+			margin-left: auto;
+			min-width: 2.6rem;
+			min-height: 2.6rem;
 		}
 
 		.top-actions {

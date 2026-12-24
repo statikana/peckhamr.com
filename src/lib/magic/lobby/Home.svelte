@@ -153,6 +153,7 @@
 	}
 	.ways {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.75rem;
 	}
 	h1 {
@@ -216,7 +217,7 @@
 	}
 	@media (max-width: 860px) {
 		.play {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 			margin: 0;
 			padding-top: 0.3rem;
 		}
