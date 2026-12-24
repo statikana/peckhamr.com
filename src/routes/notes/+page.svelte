@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolveNotePath } from '../../lib/notes/sections';
 	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { appUrl } from '../../lib/apps';
@@ -704,23 +705,7 @@
 			.replace(/"/g, '&quot;');
 	}
 
-	function resolveRelativePath(notePath: string, relTarget: string): string {
-		const cleanTarget = relTarget.trim().replace(/^\/+/, '');
-		if (cleanTarget.startsWith('classes/')) {
-			return cleanTarget.slice('classes/'.length);
-		}
-		const parts = notePath.split('/');
-		parts.pop(); // directory of current note
-		for (const seg of cleanTarget.split('/')) {
-			if (!seg || seg === '.') continue;
-			if (seg === '..') {
-				if (parts.length > 0) parts.pop();
-			} else {
-				parts.push(seg);
-			}
-		}
-		return parts.join('/');
-	}
+	const resolveRelativePath = (notePath: string, target: string) => resolveNotePath(notePath, target) ?? '';
 
 	function renderLatexString(tex: string, displayMode: boolean): string {
 		const w = typeof window !== 'undefined' ? (window as any) : null;

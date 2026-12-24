@@ -4,7 +4,7 @@
  * `npm run build` builds the SvelteKit app with adapter-node into build/ and bundles this file
  * next to it as build/server.mjs. This entry opens the databases and the file bucket
  * (src/lib/server/platform.ts; migrations run here, so a bad one stops the start), runs the
- * nightly maintenance at 09:17 UTC, checks for problems every minute (RIG_ALERTS=1), and decides who may connect (`admit` below).
+ * nightly maintenance at 09:17 UTC, follows the vault for the class notes (VAULT_ROOT), checks for problems every minute (RIG_ALERTS=1), and decides who may connect (`admit` below).
  *
  * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), COSMO_ROOT (/srv/cosmo), PORT (3000), HOST (127.0.0.1),
  * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT. TAILNET_PORT opens a second
@@ -22,7 +22,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { checkAlerts } from '../../src/lib/server/alerts.ts';
 import { runMaintenance } from '../../src/lib/server/maintenance.ts';
-import { cosmoRoot, dataDir, getBucket, getDb, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
+import { cosmoRoot, dataDir, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status.ts';
 
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
@@ -32,6 +32,11 @@ openAll();
 // throws, and the site doesn't start.
 await getTree().sync({ full: true });
 setInterval(() => getTree().sync().catch((err) => console.error('[peckhamr] cosmo sync failed:', err)), 60_000).unref();
+
+// Class notes follow the vault. If its folder is missing the site still runs, with what it knew.
+const syncNotes = () => getNotesIndex()?.sync().then((n) => void (n && log(`notes: ${n} changed`)), (err) => console.error('[peckhamr] notes sync failed:', err.message));
+await syncNotes();
+setInterval(syncNotes, 10_000).unref();
 
 function scheduleMaintenance() {
 	const now = new Date();

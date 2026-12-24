@@ -83,6 +83,7 @@ On the rig:
 | Path | Disk | Holds |
 |---|---|---|
 | `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
+| `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `notes.sqlite` is an index of it and can be rebuilt |
 | `/var/lib/peckhamr/db/{auth,drive,notes,magic}.sqlite` | NVMe | The four databases |
 | `/var/lib/peckhamr/files/` | The same hard disk | Note images, Studio jobs, uploads in progress, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
 

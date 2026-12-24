@@ -1,0 +1,57 @@
+/** Search in the class notes, by section (the note_sections index, kept by notesIndex.ts). */
+
+export interface NoteHit {
+	path: string;
+	course: string;
+	title: string;
+	/** The section's heading; '' for the top of the note. */
+	heading: string;
+	/** Text around the match, on one line. */
+	snippet: string;
+	updated_at: number;
+}
+
+export interface SectionHit extends NoteHit {
+	body: string;
+}
+
+const STOP = new Set('a an and are as at be by can did do does explain find for from give has have how i in into is it me of on or show tell that the this to using was were what when where which who why with you'.split(' '));
+
+/** Plain words to an FTS5 query. Quoted, so nothing typed can be query syntax. */
+export function ftsWords(q: string): string[] {
+	const words = [...new Set(q.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [])].filter((w) => w.length > 1 || /\p{N}/u.test(w));
+	const telling = words.filter((w) => !STOP.has(w));
+	return (telling.length ? telling : words).slice(0, 16);
+}
+
+/** The best sections. All the words first; if too little has them all, any of them. */
+export async function searchSections(db: D1Database, q: string, { course = '', limit = 20, lastIsPrefix = true } = {}): Promise<SectionHit[]> {
+	const words = ftsWords(q);
+	if (!words.length) return [];
+	const terms = words.map((w, i) => `"${w}"${lastIsPrefix && i === words.length - 1 ? '*' : ''}`);
+	const run = async (match: string) =>
+		(
+			await db
+				.prepare(
+					// A hit in the title or heading says more than one in the text.
+					`SELECT s.path, s.course, s.title, s.heading, s.body, n.updated_at,
+					        snippet(note_sections, 4, '', '', ' … ', 28) AS snippet
+					 FROM note_sections s JOIN notes n ON n.path = s.path
+					 WHERE note_sections MATCH ? AND (? = '' OR s.course = ?)
+					 ORDER BY bm25(note_sections, 0, 0, 6.0, 4.0, 1.0) LIMIT ?`
+				)
+				.bind(match, course, course, limit)
+				.all<SectionHit>()
+		).results;
+	const all = await run(terms.join(' AND '));
+	const seen = new Set(all.map((h) => `${h.path}\n${h.heading}`));
+	const some = all.length < limit && terms.length > 1 ? (await run(terms.join(' OR '))).filter((h) => !seen.has(`${h.path}\n${h.heading}`)) : [];
+	return [...all, ...some].slice(0, limit).map((h) => ({ ...h, snippet: (h.snippet || h.body.slice(0, 180)).replace(/\s+/g, ' ').trim() }));
+}
+
+/** One hit per note, its best section. */
+export async function searchNotes(db: D1Database, q: string, { course = '', limit = 20 } = {}): Promise<NoteHit[]> {
+	const out = new Map<string, NoteHit>();
+	for (const { body: _, ...hit } of await searchSections(db, q, { course, limit: limit * 4 })) if (!out.has(hit.path)) out.set(hit.path, hit);
+	return [...out.values()].slice(0, limit);
+}

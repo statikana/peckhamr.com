@@ -91,12 +91,16 @@ export async function dumpDatabase(db: D1Database, pageSize = 500): Promise<{ sq
 			 ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`
 		)
 		.all<SchemaRow>();
-	const items = schema.results || [];
+	// A search index is saved empty and filled again from the notes (notesIndex.ts). SQLite makes its
+	// inner tables itself.
+	const virtual = (schema.results || []).filter((i) => /^CREATE VIRTUAL TABLE/i.test(i.sql)).map((i) => i.name);
+	const items = (schema.results || []).filter((i) => !virtual.some((v) => i.name.startsWith(`${v}_`)));
 	const out: string[] = [`-- D1 backup, ${new Date().toISOString()}`];
 	const rows: Record<string, number> = {};
 
 	for (const t of items.filter((i) => i.type === 'table')) {
 		out.push('', `${t.sql};`);
+		if (virtual.includes(t.name)) continue;
 		let count = 0;
 		for (let offset = 0; ; offset += pageSize) {
 			const page = await db

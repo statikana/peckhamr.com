@@ -17,6 +17,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CosmoBucket, CosmoTree } from './node/cosmoTree.ts';
 import type { FsBucket } from './node/fsBucket.ts';
+import { NotesIndex } from './node/notesIndex.ts';
 import { OWNER_USER_ID } from './owner.ts';
 import { DOMAINS, type MigrationDomain } from './migrations.ts';
 import { applyMigrations, createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
@@ -26,6 +27,7 @@ interface Runtime {
 	dbs: Partial<Record<MigrationDomain, SqliteD1Database>>;
 	bucket?: FsBucket;
 	tree?: CosmoTree;
+	notes?: NotesIndex | null;
 	pending: Set<Promise<unknown>>;
 }
 
@@ -76,6 +78,13 @@ export function cosmoRoot(): string {
 export function getTree(): CosmoTree {
 	const rt = runtime();
 	return (rt.tree ??= new CosmoTree(cosmoRoot(), getDb('drive'), getBucket(), OWNER_USER_ID));
+}
+
+/** Class notes from the vault's folder, $VAULT_ROOT. Null where there is none (local dev, usually). */
+export function getNotesIndex(): NotesIndex | null {
+	const rt = runtime();
+	const root = process.env.VAULT_ROOT;
+	return (rt.notes ??= root ? new NotesIndex(getDb('notes'), resolve(root)) : null);
 }
 
 /**
