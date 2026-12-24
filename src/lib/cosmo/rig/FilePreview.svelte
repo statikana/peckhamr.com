@@ -2,19 +2,32 @@
 	import MarkdownView from '../MarkdownView.svelte';
 	import FileIcon from './FileIcon.svelte';
 	import { extOf, kindOf } from './fileTypes';
-	import { apiUrl, bytes, LOCKED, nameOf, parentOf, type RigEntry } from './paths';
+	import type { Snippet } from 'svelte';
+	import { bytes, LOCKED, type RigEntry } from './paths';
 
+	/** A file from Cosmo or from the rig's disks. */
 	let {
-		path,
 		entry,
+		src,
+		where,
+		copies,
 		onclose,
-		oncopy,
-		onstep
-	}: { path: string; entry: RigEntry; onclose: () => void; oncopy: () => void; onstep: (by: 1 | -1) => void } = $props();
+		onstep,
+		actions
+	}: {
+		entry: RigEntry;
+		src: string;
+		/** The folder it's in, as shown. */
+		where: string;
+		/** What a click on the folder copies. */
+		copies: string;
+		onclose: () => void;
+		onstep: (by: 1 | -1) => void;
+		actions: Snippet;
+	} = $props();
 
 	const TEXT_LIMIT = 512 * 1024;
 	const kind = $derived(kindOf(entry.name));
-	const src = $derived(apiUrl('file', { v: String(entry.mtime) }, [path]));
 	const media = $derived(kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf');
 
 	let broken = $state(false);
@@ -62,7 +75,7 @@
 	});
 
 	async function copyPath() {
-		await navigator.clipboard.writeText(path).catch(() => {});
+		await navigator.clipboard.writeText(copies).catch(() => {});
 		copied = true;
 		setTimeout(() => (copied = false), 1500);
 	}
@@ -111,19 +124,14 @@
 	<footer>
 		<dl>
 			<dt>Where</dt>
-			<dd><button type="button" class="path" onclick={copyPath} title="Copy the full path">{copied ? 'Copied' : parentOf(path)}</button></dd>
+			<dd><button type="button" class="path" onclick={copyPath} title="Copy the full path">{copied ? 'Copied' : where}</button></dd>
 			<dt>Size</dt>
 			<dd title="{entry.size.toLocaleString()} bytes">{bytes(entry.size)}</dd>
 			<dt>Changed</dt>
 			<dd>{entry.mtime ? new Date(entry.mtime).toLocaleString() : 'Unknown'}</dd>
 			{#if entry.target}<dt>Link to</dt><dd class="wrap">{entry.target}</dd>{/if}
 		</dl>
-		{#if !entry.locked && entry.type !== 'other'}
-			<div class="acts">
-				<a class="btn main" href={apiUrl('file', { download: '1' }, [path])} download={nameOf(path)}>Download</a>
-				<button type="button" class="btn" onclick={oncopy}>Copy to Cosmo</button>
-			</div>
-		{/if}
+		<div class="acts">{@render actions()}</div>
 	</footer>
 </section>
 
@@ -148,8 +156,6 @@
 	dd { margin: 0; color: var(--mp-text-body); min-width: 0; }
 	.wrap { overflow-wrap: anywhere; }
 	.path { max-width: 100%; border: 0; padding: 0; background: none; font: inherit; color: var(--mp-accent); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
-	.acts { display: flex; gap: 0.5rem; }
-	.btn { flex: 1; text-align: center; padding: 0.6rem 0.8rem; border-radius: var(--r-sm); border: 1px solid var(--mp-border-strong); background: none; color: var(--mp-text); font: 600 0.82rem var(--ui-font); text-decoration: none; cursor: pointer; }
-	.btn:hover { border-color: var(--mp-accent); }
-	.btn.main { background: var(--mp-btn-bg); color: var(--mp-btn-fg); border-color: var(--mp-btn-bg); }
+	.acts { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+	.acts:empty { display: none; }
 </style>

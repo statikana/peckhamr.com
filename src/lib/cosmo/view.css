@@ -1,0 +1,63 @@
+/* Shared by Cosmo's two views, the drive and the rig's disks (src/routes/cosmo/+page.svelte). */
+.cv { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.cv.has-pane { grid-template-columns: minmax(0, 1fr) minmax(320px, 40%); }
+.cv-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: files / inline-size; }
+.cv-pane { min-width: 0; min-height: 0; border-left: 1px solid var(--mp-border); }
+.cv button, .cv input, .cv select, .cv-menu button { font-family: var(--ui-font); }
+
+.cv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem 0.8rem; padding: 0.65rem 0.9rem; }
+.cv-crumbs { flex: 1 1 18rem; display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
+.cv-crumbs ol { display: flex; min-width: 0; margin: 0; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.cv-crumbs li { display: flex; align-items: center; flex: none; }
+.cv-crumbs li + li::before { content: '/'; color: var(--mp-text-faint); }
+.cv-crumbs li button { padding: 0.3rem 0.35rem; border: 0; border-radius: 6px; background: none; color: var(--mp-text-muted); font-size: 0.86rem; cursor: pointer; white-space: nowrap; }
+.cv-crumbs li button:hover { background: var(--mp-bg-subtle); }
+.cv-crumbs li button[aria-current] { color: var(--mp-text); font-weight: 600; }
+.cv-crumbs h1 { margin: 0; font: 600 0.95rem var(--ui-font); color: var(--mp-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-up { flex: none; width: 2rem; height: 2rem; border: 1px solid var(--mp-border-strong); border-radius: 8px; background: none; color: var(--mp-text); cursor: pointer; }
+.cv-ghost { flex: none; padding: 0.3rem; border: 0; background: none; color: var(--mp-text-faint); font-size: 0.74rem; cursor: pointer; }
+.cv-ghost:hover { color: var(--mp-accent); }
+.cv-search { flex: 0 1 17rem; }
+.cv-search input { width: 100%; box-sizing: border-box; padding: 0.45rem 0.75rem; border: 1px solid var(--mp-border-strong); border-radius: var(--r-sm); background: var(--mp-bg-elevated); color: var(--mp-text); font-size: 0.82rem; }
+.cv-acts { display: flex; align-items: center; gap: 0.5rem; }
+.cv-check { display: flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; color: var(--mp-text-muted); cursor: pointer; }
+.cv-check input { accent-color: var(--mp-accent); width: 1rem; height: 1rem; margin: 0; }
+
+.cv-btn { padding: 0.45rem 0.8rem; border: 1px solid var(--mp-border-strong); border-radius: var(--r-sm); background: none; color: var(--mp-text); font: 600 0.78rem var(--ui-font); text-decoration: none; text-align: center; cursor: pointer; white-space: nowrap; }
+.cv-btn:hover:not(:disabled) { border-color: var(--mp-accent); }
+.cv-btn:disabled { opacity: 0.45; cursor: default; }
+.cv-btn.main { background: var(--mp-btn-bg); border-color: var(--mp-btn-bg); color: var(--mp-btn-fg); }
+.cv-btn.danger { color: var(--mp-red); }
+.preview .cv-btn { flex: 1 1 auto; padding: 0.6rem 0.8rem; font-size: 0.82rem; }
+
+.cv-job { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0.9rem 0.55rem; padding: 0.45rem 0.8rem; border-radius: var(--r-sm); background: var(--mp-bg-subtle); font-size: 0.8rem; }
+.cv-job span { min-width: 0; overflow-wrap: anywhere; }
+.cv-job button { flex: none; border: 0; background: none; color: var(--mp-accent); font-weight: 600; font-size: 0.8rem; cursor: pointer; }
+.cv-msg { margin: 3rem auto; padding: 0 1rem; max-width: 26rem; text-align: center; font-size: 0.88rem; line-height: 1.5; color: var(--mp-text-muted); }
+.cv-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0.4rem 0.9rem 1.5rem; }
+
+.cv-status { display: flex; align-items: center; gap: 0.5rem; min-height: 2.9rem; padding: 0 0.9rem; border-top: 1px solid var(--mp-border); font-size: 0.78rem; color: var(--mp-text-muted); }
+.cv-status strong { margin-right: auto; color: var(--mp-text); white-space: nowrap; }
+
+.cv-menu { position: fixed; z-index: 60; min-width: 180px; padding: 0.3rem; border: 1px solid var(--mp-border); border-radius: var(--r-sm); background: var(--mp-bg-elevated); box-shadow: 0 12px 32px rgba(20, 14, 26, 0.2); }
+.cv-menu button, .cv-menu a { display: block; width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; border: 0; border-radius: 7px; background: none; color: var(--mp-text); font: 0.82rem var(--ui-font); text-align: left; text-decoration: none; cursor: pointer; }
+.cv-menu button:hover, .cv-menu a:hover { background: var(--mp-bg-subtle); }
+.cv-menu .danger { color: var(--mp-red); }
+.cv-menu hr { margin: 0.3rem 0; border: 0; border-top: 1px solid var(--mp-border); }
+
+@media (max-width: 1180px) {
+	.cv.has-pane { grid-template-columns: minmax(0, 1fr) minmax(320px, 48%); }
+}
+@media (max-width: 860px) {
+	.cv.has-pane { grid-template-columns: minmax(0, 1fr); }
+	.cv-pane { position: fixed; z-index: 45; inset: 0; border: 0; }
+	.cv-tools { padding: 0.55rem 0.8rem; }
+	.cv-crumbs { flex: 1 1 100%; }
+	.cv-search { flex: 1 1 55%; }
+	.cv-search input { font-size: 1rem; }
+	.cv-status { flex-wrap: wrap; padding-block: 0.4rem; }
+	.cv-status .opt { display: none; }
+	.cv-status strong { width: 100%; }
+	.cv-menu { left: 0.6rem !important; right: 0.6rem; top: auto !important; bottom: calc(0.6rem + env(safe-area-inset-bottom)); border-radius: var(--r-md); }
+	.cv-menu button, .cv-menu a { padding: 0.85rem 1rem; font-size: 0.95rem; }
+}

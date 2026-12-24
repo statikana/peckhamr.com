@@ -1,3 +1,7 @@
+import { Readable } from 'node:stream';
+import { cosmoZip } from '../../../lib/server/cosmoZip.ts';
+import { zipStream } from '../../../lib/server/node/zipStream.ts';
+import { disposition } from '../../../lib/server/rigFiles.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
@@ -260,6 +264,24 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 
 	if (action === 'keys') {
 		return jsonResponse({ ok: true, keys: await listKeys(db, ownerId, now) });
+	}
+
+	// Which folder a file is in, for an address that names only the file.
+	if (action === 'locate') {
+		const row = await db.prepare('SELECT folder_id FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind((url.searchParams.get('id') || '').trim(), ownerId).first<{ folder_id: string }>();
+		return row ? jsonResponse({ ok: true, folder_id: row.folder_id }) : jsonResponse({ ok: false, error: 'That file isn’t in Cosmo any more' }, 404);
+	}
+
+	// Several files, or whole folders: ?action=zip&id=...&id=...
+	if (action === 'zip') {
+		const ids = url.searchParams.getAll('id').filter(Boolean);
+		if (!tree || !ids.length) return jsonResponse({ ok: false, error: 'Pick something to download' }, 400);
+		await tree.sync();
+		const only = ids.length === 1 && ids[0].startsWith('fld_') ? await db.prepare('SELECT name FROM drive_folders WHERE id = ? AND owner_id = ?').bind(ids[0], ownerId).first<{ name: string }>() : null;
+		const body = Readable.toWeb(Readable.from(zipStream(cosmoZip(db, tree, ids)), { objectMode: false })) as unknown as ReadableStream;
+		return new Response(body, {
+			headers: { 'Content-Type': 'application/zip', 'Content-Disposition': disposition('attachment', `${only?.name ?? 'Cosmo files'}.zip`), 'Cache-Control': 'private, no-store' }
+		});
 	}
 
 	// Files with no extracted text yet; the client decides which ones it can index.

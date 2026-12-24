@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bytes, fromHash, isDir, join, jsonLines, nameOf, parentOf, sortRows, toHash, type Row } from './paths.ts';
+import { bytes, fromHash, isDir, join, jsonLines, nameOf, parentOf, sortItems, toHash, type Place, type RigEntry } from './paths.ts';
 
-test('paths survive the hash, odd characters included', () => {
-	for (const p of ['/', '/mnt/steam/Half Life 2', '/a/50%/#1?/é&=+']) assert.equal(fromHash(toHash(p)), p);
-	assert.deepEqual([fromHash(''), fromHash('#x'), fromHash('#%E0%A4%A')], ['', '', '']);
+test('places survive the hash, odd characters included', () => {
+	const places: Place[] = [
+		...['', '/', '/mnt/steam/Half Life 2', '/a/50%/#1?/é&=+'].map((path) => ({ at: 'rig' as const, path })),
+		{ at: 'drive', folder: '' }, { at: 'drive', folder: 'fld_1' }, { at: 'file', id: 'fil_1' }, { at: 'recent' }, { at: 'starred' }, { at: 'shared' }, { at: 'trash' }
+	];
+	for (const p of places) assert.deepEqual(fromHash(toHash(p)), p);
+	for (const h of ['', '#', '#nope', '#/%E0%A4%A']) assert.deepEqual(fromHash(h), { at: 'drive', folder: '' });
 	assert.deepEqual([join('/', 'a'), join('/a', 'b'), parentOf('/a'), parentOf('/a/b'), nameOf('/a/b'), nameOf('/')], ['/a', '/a/b', '/', '/a', 'b', '/']);
 });
 
 test('sorting: folders first by name, biggest first by size', () => {
-	const row = (name: string, type: 'dir' | 'file', size: number): Row => ({ path: `/${name}`, entry: { name, type, size, mtime: size, mode: 0 } });
+	const row = (name: string, type: 'dir' | 'file', size: number): { entry: RigEntry } => ({ entry: { name, type, size, mtime: size, mode: 0 } });
 	const rows = [row('b10', 'file', 5), row('b9', 'file', 50), row('z', 'dir', 0), row('A', 'dir', 0)];
-	const names = (key: 'name' | 'size', up: boolean) => sortRows(rows, key, up, (r) => (isDir(r.entry) ? 20 : r.entry.size), () => '').map((r) => r.entry.name);
+	const names = (key: 'name' | 'size', up: boolean) => sortItems(rows, key, up, (r) => (isDir(r.entry) ? 20 : r.entry.size), () => '').map((r) => r.entry.name);
 	assert.deepEqual(names('name', true), ['A', 'z', 'b9', 'b10']);
 	assert.deepEqual(names('size', false), ['b9', 'A', 'z', 'b10']);
 });

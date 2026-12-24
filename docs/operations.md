@@ -113,11 +113,11 @@ ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr /srv/cosmo; systemctl
 
 ## Rig files
 
-`/cosmo/rig` shows the rig's own disks, read-only. The site can't read them itself. It asks `rig-files`, a separate service with its own unprivileged user, no network and no way to write (`~/nixos/modules/rig/files.nix`).
+"The rig" in Cosmo's sidebar shows the rig's own disks, read-only. The site can't read them itself. It asks `rig-files`, a separate service with its own unprivileged user, no network and no way to write (`~/nixos/modules/rig/files.nix`).
 
 | Coming from | Needs |
 |---|---|
-| Tailscale: `/cosmo/rig/` on `RIG_TAILNET_URL` (set in `files.nix`) | A signed-in session. Google and GitHub can't send you back to that address, so pair each device once |
+| Tailscale: `/cosmo/` on `RIG_TAILNET_URL` (set in `files.nix`) | A signed-in session. Google and GitHub can't send you back to that address, so pair each device once |
 | peckhamr.com, outside access on | A sign-in from the last 12 hours, with one of the two accounts built into `auth.ts`. Pairing codes, the sync key and accounts linked later don't count |
 | peckhamr.com, outside access off | Not possible |
 
@@ -132,6 +132,8 @@ Outside access can only be turned on over Tailscale, and it turns itself off aft
 | The Tailscale address doesn't load | `systemctl status tailscale-serve-site`. The device needs MagicDNS on |
 
 ## Room in Cosmo
+
+The website takes files up to 100 MB each (Cloudflare's limit). Bigger ones go in `~/Cosmo` on the laptop, or `/srv/cosmo` over SSH.
 
 There's no fixed limit. Uploads, share-link uploads and copies from the rig all stop when the hard disk is down to 5% free (`src/lib/server/driveRoom.ts`).
 

@@ -18,25 +18,43 @@ export interface RigPlace {
 	used: number;
 	free: number;
 }
-export interface Row {
-	path: string;
-	entry: RigEntry;
-}
 
 export const isDir = (e: RigEntry) => e.type === 'dir' || !!e.dir;
 export const join = (dir: string, name: string) => (dir === '/' ? `/${name}` : `${dir}/${name}`);
 export const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
 export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1) || '/';
 
-/** The open path lives after the #, which browsers never send: not to Cloudflare, not to the visit counter. */
-export const toHash = (path: string) => `#${path.split('/').map(encodeURIComponent).join('/')}`;
-export function fromHash(hash: string): string {
+/**
+ * Where the app is, kept after the #. Browsers never send that part, so paths on the rig reach
+ * neither Cloudflare nor the visit counter.
+ *
+ *   (nothing)  #folder=ID  #file=ID  #recent  #starred  #shared  #trash   Cosmo
+ *   #rig       #/mnt/steam/Games                                         the rig's disks
+ */
+export type Place =
+	| { at: 'drive'; folder: string }
+	| { at: 'file'; id: string }
+	| { at: 'recent' | 'starred' | 'shared' | 'trash' }
+	| { at: 'rig'; path: string };
+
+export function toHash(p: Place): string {
+	if (p.at === 'rig') return p.path ? `#${p.path.split('/').map(encodeURIComponent).join('/')}` : '#rig';
+	if (p.at === 'drive') return p.folder ? `#folder=${encodeURIComponent(p.folder)}` : '#';
+	if (p.at === 'file') return `#file=${encodeURIComponent(p.id)}`;
+	return `#${p.at}`;
+}
+export function fromHash(hash: string): Place {
+	const h = hash.replace(/^#/, '');
 	try {
-		const p = decodeURIComponent(hash.replace(/^#/, ''));
-		return p.startsWith('/') ? p : '';
+		if (h.startsWith('/')) return { at: 'rig', path: decodeURIComponent(h) };
+		if (h === 'rig') return { at: 'rig', path: '' };
+		if (h === 'recent' || h === 'starred' || h === 'shared' || h === 'trash') return { at: h };
+		if (h.startsWith('folder=')) return { at: 'drive', folder: decodeURIComponent(h.slice(7)) };
+		if (h.startsWith('file=')) return { at: 'file', id: decodeURIComponent(h.slice(5)) };
 	} catch {
-		return '';
+		// a mangled address: start at the top
 	}
+	return { at: 'drive', folder: '' };
 }
 
 export function apiUrl(op: string, params: Record<string, string> = {}, paths: string[] = []): string {
@@ -70,9 +88,9 @@ export const LOCKED: Record<NonNullable<RigEntry['locked']>, string> = {
 };
 
 export type SortKey = 'name' | 'size' | 'mtime' | 'kind';
-export function sortRows(rows: Row[], key: SortKey, up: boolean, sizeOf: (r: Row) => number, kindOf: (name: string) => string): Row[] {
-	const byName = (a: Row, b: Row) => a.entry.name.localeCompare(b.entry.name, undefined, { numeric: true, sensitivity: 'base' });
-	const cmp: Record<SortKey, (a: Row, b: Row) => number> = {
+export function sortItems<T extends { entry: RigEntry }>(rows: T[], key: SortKey, up: boolean, sizeOf: (r: T) => number, kindOf: (name: string) => string): T[] {
+	const byName = (a: T, b: T) => a.entry.name.localeCompare(b.entry.name, undefined, { numeric: true, sensitivity: 'base' });
+	const cmp: Record<SortKey, (a: T, b: T) => number> = {
 		name: byName,
 		size: (a, b) => sizeOf(a) - sizeOf(b) || byName(b, a),
 		mtime: (a, b) => a.entry.mtime - b.entry.mtime || byName(b, a),

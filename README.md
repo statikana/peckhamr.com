@@ -16,8 +16,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 | Path | What |
 |---|---|
 | `/`, `/resume` | Portfolio home with an embedded terminal, and the resume |
-| `/cosmo` | File drive: share and upload links, Markdown/media previews, shared clipboard |
-| `/cosmo/rig` | Owner only, over Tailscale: browse, search, measure, preview and download the rig's own disks ([access rules](docs/operations.md#rig-files)) |
+| `/cosmo` | File drive over a real folder: share and upload links, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
 | `/notes` | Notes app and sync API (an Obsidian vault publishes here) |
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
 | `/tex` | LaTeX editor: live preview, PDF builds on the server |
@@ -42,7 +41,7 @@ Local secrets go in `.env` (gitignored). `PECKHAMR_DATA` points at a different d
 | Also | Command |
 |---|---|
 | Magic engine tests | `node --test 'src/lib/magic/**/*.test.ts'` |
-| Work on `/cosmo/rig` | `RIG_FILES_SOCKET=.data/rig.sock node server/files/main.ts`, and `RIG_FILES_SOCKET=.data/rig.sock RIG_ACCESS_LOCAL=1 npm run dev` |
+| Work on the rig's part of Cosmo | `RIG_FILES_SOCKET=.data/rig.sock node server/files/main.ts`, and `RIG_FILES_SOCKET=.data/rig.sock RIG_ACCESS_LOCAL=1 npm run dev` |
 | Validate / refresh the course catalog | `npm run courses:validate` / `npm run courses:sync` |
 | Ship it | `git push && npm run deploy` ([details](docs/operations.md#deploy)) |
 
@@ -58,6 +57,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 |---|---|
 | Databases, file bucket, background tasks | `src/lib/server/platform.ts` |
 | How code reaches them (`getAuthDb`, `getDriveBucket`, `getEnvVar`...) | `src/lib/server/cf.ts` |
+| Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
 | Cosmo's folder, and keeping the database in step with it | `src/lib/server/node/cosmoTree.ts` |
 | SQLite wrapper and file store | `src/lib/server/sqliteD1.ts`, `src/lib/server/node/fsBucket.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/oauth.ts`, `src/lib/server/auth.ts` |
