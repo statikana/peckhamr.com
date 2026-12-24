@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
+	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -34,6 +35,7 @@
 		const m = Math.floor((sec % 3600) / 60);
 		return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 	}
+	let note = $state('');
 	const pct = (a: number, b: number) => (b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0);
 </script>
 
@@ -59,6 +61,15 @@
 			<section class="card warn">The rig's status file hasn't updated for {ago(rig.updated_at, st.now)}. Is the <code>rig-status</code> timer running?</section>
 		{/if}
 
+		{#each st.alerts.filter((a) => a.notified || st.now - a.since > 5 * 60_000) as a (a.key)}
+			<section class="card warn"><strong>{a.title}</strong><br />{a.body} <span class="muted">Since {ago(a.since, st.now)}.</span></section>
+		{/each}
+
+		<div>
+			<PushToggle toast={(m) => (note = m)} />
+			{#if note}<p class="muted small" role="status">{note}</p>{/if}
+		</div>
+
 		<div class="grid">
 			<section class="card">
 				<h2>Rig</h2>
@@ -72,6 +83,10 @@
 								{bytes(rig.mem.total - rig.mem.available)} of {bytes(rig.mem.total)}
 								<div class="meter"><div style:width="{pct(rig.mem.total - rig.mem.available, rig.mem.total)}%"></div></div>
 							</dd>
+						{/if}
+						{#if rig.temps}
+							<dt>Temperature</dt>
+							<dd>{[['Processor', rig.temps.cpu], ['main disk', rig.temps.nvme], ["Cosmo's disk", rig.temps.hdd]].filter(([, t]) => t).map(([n, t]) => `${n} ${t} °C`).join(', ')}</dd>
 						{/if}
 						<dt>Game stream</dt><dd>{rig.streaming ? 'streaming (local AI paused)' : 'idle'}</dd>
 					</dl>
@@ -178,6 +193,14 @@
 							<dd>{bytes(d.used)} of {bytes(d.size)}<div class="meter"><div style:width="{pct(d.used, d.size)}%"></div></div></dd>
 						{/each}
 					</dl>
+				{/if}
+				{#if rig?.disk_health}
+					<h3>Drive health</h3>
+					<ul class="rows">
+						{#each rig.disk_health as d (d.name)}
+							<li><span><i class="dot" class:ok={d.ok} class:bad={!d.ok}></i>{d.name}</span><span class="muted">{d.ok ? 'good' : d.detail}</span></li>
+						{/each}
+					</ul>
 				{/if}
 				<h3>Databases</h3>
 				<ul class="rows">

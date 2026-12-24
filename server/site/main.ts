@@ -4,7 +4,7 @@
  * `npm run build` builds the SvelteKit app with adapter-node into build/ and bundles this file
  * next to it as build/server.mjs. This entry opens the databases and the file bucket
  * (src/lib/server/platform.ts; migrations run here, so a bad one stops the start), runs the
- * nightly maintenance at 09:17 UTC, and decides who may connect (`admit` below).
+ * nightly maintenance at 09:17 UTC, checks for problems every minute (RIG_ALERTS=1), and decides who may connect (`admit` below).
  *
  * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), COSMO_ROOT (/srv/cosmo), PORT (3000), HOST (127.0.0.1),
  * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT. TAILNET_PORT opens a second
@@ -20,8 +20,10 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { checkAlerts } from '../../src/lib/server/alerts.ts';
 import { runMaintenance } from '../../src/lib/server/maintenance.ts';
 import { cosmoRoot, dataDir, getBucket, getDb, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
+import { readMaintenance, readRig } from '../../src/lib/server/status.ts';
 
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
 
@@ -53,6 +55,25 @@ function scheduleMaintenance() {
 	}, next.getTime() - now.getTime()).unref();
 }
 scheduleMaintenance();
+
+// Tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
+if (process.env.RIG_ALERTS === '1') {
+	const platform = { env: { DRIVE_DB: getDb('drive'), DRIVE_BUCKET: getBucket() } } as unknown as App.Platform;
+	let busy = false;
+	setInterval(async () => {
+		if (busy) return;
+		busy = true;
+		try {
+			const now = Date.now();
+			const { messages, sent } = await checkAlerts(getDb('drive'), await readRig(now), await readMaintenance(platform), now);
+			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
+		} catch (err) {
+			console.error('[peckhamr] alert check failed:', err);
+		} finally {
+			busy = false;
+		}
+	}, 60_000).unref();
+}
 
 // adapter-node's request handler (static files, prerendered pages, then the app).
 // @ts-expect-error built by adapter-node next to this file

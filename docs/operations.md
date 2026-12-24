@@ -40,6 +40,23 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 | Studio says the rig isn't available | Is a game streaming? Then `journalctl -u rig-runner -e` |
 | Domain not attached after an edge deploy | Attach it under Workers > peckhamr-edge > Domains & Routes |
 
+### Alerts
+
+The site checks the rig every minute ([`alerts.ts`](../src/lib/server/alerts.ts)) and notifies every device that has notifications turned on, from `/status` or Cosmo's **Shared** page. One message when a problem starts, one a day while it lasts, one when it's over.
+
+| Problem | When |
+|---|---|
+| A disk is full | 90% |
+| Too hot, for 5 to 10 minutes | GPU 86 °C, processor 88, main disk 80, Cosmo's disk 55 |
+| A service isn't running, or any systemd unit failed | After 5 minutes. Ollama may be off while a game streams |
+| A drive may be failing | Its own health data (SMART) or btrfs error counters, read every half hour |
+| Nightly maintenance | A step failed, or it hasn't run for 3 days |
+| The rig's health report is old | After 10 minutes |
+
+The numbers come from `rig-status` on the rig (`~/nixos/modules/rig/status.nix`). To try it: `systemd-run --unit=alert-test false` on the rig, wait 6 minutes, then `systemctl reset-failed alert-test`.
+
+If the rig, its internet or the site is down, the site can't say so. UptimeRobot watches from outside for that.
+
 ## Where jobs run
 
 | Job | Runs on | Needs |

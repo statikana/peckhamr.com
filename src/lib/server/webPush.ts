@@ -117,6 +117,8 @@ export interface PushMessage {
 	url: string;
 	/** Notifications with the same tag replace each other instead of stacking. */
 	tag?: string;
+	/** Wakes a sleeping phone instead of waiting for it. */
+	urgent?: boolean;
 }
 
 /** Sent as the VAPID `sub` claim (a contact for the push service). */
@@ -136,7 +138,7 @@ export async function sendPush(sub: PushSubscriptionRow, msg: PushMessage, keys:
 			'Content-Encoding': 'aes128gcm',
 			'Content-Type': 'application/octet-stream',
 			TTL: String(24 * 3600),
-			Urgency: 'normal'
+			Urgency: msg.urgent ? 'high' : 'normal'
 		},
 		body
 	});

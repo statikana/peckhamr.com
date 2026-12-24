@@ -24,7 +24,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 | `/magic` | Multiplayer Commander table and rules engine |
 | `/terminal` | The terminal, full screen |
 | `/keys` | Every access key: share and upload links, Studio and TeX API keys |
-| `/status` | Owner only: GPU, services, jobs, backups, disk |
+| `/status` | Owner only: GPU, services, jobs, backups, disks, open problems |
 
 ## Develop
 
@@ -62,6 +62,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | SQLite wrapper and file store | `src/lib/server/sqliteD1.ts`, `src/lib/server/node/fsBucket.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/oauth.ts`, `src/lib/server/auth.ts` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rigFiles.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |
+| Phone alerts about the rig / sending notifications | `src/lib/server/alerts.ts` / `src/lib/server/webPush.ts` |
 | Schemas: `auth`, `drive`, `notes`, `magic` | `migrations/<database>/NNNN_name.sql` |
 
 Names like `D1Database` and `R2Bucket` are left over from when this ran on Cloudflare Workers (until 2026-12-23). They now describe the SQLite wrapper and the file store.

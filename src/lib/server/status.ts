@@ -12,6 +12,7 @@
  */
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readAlerts, type OpenProblem } from './alerts.ts';
 import { getDriveBucket, getDriveDb, getEnvVar } from './cf.ts';
 import { dataDir } from './platform.ts';
 
@@ -25,6 +26,12 @@ export interface RigStatus {
 	disks?: Array<{ mount: string; size: number; used: number; avail: number }>;
 	streaming?: boolean;
 	services?: Record<string, string>;
+	/** °C; null when it can't be read (a sleeping hard disk isn't woken for it). */
+	temps?: { cpu: number | null; nvme: number | null; hdd: number | null };
+	/** systemd units in the failed state. */
+	failed_units?: string[];
+	/** The drives' own health data and btrfs's error counters. */
+	disk_health?: Array<{ name: string; ok: boolean; detail: string }>;
 }
 
 export interface OllamaModel {
@@ -43,6 +50,8 @@ export interface StatusReport {
 	jobs: { queued: number; running: number; last24h: Array<{ op: string; status: string; n: number }> };
 	maintenance: { at: number; ok: boolean; steps: Array<{ step: string; ok: boolean; error?: string }> } | null;
 	databases: Array<{ name: string; bytes: number }>;
+	/** Problems the owner has been told about, or would be with a device signed up. */
+	alerts: OpenProblem[];
 	site: { version: string; started_at: number; node: string };
 }
 
@@ -50,7 +59,7 @@ const RUNNER_ONLINE_MS = 60_000;
 const LAPTOP_ONLINE_MS = 45_000;
 const RIG_STALE_MS = 2 * 60_000;
 
-async function readRig(now: number): Promise<StatusReport['rig']> {
+export async function readRig(now: number): Promise<StatusReport['rig']> {
 	try {
 		const path = process.env.RIG_STATUS_FILE || '/run/rig-status/status.json';
 		const rig = JSON.parse(await readFile(path, 'utf8')) as RigStatus;
@@ -124,7 +133,7 @@ async function readJobs(db: D1Database | undefined, now: number): Promise<Status
 	}
 }
 
-async function readMaintenance(platform: App.Platform | undefined): Promise<StatusReport['maintenance']> {
+export async function readMaintenance(platform: App.Platform | undefined): Promise<StatusReport['maintenance']> {
 	try {
 		const obj = await getDriveBucket(platform)?.get('_backups/last-run.json');
 		if (!obj) return null;
@@ -155,13 +164,14 @@ async function readDatabases(): Promise<StatusReport['databases']> {
 
 export async function getStatus(platform: App.Platform | undefined, now = Date.now()): Promise<StatusReport> {
 	const db = getDriveDb(platform);
-	const [rig, ollama, devices, jobs, maintenance, databases] = await Promise.all([
+	const [rig, ollama, devices, jobs, maintenance, databases, alerts] = await Promise.all([
 		readRig(now),
 		readOllama(platform),
 		readDeviceState(db, now),
 		readJobs(db, now),
 		readMaintenance(platform),
-		readDatabases()
+		readDatabases(),
+		readAlerts(db).catch(() => [])
 	]);
 	return {
 		now,
@@ -171,6 +181,7 @@ export async function getStatus(platform: App.Platform | undefined, now = Date.n
 		jobs,
 		maintenance,
 		databases,
+		alerts,
 		site: {
 			version: process.env.PECKHAMR_VERSION || 'dev',
 			started_at: Math.round(now - process.uptime() * 1000),

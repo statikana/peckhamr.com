@@ -1022,7 +1022,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 		}
 		const sent = await notifyOwner(db, ownerId, {
 			title: 'Notifications are on',
-			body: 'You’ll get one here when someone sends you files through an upload link.',
+			body: 'You’ll get one here when files arrive through an upload link, or something is wrong with the rig.',
 			url: '/cosmo',
 			tag: 'push-test'
 		});

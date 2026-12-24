@@ -115,7 +115,8 @@ self.addEventListener('notificationclick', (event) => {
 	event.waitUntil(
 		self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
 			for (const w of wins) {
-				if (new URL(w.url).pathname.startsWith('/cosmo') && 'navigate' in w) {
+				// Reuse a tab of the same app, never one where something else is being worked on.
+				if (new URL(w.url).pathname.split('/')[1] === new URL(target).pathname.split('/')[1] && 'navigate' in w) {
 					return w.focus().then(() => w.navigate(target));
 				}
 			}

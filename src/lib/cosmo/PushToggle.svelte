@@ -128,13 +128,13 @@
 		<span class="push-icon" aria-hidden="true">{status === 'on' ? '🔔' : '🔕'}</span>
 		<span class="push-text">
 			{#if status === 'on'}
-				This device gets a notification when files arrive through an upload link.
+				This device gets a notification when files arrive through an upload link, or something is wrong with the rig.
 			{:else if status === 'off'}
-				Get a notification on this device when files arrive through an upload link.
+				Get a notification on this device when files arrive through an upload link, or something is wrong with the rig.
 			{:else if status === 'denied'}
-				Notifications are blocked for this site. Allow them in your browser’s site settings to get upload alerts.
+				Notifications are blocked for this site. Allow them in your browser’s site settings to get them.
 			{:else if status === 'ios-install'}
-				To get upload alerts on iPhone or iPad, add this site to your Home Screen (Share, then Add to Home Screen) and open it from there.
+				To get notifications on iPhone or iPad, add this site to your Home Screen (Share, then Add to Home Screen) and open it from there.
 			{:else}
 				This browser can’t receive notifications.
 			{/if}
