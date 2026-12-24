@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
+import { applyMigrations, openSqlite } from './sqlite.ts';
 import {
 	b64url,
 	encryptPayload,
@@ -57,7 +57,7 @@ test('payload decrypts with the browser keys (RFC 8291)', async () => {
 });
 
 test('sendPush posts an encrypted body with a VAPID JWT the public key verifies', async () => {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	const keys = await getVapidKeys(db);
 	assert.deepEqual(await getVapidKeys(db), keys, 'key pair is stable once stored');
@@ -108,7 +108,7 @@ test('only known push services are accepted as endpoints', () => {
 });
 
 test('upload notification reaches every device and forgets gone ones', async () => {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	const a = await browserSub();
 	const b = await browserSub();

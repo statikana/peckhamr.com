@@ -28,14 +28,14 @@ function tzOffsetMinutes(timeZone: string, at = new Date()): number {
 	return Math.round((asUtc - Math.floor(at.getTime() / 60000) * 60000) / 60000);
 }
 
-export const load: PageServerLoad = async ({ request, platform, url, setHeaders }) => {
+export const load: PageServerLoad = async ({ request, url, setHeaders }) => {
 	setHeaders({
 		'Cache-Control': 'private, no-store',
 		'X-Robots-Tag': 'noindex, nofollow, noarchive',
 		'Referrer-Policy': 'no-referrer'
 	});
 
-	const access = await checkMetricsAccess(request, platform);
+	const access = await checkMetricsAccess(request);
 	const loginUrl = `/api/auth?action=login&provider=google&select=1&next=${encodeURIComponent(`${METRICS_PATH}/`)}`;
 	if (access.status === 'anonymous') {
 		redirect(302, loginUrl);
@@ -48,7 +48,7 @@ export const load: PageServerLoad = async ({ request, platform, url, setHeaders 
 	const range: RangeKey = rawRange in RANGES ? (rawRange as RangeKey) : '7d';
 	const includeBots = url.searchParams.get('bots') === '1';
 	const includeMe = url.searchParams.get('me') === '1';
-	const dashboard = await getDashboard(platform, {
+	const dashboard = await getDashboard({
 		range,
 		includeBots,
 		includeMe,

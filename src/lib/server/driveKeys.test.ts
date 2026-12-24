@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
+import { applyMigrations, openSqlite } from './sqlite.ts';
 import {
 	KeyError,
 	MB,
@@ -31,15 +31,15 @@ import {
 	uploadPart,
 	uploadSmallFile,
 	viewKeysByTarget,
-	type MultipartBucket
+	type PartStore
 } from './driveKeys.ts';
 
-/** In-memory R2 stand-in: tracks parts per upload and object sizes. */
-function fakeBucket() {
+/** In-memory file store: tracks parts per upload and object sizes. */
+function fakeStore() {
 	const uploads = new Map<string, { key: string; parts: Map<number, number>; aborted: boolean }>();
 	const objects = new Map<string, number>();
 	let n = 0;
-	const bucket: MultipartBucket = {
+	const bucket: PartStore = {
 		async createMultipartUpload(key) {
 			const uploadId = `up${++n}`;
 			uploads.set(uploadId, { key, parts: new Map(), aborted: false });
@@ -75,7 +75,7 @@ const NOW = 1_000_000;
 const UPLOAD = { view: 'none', add: true, edit: 'own', delete: 'own', max_files: 2, max_file_mb: 10, window_hours: 1 };
 
 async function setup(perms: Record<string, unknown> = UPLOAD, target: Record<string, unknown> = { target_type: 'folder', target_id: 'fld_a' }) {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	await db
 		.prepare(
@@ -93,7 +93,7 @@ async function setup(perms: Record<string, unknown> = UPLOAD, target: Record<str
 		)
 		.run();
 	const { token } = await createKey(db, 'owner', parseKeyOptions({ ...target, label: 'Trip photos', ...perms }), NOW);
-	const fb = fakeBucket();
+	const fb = fakeStore();
 	for (const id of ['pre1', 'pre2', 'far']) fb.objects.set(`drive/owner/${id}`, 1);
 	return { db, token, key: () => getKey(db, token), ...fb };
 }
@@ -102,7 +102,7 @@ async function rejects(p: Promise<unknown>, status: number) {
 	await assert.rejects(p, (e: unknown) => e instanceof KeyError && e.status === status);
 }
 
-async function uploadWhole(db: D1Database, bucket: MultipartBucket, token: string, size: number, now = NOW, name = 'a.jpg') {
+async function uploadWhole(db: Database, bucket: PartStore, token: string, size: number, now = NOW, name = 'a.jpg') {
 	const key = await getKey(db, token);
 	const s = await startUpload(db, bucket, key, { name, size, mime: 'image/jpeg', uploader: 'Sam' }, now);
 	const parts = [];
@@ -113,7 +113,7 @@ async function uploadWhole(db: D1Database, bucket: MultipartBucket, token: strin
 	return completeUpload(db, bucket, key, s.file_id, parts, now);
 }
 
-async function replaceWhole(db: D1Database, bucket: MultipartBucket, token: string, fileId: string, size: number, now = NOW, name?: string) {
+async function replaceWhole(db: Database, bucket: PartStore, token: string, fileId: string, size: number, now = NOW, name?: string) {
 	const key = await getKey(db, token);
 	const s = await startReplace(db, bucket, key, fileId, { name, size, mime: 'image/png' }, now);
 	const parts = [];
@@ -124,7 +124,7 @@ async function replaceWhole(db: D1Database, bucket: MultipartBucket, token: stri
 	return completeUpload(db, bucket, key, s.file_id, parts, now);
 }
 
-const fileRow = (db: D1Database, id: string) => db.prepare('SELECT * FROM drive_files WHERE id = ?').bind(id).first<Record<string, any>>();
+const fileRow = (db: Database, id: string) => db.prepare('SELECT * FROM drive_files WHERE id = ?').bind(id).first<Record<string, any>>();
 
 // ---------------------------------------------------------------- options
 
@@ -170,7 +170,7 @@ test('view all lists the folder and downloads only from it', async () => {
 	assert.equal(info.target_name, 'Inbox');
 	assert.equal(info.expires_at, 0);
 	assert.equal(info.status, 'active');
-	await rejects(startUpload(db, fakeBucket().bucket, await key(), { name: 'x', size: 5, mime: '', uploader: '' }, NOW), 403);
+	await rejects(startUpload(db, fakeStore().bucket, await key(), { name: 'x', size: 5, mime: '', uploader: '' }, NOW), 403);
 });
 
 test('a key with no view permission lists nothing and hides the folder name', async () => {
@@ -401,7 +401,7 @@ test('keys can only point at the owner’s own live folders and files', async ()
 });
 
 test('the old share and upload link tables are gone after migrations', async () => {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	const t = await db
 		.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('drive_shares', 'drive_upload_links', 'drive_keys')")

@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { Readable } from 'node:stream';
 import { OWNER_USER_ID } from '../../../../lib/server/auth.ts';
-import { getCosmoTree, getDriveBucket, getDriveDb } from '../../../../lib/server/cf.ts';
+import { services } from '../../../../lib/server/services.ts';
 import { copyToCosmo, type RigSource } from '../../../../lib/server/rigCopy.ts';
 import { bodyOf, disposition, fileHeaders, plain, requireRigAccess, rigGet, rigJson, RigOffline, setOutsideAccess } from '../../../../lib/server/rigFiles.ts';
 
@@ -17,8 +17,8 @@ function failed(err: unknown): Response {
 }
 
 /** ?op=places | list | info | file | search | sizes | zip. See src/lib/server/node/rigFsServer.ts. */
-export const GET: RequestHandler = async ({ url, request, platform }) => {
-	const denied = await requireRigAccess(request, platform);
+export const GET: RequestHandler = async ({ url, request }) => {
+	const denied = await requireRigAccess(request);
 	if (denied) return denied;
 	const op = url.searchParams.get('op') || 'list';
 	const paths = url.searchParams.getAll('path');
@@ -79,18 +79,18 @@ const source: RigSource = {
  * { action: 'outside', on }: turn access from outside Tailscale on (12 hours) or off.
  * { action: 'copy', paths, folder_id }: copy into Cosmo. Answers with one JSON line per step.
  */
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	const body = (await request.json().catch(() => null)) as { action?: string; on?: unknown; paths?: unknown; folder_id?: unknown } | null;
-	if (body?.action === 'outside') return setOutsideAccess(request, platform, body.on === true);
-	const denied = await requireRigAccess(request, platform);
+	if (body?.action === 'outside') return setOutsideAccess(request, body.on === true);
+	const denied = await requireRigAccess(request);
 	if (denied) return denied;
-	const db = getDriveDb(platform);
-	const bucket = getDriveBucket(platform);
+	const db = services().drive;
+	const bucket = services().files;
 	if (!db || !bucket) return plain({ ok: false, error: 'Cosmo’s storage isn’t available' }, 500);
 	const paths = Array.isArray(body?.paths) ? body.paths.filter((p): p is string => typeof p === 'string') : [];
 	if (body?.action !== 'copy' || !paths.length || paths.length > 1000) return plain({ ok: false, error: 'Pick something to copy' }, 400);
 
-	const steps = copyToCosmo(db, bucket, OWNER_USER_ID, source, paths, String(body.folder_id ?? ''), async () => getCosmoTree(platform)?.sync());
+	const steps = copyToCosmo(db, bucket, OWNER_USER_ID, source, paths, String(body.folder_id ?? ''), async () => services().cosmo?.sync());
 	async function* lines() {
 		try {
 			for await (const s of steps) yield JSON.stringify(s) + '\n';

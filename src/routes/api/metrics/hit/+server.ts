@@ -18,7 +18,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	} catch {
 		return new Response(null, { status: 400 });
 	}
-	const work = recordHit(request, platform, payload).catch((err) => {
+	const work = recordHit(request, payload, platform?.cf).catch((err) => {
 		console.error('[metrics] failed to record hit', err);
 		return false;
 	});

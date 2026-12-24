@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addFile, fileKind, summarize, type FolderContents } from './folderSummary.ts';
-import { applyMigrations, createSqliteD1 } from '../server/sqliteD1.ts';
+import { applyMigrations, openSqlite } from '../server/sqlite.ts';
 import { folderContents } from '../server/folderContents.ts';
 
 test('file kinds from type and name', () => {
@@ -31,7 +31,7 @@ test('summaries read naturally', () => {
 });
 
 test('counts direct children only, with subfolders as items', async () => {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	await db
 		.prepare(

@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { FsBucket } from './fsBucket.ts';
+import { FileStore } from './fileStore.ts';
 
-function withBucket(fn: (b: FsBucket) => Promise<void>) {
+function withBucket(fn: (b: FileStore) => Promise<void>) {
 	return async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'fsbucket-'));
-		const b = new FsBucket(dir);
+		const b = new FileStore(dir);
 		try {
 			await fn(b);
 		} finally {

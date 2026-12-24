@@ -3,8 +3,8 @@ import type { RequestHandler } from './$types';
 import { searchCoursesAsync } from '../../../../lib/courses/engine.ts';
 import { tryProxyToUmflow } from '../../../../lib/courses/proxy.ts';
 
-export const GET: RequestHandler = async ({ url, platform }) => {
-	const proxied = await tryProxyToUmflow(platform, `/api/courses${url.search}`);
+export const GET: RequestHandler = async ({ url }) => {
+	const proxied = await tryProxyToUmflow(`/api/courses${url.search}`);
 	if (proxied) return proxied;
 
 	const program = url.searchParams.get('program');

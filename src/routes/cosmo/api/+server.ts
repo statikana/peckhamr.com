@@ -10,7 +10,7 @@ import { isRunning, runnerAction } from '../../../lib/server/runnerApi.ts';
 import { readClipboard, waitForClipboard, writeClipboard } from '../../../lib/server/clipboard.ts';
 import { driveRoom } from '../../../lib/server/driveRoom.ts';
 import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from '../../../lib/server/ownerUploads.ts';
-import { streamR2File } from '../../../lib/server/r2Stream.ts';
+import { streamFile } from '../../../lib/server/streamFile.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
 import { pageJob, queueJob } from '../../../lib/server/studioApi.ts';
 import { cancelJob, cleanRunnerName, runnerOnline, storeOutput } from '../../../lib/server/runnerQueue.ts';
@@ -27,26 +27,18 @@ import {
 	updateKey,
 	uploadPart,
 	viewKeysByTarget,
-	type MultipartBucket
+	type PartStore
 } from '../../../lib/server/driveKeys.ts';
-import {
-	API_CORS_HEADERS,
-	getDriveBucket,
-	getCosmoTree,
-	getDriveDb,
-	getEnvVar,
-	getNotesDb,
-	jsonResponse,
-	randomHex,
-	sha256Hex
-} from '../../../lib/server/cf.ts';
+import { randomHex, sha256Hex } from '../../../lib/server/crypto.ts';
+import { API_CORS_HEADERS, jsonResponse } from '../../../lib/server/http.ts';
+import { env, services } from '../../../lib/server/services.ts';
 
 export const trailingSlash = 'ignore';
 
 /** Finished class notes go on to the vault. */
-const afterJob = (platform: App.Platform | undefined, drive: D1Database) => async (id: string) => {
-	const notes = getNotesDb(platform);
-	const bucket = getDriveBucket(platform);
+const afterJob = (drive: Database) => async (id: string) => {
+	const notes = services().notes;
+	const bucket = services().files;
 	if (notes && bucket) await noteJobDone({ drive, notes }, bucket, id, Date.now()).catch((err) => console.error('note job', id, err));
 };
 
@@ -60,7 +52,7 @@ function sanitizeName(raw: string, fallback = 'Untitled'): string {
 }
 
 async function buildBreadcrumbs(
-	db: D1Database,
+	db: Database,
 	ownerId: string,
 	folderId: string
 ): Promise<Array<{ id: string; name: string }>> {
@@ -81,7 +73,7 @@ async function buildBreadcrumbs(
 }
 
 async function isFolderDescendant(
-	db: D1Database,
+	db: Database,
 	ownerId: string,
 	folderId: string,
 	possibleAncestorId: string
@@ -104,7 +96,7 @@ async function isFolderDescendant(
 }
 
 async function collectFolderTreeIds(
-	db: D1Database,
+	db: Database,
 	ownerId: string,
 	rootFolderId: string
 ): Promise<string[]> {
@@ -121,7 +113,7 @@ async function collectFolderTreeIds(
 }
 
 async function ensureNamedFolder(
-	db: D1Database,
+	db: Database,
 	ownerId: string,
 	name: string,
 	parentId = ''
@@ -149,11 +141,8 @@ export const OPTIONS: RequestHandler = async () => {
 	return new Response(null, { status: 204, headers: API_CORS_HEADERS });
 };
 
-export const GET: RequestHandler = async ({ url, request, platform }) => {
-	const db = getDriveDb(platform);
-	if (!db) {
-		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
-	}
+export const GET: RequestHandler = async ({ url, request }) => {
+	const db = services().drive;
 
 	const action = url.searchParams.get('action') || 'list';
 	const now = Date.now();
@@ -175,13 +164,12 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	}
 
 	if (action === 'studio_download') {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const bucket = services().files;
 		const id = (url.searchParams.get('id') || '').trim();
 		const part = url.searchParams.get('part') === 'input' ? 'input' : 'output';
 		// What someone sent in: for the owner, and for the rig runner while it works on it.
-		if (part === 'input' && !((await isRunner(request, platform)) && (await isRunning(db, id)))) {
-			const guard = await requireOwner(request, platform);
+		if (part === 'input' && !((await isRunner(request)) && (await isRunning(db, id)))) {
+			const guard = await requireOwner(request);
 			if (!guard.ok) return guard.response;
 		}
 		const job = await db
@@ -200,18 +188,17 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		const fname = part === 'input' ? job.filename : job.output_filename || `converted_${job.filename}`;
 		const mime = part === 'input' ? job.mime_type : job.output_mime || 'application/octet-stream';
 		if (!key) return jsonResponse({ ok: false, error: 'Studio output not ready' }, 404);
-		return await streamR2File(bucket, key, fname, mime, request, url.searchParams.get('download') === '1');
+		return await streamFile(bucket, key, fname, mime, request, url.searchParams.get('download') === '1');
 	}
 
 	// ============ ALL PRIVATE DRIVE OPERATIONS REQUIRE OWNER AUTH ============
-	const guard = await requireOwner(request, platform);
+	const guard = await requireOwner(request);
 	if (!guard.ok) return guard.response;
 	const ownerId = guard.auth.user.id;
-	const tree = getCosmoTree(platform);
+	const tree = services().cosmo;
 
 	if (action === 'download') {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const bucket = services().files;
 		const id = (url.searchParams.get('id') || '').trim();
 		const asAttach = url.searchParams.get('download') === '1';
 		const find = () =>
@@ -226,7 +213,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 			fileRow = await find();
 		}
 		if (!fileRow) return jsonResponse({ ok: false, error: 'File not found' }, 404);
-		return await streamR2File(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
+		return await streamFile(bucket, fileRow.r2_key, fileRow.name, fileRow.mime_type, request, asAttach);
 	}
 
 	if (action === 'keys') {
@@ -417,7 +404,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		share_token: activeShareByTarget.get(`file:${f.id}`) || ''
 	}));
 
-	const storageBucket = getDriveBucket(platform);
+	const storageBucket = services().files;
 	return jsonResponse({
 		ok: true,
 		now,
@@ -444,7 +431,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 const TREE_ACTIONS = new Set(['create_folder', 'rename', 'move', 'trash', 'restore', 'delete_forever', 'empty_trash']);
 
 export const POST: RequestHandler = async (event) => {
-	const tree = getCosmoTree(event.platform);
+	const tree = services().cosmo;
 	const json = (event.request.headers.get('content-type') || '').toLowerCase().includes('application/json');
 	// The server takes requests of gigabytes, for results from the rig. Nothing sent here needs that.
 	const size = Number(event.request.headers.get('content-length') || 0);
@@ -459,28 +446,25 @@ export const POST: RequestHandler = async (event) => {
 	return res;
 };
 
-const post: RequestHandler = async ({ request, platform }) => {
-	const db = getDriveDb(platform);
-	if (!db) {
-		return jsonResponse({ ok: false, error: 'DRIVE_DB binding not available' }, 500);
-	}
+const post: RequestHandler = async ({ request }) => {
+	const db = services().drive;
 	const now = Date.now();
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 
 	// The rig runner's own token opens its job calls and nothing else.
-	if (await isRunner(request, platform)) {
+	if (await isRunner(request)) {
 		const body = contentType.includes('application/json') ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
-		return (await runnerAction(db, getDriveBucket(platform), String(body.action || ''), body, now, afterJob(platform, db))) ?? jsonResponse({ ok: false, error: 'This key only runs jobs' }, 403);
+		return (await runnerAction(db, services().files, String(body.action || ''), body, now, afterJob(db))) ?? jsonResponse({ ok: false, error: 'This key only runs jobs' }, 403);
 	}
 
 	// ============ ALL PRIVATE DRIVE MUTATIONS REQUIRE OWNER AUTH ============
-	const guard = await requireOwner(request, platform);
+	const guard = await requireOwner(request);
 	if (!guard.ok) return guard.response;
 	const ownerId = guard.auth.user.id;
 
 	// Uploads (anything that isn't a JSON action) must leave the disk its reserve.
 	if (!contentType.includes('application/json')) {
-		const bucket = getDriveBucket(platform);
+		const bucket = services().files;
 		if (bucket && Number(request.headers.get('content-length') || 0) > (await driveRoom(bucket))) {
 			return jsonResponse({ ok: false, error: 'Cosmo’s disk is full' }, 507);
 		}
@@ -488,8 +472,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 
 	// A job from Studio's page.
 	if (request.headers.get('x-studio-job') === '1') {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const bucket = services().files;
 		const fname = sanitizeName(decodeURIComponent(request.headers.get('x-filename') || `studio_${now}.bin`));
 		const mime = contentType.split(';')[0].trim() || 'application/octet-stream';
 		let raw: Record<string, unknown> = {};
@@ -504,10 +487,10 @@ const post: RequestHandler = async ({ request, platform }) => {
 			// A file that's in Cosmo already is read from its folder, whatever its size.
 			const cosmoId = (request.headers.get('x-studio-file') || '').trim();
 			const inCosmo = cosmoId ? await db.prepare('SELECT r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(cosmoId, ownerId).first<{ r2_key: string }>() : null;
-			const tree = getCosmoTree(platform);
+			const tree = services().cosmo;
 			if (cosmoId && (!tree || !inCosmo?.r2_key.startsWith(COSMO_KEY))) throw new KeyError('That file isn’t in Cosmo any more', 404);
 			const from = inCosmo ? { path: tree!.abs(inCosmo.r2_key.slice(COSMO_KEY.length)) } : await request.arrayBuffer();
-			const runnerSecret = getEnvVar(platform, 'RUNNER_SECRET') || getEnvVar(platform, 'RIG_RUNNER_SECRET');
+			const runnerSecret = env('RUNNER_SECRET') || env('RIG_RUNNER_SECRET');
 			id = await queueJob(db, bucket, { ownerId, key: null, op, name: fname, mime, options, saveFolderId: null, runnerSecret, cosmoFileId: cosmoId || undefined }, from, now);
 		} catch (err) {
 			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
@@ -516,10 +499,9 @@ const post: RequestHandler = async ({ request, platform }) => {
 		return jsonResponse({ ok: true, id, status: 'queued' });
 	}
 
-	// ---- Direct multipart/form-data file upload into R2 ----
+	// ---- Direct multipart/form-data file upload ----
 	if (contentType.includes('multipart/form-data')) {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const bucket = services().files;
 		const form = await request.formData();
 
 		const files = form.getAll('file').filter((f): f is File => f instanceof File);
@@ -557,10 +539,9 @@ const post: RequestHandler = async ({ request, platform }) => {
 		return jsonResponse({ ok: true, files: created, id: created[0]?.id });
 	}
 
-	// ---- Direct raw binary stream upload into R2 (supports large files & CLI / Hyprland shortcuts) ----
+	// ---- Direct raw upload (the cosmo command, shortcuts) ----
 	if (!contentType.includes('application/json')) {
-		const bucket = getDriveBucket(platform);
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const bucket = services().files;
 		const rawName = decodeURIComponent(request.headers.get('x-filename') || `upload_${now}.bin`);
 		const cleanName = sanitizeName(rawName, `upload_${now}.bin`);
 		let folderId = (request.headers.get('x-folder-id') || '').trim();
@@ -622,8 +603,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 
 	// ---- Big files in parts: upload_start, a PUT per part, upload_complete ----
 	if (action === 'upload_start' || action === 'upload_complete' || action === 'upload_abort') {
-		const bucket = getDriveBucket(platform) as unknown as MultipartBucket | undefined;
-		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const bucket = services().files as unknown as PartStore;
 		const fileId = String(body.file_id || '');
 		try {
 			if (action === 'upload_start') {
@@ -633,9 +613,9 @@ const post: RequestHandler = async ({ request, platform }) => {
 				await abortUpload(db, bucket, OWNER_UPLOAD, fileId);
 				return jsonResponse({ ok: true });
 			}
-			const tree = getCosmoTree(platform);
+			const tree = services().cosmo;
 			const parts = Array.isArray(body.parts) ? body.parts : [];
-			const file = await completeOwnerUpload(db, bucket, ownerId, fileId, String(body.folder_id || ''), parts, now, tree ? (fn) => tree.change(fn) : undefined);
+			const file = await completeOwnerUpload(db, bucket, ownerId, fileId, String(body.folder_id || ''), parts, now, (fn) => tree.change(fn));
 			return jsonResponse({ ok: true, file });
 		} catch (err) {
 			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
@@ -648,7 +628,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 	}
 
 	// The owner can stand in for the rig runner, to try one out by hand.
-	const job = await runnerAction(db, getDriveBucket(platform), action, body, now, afterJob(platform, db));
+	const job = await runnerAction(db, services().files, action, body, now, afterJob(db));
 	if (job) return job;
 
 	if (action === 'studio_cancel') {
@@ -748,7 +728,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 		const id = String(body.id || '').trim();
 		if (targetType === 'folder') {
 			const ids = await collectFolderTreeIds(db, ownerId, id);
-			const stmts: D1PreparedStatement[] = [];
+			const stmts: Statement[] = [];
 			for (const fid of ids) {
 				stmts.push(
 					db.prepare('UPDATE drive_folders SET trashed_at = ? WHERE id = ? AND owner_id = ?').bind(now, fid, ownerId),
@@ -770,7 +750,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 		const id = String(body.id || '').trim();
 		if (targetType === 'folder') {
 			const ids = await collectFolderTreeIds(db, ownerId, id);
-			const stmts: D1PreparedStatement[] = [
+			const stmts: Statement[] = [
 				db.prepare('UPDATE drive_folders SET trashed_at = 0, parent_id = CASE WHEN parent_id IN (SELECT id FROM drive_folders WHERE trashed_at > 0) THEN "" ELSE parent_id END WHERE id = ? AND owner_id = ?').bind(id, ownerId)
 			];
 			for (const fid of ids) {
@@ -790,7 +770,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 	}
 
 	if (action === 'delete_forever') {
-		const bucket = getDriveBucket(platform);
+		const bucket = services().files;
 		const targetType = body.target_type === 'folder' ? 'folder' : 'file';
 		const id = String(body.id || '').trim();
 		if (targetType === 'folder') {
@@ -827,7 +807,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 	}
 
 	if (action === 'empty_trash') {
-		const bucket = getDriveBucket(platform);
+		const bucket = services().files;
 		const trashedFiles = await db
 			.prepare('SELECT id, r2_key FROM drive_files WHERE owner_id = ? AND trashed_at > 0')
 			.bind(ownerId)
@@ -846,7 +826,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 	}
 
 	// ---- Access keys (/cosmo/k/<token>): links with view / add / edit / delete permissions ----
-	const keyBucket = () => getDriveBucket(platform) as unknown as MultipartBucket | undefined;
+	const keyBucket = () => services().files as unknown as PartStore;
 	const keyFail = (err: unknown) => {
 		if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
 		throw err;
@@ -921,20 +901,20 @@ const post: RequestHandler = async ({ request, platform }) => {
  *   ?action=upload_part&file_id=&part=N   one part of the owner's own big file (ownerUploads.ts)
  * A raw body with a real Content-Type passes SvelteKit's CSRF check without an Origin header.
  */
-export const PUT: RequestHandler = async ({ url, request, platform }) => {
-	const db = getDriveDb(platform);
-	const bucket = getDriveBucket(platform);
+export const PUT: RequestHandler = async ({ url, request }) => {
+	const db = services().drive;
+	const bucket = services().files;
 	if (!db || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
-	const forRunner = url.searchParams.get('action') === 'runner_output' && (await isRunner(request, platform));
+	const forRunner = url.searchParams.get('action') === 'runner_output' && (await isRunner(request));
 	if (!forRunner) {
-		const guard = await requireOwner(request, platform);
+		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
 	}
 	if (url.searchParams.get('action') === 'upload_part') {
 		try {
 			const length = Number(request.headers.get('content-length') || 0);
 			if (length > UPLOAD_PART_BYTES) throw new KeyError('That part is too big', 413);
-			const part = await uploadPart(db, bucket as unknown as MultipartBucket, OWNER_UPLOAD, String(url.searchParams.get('file_id') || ''), Number(url.searchParams.get('part')), length, await request.arrayBuffer());
+			const part = await uploadPart(db, bucket as unknown as PartStore, OWNER_UPLOAD, String(url.searchParams.get('file_id') || ''), Number(url.searchParams.get('part')), length, await request.arrayBuffer());
 			return jsonResponse({ ok: true, ...part });
 		} catch (err) {
 			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);

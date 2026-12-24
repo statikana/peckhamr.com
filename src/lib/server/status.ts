@@ -13,7 +13,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readAlerts, type OpenProblem } from './alerts.ts';
-import { getDriveBucket, getDriveDb, getEnvVar } from './cf.ts';
+import { env, services } from './services.ts';
 import { dataDir } from './platform.ts';
 
 export interface RigStatus {
@@ -69,8 +69,8 @@ export async function readRig(now: number): Promise<StatusReport['rig']> {
 	}
 }
 
-async function readOllama(platform: App.Platform | undefined): Promise<StatusReport['ollama']> {
-	const base = getEnvVar(platform, 'OLLAMA_URL') || 'http://127.0.0.1:11434';
+async function readOllama(): Promise<StatusReport['ollama']> {
+	const base = env('OLLAMA_URL') || 'http://127.0.0.1:11434';
 	try {
 		const res = await fetch(`${base}/api/ps`, { signal: AbortSignal.timeout(1500) });
 		if (!res.ok) return { ok: false, models: [] };
@@ -89,15 +89,15 @@ async function readOllama(platform: App.Platform | undefined): Promise<StatusRep
 	}
 }
 
-async function readRunner(db: D1Database | undefined, now: number): Promise<StatusReport['runner']> {
-	const row = await db?.prepare("SELECT value, updated_at FROM device_state WHERE key = 'runner_last_seen'").first<{ value: string; updated_at: number }>().catch(() => null);
+async function readRunner(db: Database, now: number): Promise<StatusReport['runner']> {
+	const row = await db.prepare("SELECT value, updated_at FROM device_state WHERE key = 'runner_last_seen'").first<{ value: string; updated_at: number }>().catch(() => null);
 	if (!row) return null;
 	return { name: row.value.split('@')[0] || 'runner', last_seen: row.updated_at, online: now - row.updated_at < RUNNER_ONLINE_MS };
 }
 
-async function readJobs(db: D1Database | undefined, now: number): Promise<StatusReport['jobs']> {
+async function readJobs(db: Database, now: number): Promise<StatusReport['jobs']> {
 	const empty = { queued: 0, running: 0, last24h: [] };
-	if (!db) return empty;
+
 	try {
 		const [open, recent] = await Promise.all([
 			db
@@ -119,9 +119,9 @@ async function readJobs(db: D1Database | undefined, now: number): Promise<Status
 	}
 }
 
-export async function readMaintenance(platform: App.Platform | undefined): Promise<StatusReport['maintenance']> {
+export async function readMaintenance(): Promise<StatusReport['maintenance']> {
 	try {
-		const obj = await getDriveBucket(platform)?.get('_backups/last-run.json');
+		const obj = await services().files?.get('_backups/last-run.json');
 		if (!obj) return null;
 		// maintenance.ts: { ran_at: ISO date, results: [{ step, ok, detail }] }
 		const run = JSON.parse(await obj.text()) as { ran_at?: string; results?: Array<{ step: string; ok: boolean; detail?: unknown }> };
@@ -148,14 +148,14 @@ async function readDatabases(): Promise<StatusReport['databases']> {
 	return out;
 }
 
-export async function getStatus(platform: App.Platform | undefined, now = Date.now()): Promise<StatusReport> {
-	const db = getDriveDb(platform);
+export async function getStatus(now = Date.now()): Promise<StatusReport> {
+	const db = services().drive;
 	const [rig, ollama, runner, jobs, maintenance, databases, alerts] = await Promise.all([
 		readRig(now),
-		readOllama(platform),
+		readOllama(),
 		readRunner(db, now),
 		readJobs(db, now),
-		readMaintenance(platform),
+		readMaintenance(),
 		readDatabases(),
 		readAlerts(db).catch(() => [])
 	]);

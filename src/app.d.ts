@@ -7,12 +7,11 @@ declare global {
 	namespace App {
 		/**
 		 * adapter-node passes { req }. `cf` is Cloudflare's geo data from the edge Worker
-		 * (hooks.server.ts). Tests may pass `env` with their own bindings (lib/server/cf.ts).
+		 * (hooks.server.ts). Databases, files and settings come from lib/server/services.ts.
 		 */
 		interface Platform {
 			req?: import('node:http').IncomingMessage;
 			cf?: IncomingRequestCfProperties;
-			env?: Env;
 		}
 
 		// interface Error {}

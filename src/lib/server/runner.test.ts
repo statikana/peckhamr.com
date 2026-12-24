@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
+import { applyMigrations, openSqlite } from './sqlite.ts';
 import { KeyError, createKey, getKey, parseKeyOptions } from './driveKeys.ts';
 import { RUNNER_TICKET_VECTOR, RUNNER_TYPES, canonicalJson, signTicket, verifyTicket, type Ticket } from './runnerTicket.ts';
-import { tempBucket } from './testBucket.ts';
+import { tempStore } from './testStore.ts';
 import { CLAIM_GRACE_MS, MAX_ATTEMPTS, SILENT_MS, cancelJob, claimJob, completeJob, failJob, reportProgress, runnerOnline, storeOutput } from './runnerQueue.ts';
 import { buildJobOptions, buildTexOptions, cleanTexPath, getJob, jobView, queueJob } from './studioApi.ts';
 
@@ -11,15 +11,15 @@ const NOW = 9_000_000;
 const SECRET = 'unit-test-secret';
 
 async function setup() {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	await db.prepare("INSERT INTO drive_folders (id, parent_id, owner_id, name, created_at, updated_at) VALUES ('docs', '', 'owner', 'Docs', 1, 1)").run();
-	return { db, ...tempBucket() };
+	return { db, ...tempStore() };
 }
 
 const texInput = (name = 'paper.zip', main = 'paper.tex') => buildTexOptions(name, main, '');
 
-async function queueTex(db: D1Database, bucket: R2Bucket, opts: { key?: Awaited<ReturnType<typeof getKey>> | null; save?: string | null; now?: number } = {}) {
+async function queueTex(db: Database, bucket: FileStore, opts: { key?: Awaited<ReturnType<typeof getKey>> | null; save?: string | null; now?: number } = {}) {
 	return queueJob(
 		db,
 		bucket,

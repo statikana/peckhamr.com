@@ -15,7 +15,8 @@
  *   PUT  ?token=&replace=<file id>[&name=]        replace a file in one request
  */
 import type { RequestHandler } from '@sveltejs/kit';
-import { getCosmoTree, getDriveBucket, getDriveDb, jsonResponse } from './cf.ts';
+import { jsonResponse } from './http.ts';
+import { services } from './services.ts';
 import {
 	KeyError,
 	abortUpload,
@@ -32,9 +33,9 @@ import {
 	startUpload,
 	uploadPart,
 	uploadSmallFile,
-	type MultipartBucket
+	type PartStore
 } from './driveKeys.ts';
-import { streamR2File } from './r2Stream.ts';
+import { streamFile } from './streamFile.ts';
 import { notifyUpload } from './webPush.ts';
 import { waitUntil } from './platform.ts';
 
@@ -46,15 +47,15 @@ function fail(err: unknown): Response {
 	return jsonResponse({ ok: false, error: 'Request failed on the server' }, 500, NO_STORE);
 }
 
-function bindings(platform: App.Platform | undefined) {
-	const db = getDriveDb(platform);
-	const bucket = getDriveBucket(platform);
+function bindings() {
+	const db = services().drive;
+	const bucket = services().files;
 	if (!db || !bucket) throw new KeyError('Storage not available', 500);
-	const tree = getCosmoTree(platform);
+	const tree = services().cosmo;
 	return {
 		db,
 		bucket,
-		mp: bucket as unknown as MultipartBucket,
+		mp: bucket as unknown as PartStore,
 		tree,
 		/** Changes to the drive, made with its folder in step before and after. */
 		commit: <T>(fn: () => Promise<T>): Promise<T> => (tree ? tree.change(fn) : fn())
@@ -62,22 +63,22 @@ function bindings(platform: App.Platform | undefined) {
 }
 
 /** Push to the owner's devices after the response is sent; a failed push never fails the upload. */
-function notifyLater(platform: App.Platform | undefined, db: D1Database, fileId: string, updated = false) {
+function notifyLater(db: Database, fileId: string, updated = false) {
 	const work = notifyUpload(db, fileId, updated).catch((err) => console.warn('upload notification failed', err));
 	waitUntil(work);
 }
 
 /** Key info plus its files when it can view. */
-async function infoPayload(db: D1Database, token: string, now: number) {
+async function infoPayload(db: Database, token: string, now: number) {
 	const key = await getKey(db, token);
 	const info = await keyInfo(db, key, now);
 	const files = key.can_view !== 'none' && info.status !== 'expired' ? await listKeyFiles(db, key, now) : [];
 	return { key: info, files };
 }
 
-export const GET: RequestHandler = async ({ url, request, platform }) => {
+export const GET: RequestHandler = async ({ url, request }) => {
 	try {
-		const { db, bucket, tree } = bindings(platform);
+		const { db, bucket, tree } = bindings();
 		const token = (url.searchParams.get('token') || '').trim();
 		const now = Date.now();
 		const fileParam = url.searchParams.get('file');
@@ -89,7 +90,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 				await tree.sync();
 				f = await fileForDownload(db, key, fileParam.trim(), now);
 			}
-			return await streamR2File(bucket, f.r2_key, f.name, f.mime_type, request, url.searchParams.get('download') === '1');
+			return await streamFile(bucket, f.r2_key, f.name, f.mime_type, request, url.searchParams.get('download') === '1');
 		}
 		await tree?.sync();
 		return jsonResponse({ ok: true, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
@@ -98,9 +99,9 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	}
 };
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	try {
-		const { db, mp, commit } = bindings(platform);
+		const { db, mp, commit } = bindings();
 		const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 		const token = String(body.token || '').trim();
 		const fileId = String(body.file_id || '').trim();
@@ -118,7 +119,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			case 'complete': {
 				const parts = Array.isArray(body.parts) ? (body.parts as Array<{ part_number: number; etag: string }>) : [];
 				const file = await completeUpload(db, mp, key, fileId, parts, now, commit);
-				notifyLater(platform, db, file.id, !!file.replaced);
+				notifyLater(db, file.id, !!file.replaced);
 				return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
 			}
 			case 'abort':
@@ -142,9 +143,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 };
 
-export const PUT: RequestHandler = async ({ url, request, platform }) => {
+export const PUT: RequestHandler = async ({ url, request }) => {
 	try {
-		const { db, mp, commit } = bindings(platform);
+		const { db, mp, commit } = bindings();
 		const length = Number(request.headers.get('content-length'));
 		if (!request.body || !Number.isFinite(length) || length <= 0) throw new KeyError('Content-Length required', 411);
 		const token = (url.searchParams.get('token') || '').trim();
@@ -171,7 +172,7 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 				replaceId,
 				commit
 			);
-			notifyLater(platform, db, file.id, !!file.replaced);
+			notifyLater(db, file.id, !!file.replaced);
 			return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
 		}
 

@@ -166,7 +166,7 @@ export async function loadCatalogSlice(params: {
 	const courses: Record<string, CourseData> = {};
 
 	// Iteratively load ONLY subject shards referenced by the active courses' prereq chains
-	// (avoids pulling dozens of unrelated grad subjects and hitting Workers subrequest limits)
+	// (avoids pulling dozens of unrelated grad subjects)
 	for (let round = 0; round < 5 && pendingCodes.size > 0; round++) {
 		const subjectsToFetch = new Set<string>();
 		for (const code of pendingCodes) {

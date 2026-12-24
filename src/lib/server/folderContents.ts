@@ -4,7 +4,7 @@ import { addFile, type FolderContents } from '../cosmo/folderSummary.ts';
  * Direct contents of each folder: live files by kind, plus live subfolders (each one item).
  * Not recursive. Two queries whatever the number of folders.
  */
-export async function folderContents(db: D1Database, ownerId: string, folderIds: string[]): Promise<Map<string, FolderContents>> {
+export async function folderContents(db: Database, ownerId: string, folderIds: string[]): Promise<Map<string, FolderContents>> {
 	const out = new Map<string, FolderContents>();
 	if (!folderIds.length) return out;
 	for (const id of folderIds) out.set(id, { folders: 0, kinds: {} });

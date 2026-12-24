@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { loadMigrations, type MigrationDomain } from './migrations.ts';
 
-export type SqliteD1Database = D1Database & {
+export type SqliteDatabase = Database & {
 	close(): void;
 	readonly sqlite: DatabaseSync;
 };
@@ -21,7 +21,7 @@ function toSqlInput(value: unknown): SQLInputValue {
 	return String(value);
 }
 
-function makeMeta(changes = 0, lastRowId = 0): D1Meta & Record<string, unknown> {
+function makeMeta(changes = 0, lastRowId = 0): QueryMeta & Record<string, unknown> {
 	return {
 		duration: 0,
 		size_after: 0,
@@ -33,7 +33,7 @@ function makeMeta(changes = 0, lastRowId = 0): D1Meta & Record<string, unknown> 
 	};
 }
 
-class SqliteD1PreparedStatement {
+class SqliteStatement {
 	readonly sql: string;
 	readonly params: SQLInputValue[];
 	private readonly db: DatabaseSync;
@@ -44,12 +44,12 @@ class SqliteD1PreparedStatement {
 		this.params = params;
 	}
 
-	bind(...values: unknown[]): D1PreparedStatement {
-		return new SqliteD1PreparedStatement(
+	bind(...values: unknown[]): Statement {
+		return new SqliteStatement(
 			this.db,
 			this.sql,
 			values.map(toSqlInput)
-		) as unknown as D1PreparedStatement;
+		) as unknown as Statement;
 	}
 
 	async first<T = unknown>(colName?: string): Promise<T | null> {
@@ -64,15 +64,15 @@ class SqliteD1PreparedStatement {
 		return plain as T;
 	}
 
-	async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+	async all<T = Record<string, unknown>>(): Promise<QueryResult<T>> {
 		return this.execAllSync<T>();
 	}
 
-	async run<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+	async run<T = Record<string, unknown>>(): Promise<QueryResult<T>> {
 		return this.execRunSync<T>();
 	}
 
-	execAllSync<T = Record<string, unknown>>(): D1Result<T> {
+	execAllSync<T = Record<string, unknown>>(): QueryResult<T> {
 		const stmt = this.db.prepare(this.sql);
 		const rows = stmt.all(...this.params) as Record<string, unknown>[];
 		const results = rows.map((row) => ({ ...row }) as T);
@@ -83,7 +83,7 @@ class SqliteD1PreparedStatement {
 		};
 	}
 
-	execRunSync<T = Record<string, unknown>>(): D1Result<T> {
+	execRunSync<T = Record<string, unknown>>(): QueryResult<T> {
 		const stmt = this.db.prepare(this.sql);
 		const info = stmt.run(...this.params);
 		return {
@@ -93,7 +93,7 @@ class SqliteD1PreparedStatement {
 		};
 	}
 
-	execBatchItemSync<T = unknown>(): D1Result<T> {
+	execBatchItemSync<T = unknown>(): QueryResult<T> {
 		const stmt = this.db.prepare(this.sql);
 		if (stmt.columns().length > 0) {
 			const rows = stmt.all(...this.params) as Record<string, unknown>[];
@@ -112,7 +112,7 @@ class SqliteD1PreparedStatement {
 	}
 }
 
-export interface CreateSqliteD1Options {
+export interface OpenOptions {
 	/** Apply these domains' migrations (migrations/<domain>/*.sql) after opening. */
 	migrate?: MigrationDomain[];
 }
@@ -122,7 +122,7 @@ export interface CreateSqliteD1Options {
  * transaction. Applied migrations are tracked per domain in `_peckhamr_migrations`, so one
  * SQLite file can host several domains (as tests do). Returns the names applied.
  */
-export function applyMigrations(db: SqliteD1Database, domain: MigrationDomain): string[] {
+export function applyMigrations(db: SqliteDatabase, domain: MigrationDomain): string[] {
 	const sqlite = db.sqlite;
 	sqlite.exec(`CREATE TABLE IF NOT EXISTS _peckhamr_migrations (
 		domain TEXT NOT NULL,
@@ -166,7 +166,7 @@ export function applyMigrations(db: SqliteD1Database, domain: MigrationDomain): 
  * the shape of Cloudflare D1's (prepare/bind/first/all/run, batch), which the app was written
  * against; the types are in src/server-types.d.ts.
  */
-export function createSqliteD1(path: string, options: CreateSqliteD1Options = {}): SqliteD1Database {
+export function openSqlite(path: string, options: OpenOptions = {}): SqliteDatabase {
 	const sqlite = new DatabaseSync(path, { timeout: 5000 });
 	sqlite.exec('PRAGMA journal_mode = WAL;');
 	sqlite.exec('PRAGMA busy_timeout = 5000;');
@@ -178,17 +178,17 @@ export function createSqliteD1(path: string, options: CreateSqliteD1Options = {}
 				sqlite.close();
 			}
 		},
-		prepare(query: string): D1PreparedStatement {
-			return new SqliteD1PreparedStatement(sqlite, query) as unknown as D1PreparedStatement;
+		prepare(query: string): Statement {
+			return new SqliteStatement(sqlite, query) as unknown as Statement;
 		},
-		async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+		async batch<T = unknown>(statements: Statement[]): Promise<QueryResult<T>[]> {
 			if (statements.length === 0) return [];
 			sqlite.exec('BEGIN;');
 			try {
-				const out: D1Result<T>[] = [];
+				const out: QueryResult<T>[] = [];
 				for (const rawStmt of statements) {
-					if (!(rawStmt instanceof SqliteD1PreparedStatement)) {
-						throw new TypeError('sqliteD1.batch received a statement from another D1 instance');
+					if (!(rawStmt instanceof SqliteStatement)) {
+						throw new TypeError('sqlite.batch received a statement from another database');
 					}
 					out.push(rawStmt.execBatchItemSync<T>());
 				}
@@ -205,7 +205,7 @@ export function createSqliteD1(path: string, options: CreateSqliteD1Options = {}
 		}
 	};
 
-	const db = wrapper as unknown as SqliteD1Database;
+	const db = wrapper as unknown as SqliteDatabase;
 	for (const domain of options.migrate ?? []) {
 		applyMigrations(db, domain);
 	}

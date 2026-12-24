@@ -1,6 +1,6 @@
 /** Copy files and folders from the rig's disks into Cosmo, reporting progress as it goes. */
 import { mimeOf } from '../cosmo/rig/fileTypes.ts';
-import { randomHex } from './cf.ts';
+import { randomHex } from './crypto.ts';
 import { driveRoom } from './driveRoom.ts';
 import type { RigEntry } from './node/rigFs.ts';
 
@@ -39,8 +39,8 @@ export function freeName(name: string, taken: Set<string>): string {
 }
 
 export async function* copyToCosmo(
-	db: D1Database,
-	bucket: R2Bucket,
+	db: Database,
+	bucket: FileStore,
 	ownerId: string,
 	rig: RigSource,
 	paths: string[],

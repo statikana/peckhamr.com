@@ -5,7 +5,7 @@ import {
 	evaluateWhatIfMajorsAsync
 } from '../../../../lib/courses/whatIf.ts';
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	let body: {
 		action?: 'majors' | 'critical_path';
 		program?: string | null;

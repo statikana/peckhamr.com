@@ -7,9 +7,11 @@ import {
 	grantMetricsAccess,
 	METRICS_PATH,
 	parseUserAgent,
-	recordHit
+	recordHit,
+	type HitPayload
 } from './metrics.ts';
-import { createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
+import { replaceServices } from './services.ts';
+import { openSqlite, type SqliteDatabase } from './sqlite.ts';
 
 const CHROME =
 	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
@@ -23,15 +25,12 @@ function req(path: string, init: { cookie?: string; ua?: string; ip?: string; ke
 }
 
 describe('private metrics', () => {
-	let db: SqliteD1Database;
-	let platform: App.Platform;
+	let db: SqliteDatabase;
+	const hit = (r: Request, payload: HitPayload) => recordHit(r, payload, { country: 'US', city: 'Ann Arbor', region: 'Michigan' });
 
 	beforeEach(async () => {
-		db = createSqliteD1(':memory:', { migrate: ['auth'] });
-		platform = {
-			env: { AUTH_DB: db, NOTES_SYNC_KEY: 'master_key_abcdef' } as unknown as Env,
-			cf: { country: 'US', city: 'Ann Arbor', region: 'Michigan' }
-		} as unknown as App.Platform;
+		db = openSqlite(':memory:', { migrate: ['auth'] });
+		replaceServices({ auth: db, env: { NOTES_SYNC_KEY: 'master_key_abcdef' } });
 		await ensureOwnerSeed(db);
 	});
 	afterEach(() => db.close());
@@ -48,45 +47,45 @@ describe('private metrics', () => {
 	});
 
 	it('records hits and aggregates them', async () => {
-		await recordHit(req('/', { ip: '1.2.3.4' }), platform, {
+		await hit(req('/', { ip: '1.2.3.4' }), {
 			path: '/',
 			visitorId: 'v1',
 			sessionId: 's1',
 			referrer: 'https://news.ycombinator.com/'
 		});
-		await recordHit(req('/'), platform, { path: '/resume/', visitorId: 'v1', sessionId: 's1', referrer: 'https://peckhamr.com/' });
-		await recordHit(req('/'), platform, { path: '/', visitorId: 'v2', sessionId: 's2' });
-		await recordHit(req('/', { ua: 'Googlebot' }), platform, { path: '/', visitorId: 'b', sessionId: 'b' });
-		assert.equal(await recordHit(req('/'), platform, { path: `${METRICS_PATH}/` }), false);
-		assert.equal(await recordHit(req('/'), platform, { path: 'https://evil' }), false);
+		await hit(req('/'), { path: '/resume/', visitorId: 'v1', sessionId: 's1', referrer: 'https://peckhamr.com/' });
+		await hit(req('/'), { path: '/', visitorId: 'v2', sessionId: 's2' });
+		await hit(req('/', { ua: 'Googlebot' }), { path: '/', visitorId: 'b', sessionId: 'b' });
+		assert.equal(await hit(req('/'), { path: `${METRICS_PATH}/` }), false);
+		assert.equal(await hit(req('/'), { path: 'https://evil' }), false);
 
-		const d = await getDashboard(platform, { range: '7d', includeBots: false, includeMe: false, tzOffsetMin: -300 });
+		const d = await getDashboard({ range: '7d', includeBots: false, includeMe: false, tzOffsetMin: -300 });
 		assert.equal(Number(d.totals.views), 3);
 		assert.equal(Number(d.totals.visitors), 2);
 		assert.equal(d.recent[0].city, 'Ann Arbor');
 		assert.ok(d.referrers.some((r) => r.k === '(internal)'));
 		assert.ok(d.referrers.some((r) => r.k === 'https://news.ycombinator.com/'));
-		const withBots = await getDashboard(platform, { range: 'all', includeBots: true, includeMe: false, tzOffsetMin: 0 });
+		const withBots = await getDashboard({ range: 'all', includeBots: true, includeMe: false, tzOffsetMin: 0 });
 		assert.equal(Number(withBots.totals.views), 4);
 	});
 
 	it('requires a Google-granted session for an allow-listed email', async () => {
-		assert.deepEqual(await checkMetricsAccess(req('/'), platform), { status: 'anonymous' });
+		assert.deepEqual(await checkMetricsAccess(req('/')), { status: 'anonymous' });
 		// master key never unlocks the dashboard
-		assert.deepEqual(await checkMetricsAccess(req('/', { key: 'master_key_abcdef' }), platform), {
+		assert.deepEqual(await checkMetricsAccess(req('/', { key: 'master_key_abcdef' })), {
 			status: 'anonymous'
 		});
 
 		const { token } = await createSession(db, OWNER_USER_ID);
 		const cookie = `peckhamr_session=${token}`;
 		// owner session without a Google grant (e.g. GitHub login) is denied
-		assert.equal((await checkMetricsAccess(req('/', { cookie }), platform)).status, 'forbidden');
+		assert.equal((await checkMetricsAccess(req('/', { cookie }))).status, 'forbidden');
 
-		assert.equal(await grantMetricsAccess(platform, token, 'someone@else.com'), false);
-		assert.equal((await checkMetricsAccess(req('/', { cookie }), platform)).status, 'forbidden');
+		assert.equal(await grantMetricsAccess(token, 'someone@else.com'), false);
+		assert.equal((await checkMetricsAccess(req('/', { cookie }))).status, 'forbidden');
 
-		assert.equal(await grantMetricsAccess(platform, token, 'PeckhamR@umich.edu'), true);
-		assert.deepEqual(await checkMetricsAccess(req('/', { cookie }), platform), {
+		assert.equal(await grantMetricsAccess(token, 'PeckhamR@umich.edu'), true);
+		assert.deepEqual(await checkMetricsAccess(req('/', { cookie })), {
 			status: 'granted',
 			email: 'peckhamr@umich.edu'
 		});

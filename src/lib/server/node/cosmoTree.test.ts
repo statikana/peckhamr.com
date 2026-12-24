@@ -4,8 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applyMigrations, createSqliteD1 } from '../sqliteD1.ts';
-import { CosmoBucket, CosmoTree, diskName, MISSING_KEEP_MS, numbered } from './cosmoTree.ts';
+import { applyMigrations, openSqlite } from '../sqlite.ts';
+import { CosmoStore, CosmoTree, diskName, MISSING_KEEP_MS, numbered } from './cosmoTree.ts';
 
 const ME = 'me';
 type Row = Record<string, any>;
@@ -13,9 +13,9 @@ type Row = Record<string, any>;
 function setup() {
 	const dir = mkdtempSync(join(tmpdir(), 'cosmotree-'));
 	const root = join(dir, 'cosmo');
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
-	const bucket = new CosmoBucket(join(dir, 'files'), root);
+	const bucket = new CosmoStore(join(dir, 'files'), root);
 	const make = () => new CosmoTree(root, db, bucket, ME);
 	let n = 0;
 	const x = {

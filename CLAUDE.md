@@ -14,11 +14,11 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 
 ## Rules
 - Anything in `+page.svelte` / `+page.ts` runs on the client. Secrets and database access belong in `+page.server.ts`, `+server.ts` or `src/lib/server/`.
-- Reach databases, the file bucket and settings through the accessors in `src/lib/server/cf.ts`. They take `platform` so tests can inject `platform.env`.
-- `D1Database` / `R2Bucket` (`src/server-types.d.ts`) are what `sqliteD1` and `fsBucket` implement, nothing more. Node only: no Workers compatibility.
+- Reach databases, files, Cosmo's folder and settings through `services()` and `env()` in `src/lib/server/services.ts`. Tests put their own in place with `replaceServices`.
+- `Database` / `FileStore` (`src/server-types.d.ts`) are what `sqlite` and `fileStore` implement, nothing more.
 - Migrations: add a new numbered file, never edit an applied one.
 - Script-facing endpoints: SvelteKit refuses POST/PUT with a form content type, or none, unless `Origin` matches. Take raw bodies with a real `Content-Type`, and test against `npm run preview` (dev doesn't check).
-- Files in Cosmo can come from anyone with an upload link: sanitize whatever you render from them, and serve them so they can't run as pages (`r2Stream.ts`).
+- Files in Cosmo can come from anyone with an upload link: sanitize whatever you render from them, and serve them so they can't run as pages (`streamFile.ts`).
 - Cosmo's folder is the truth and `drive.sqlite` is its index. Anything that renames, moves, trashes or deletes drive rows goes through `tree.change()`; after adding a file, call `tree.sync()`. Never write into `/srv/cosmo` directly.
 - The rig's disks are read only through `rig-files`. Never give the site itself access to them, and gate every route that uses it with `requireRigAccess`.
 - Secrets never go in files. This repo is public.

@@ -8,7 +8,7 @@
  * With save=1 the result also lands in Drive: the owner picks a folder; a key saves into its own
  * folder, and only if it may add files there (it then counts as a file added with the key).
  */
-import { randomHex } from './cf.ts';
+import { randomHex } from './crypto.ts';
 import { KeyError, MB, type KeyRow } from './driveKeys.ts';
 import { RUNNER_TYPES, TICKET_TTL_MS, TICKET_VERSION, sha256Hex, sha256Stream, signTicket } from './runnerTicket.ts';
 import { notifyUpload } from './webPush.ts';
@@ -148,7 +148,7 @@ export interface QueueInput {
 }
 
 /** Decides where a result may be saved. Throws when saving was asked for but isn't allowed. */
-export async function saveTarget(db: D1Database, ownerId: string, key: KeyRow | null, save: boolean, folderId: string): Promise<string | null> {
+export async function saveTarget(db: Database, ownerId: string, key: KeyRow | null, save: boolean, folderId: string): Promise<string | null> {
 	if (!save) return null;
 	if (key) {
 		if (!key.can_add || key.target_type !== 'folder') {
@@ -169,7 +169,7 @@ export async function saveTarget(db: D1Database, ownerId: string, key: KeyRow | 
 /** What to work on: bytes from the request, or a file already on the rig (in Cosmo's folder). */
 export type JobInput = ArrayBuffer | { path: string };
 
-export async function queueJob(db: D1Database, bucket: R2Bucket, input: QueueInput, from: JobInput, now: number) {
+export async function queueJob(db: Database, bucket: FileStore, input: QueueInput, from: JobInput, now: number) {
 	const id = `sjob_${now.toString(36)}_${randomHex(8)}`;
 	const r2Key = `studio-jobs/${id}/in`;
 	if (!input.runnerSecret) throw new KeyError('The rig isn’t set up for this yet', 503);
@@ -228,7 +228,7 @@ export interface JobRow {
 }
 
 /** A job the caller may see: the owner sees all of theirs, a key only the jobs it queued. */
-export async function getJob(db: D1Database, id: string, ownerId: string, key: KeyRow | null): Promise<JobRow> {
+export async function getJob(db: Database, id: string, ownerId: string, key: KeyRow | null): Promise<JobRow> {
 	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(id).first<JobRow>();
 	const mine = job && (key ? job.key_token === key.token : !job.key_token && (!job.owner_id || job.owner_id === ownerId));
 	if (!job || !mine) throw new KeyError('Job not found', 404);
@@ -282,8 +282,8 @@ function stemOf(name: string): string {
  * A key job saves only while the key still exists, is open, may add files and has a slot left.
  */
 export async function saveJobResult(
-	db: D1Database,
-	bucket: R2Bucket,
+	db: Database,
+	bucket: FileStore,
 	jobId: string,
 	output: { key: string; size: number; name: string; mime: string },
 	now: number
@@ -351,7 +351,7 @@ export async function saveJobResult(
 }
 
 /** Words read out of a file that's in Cosmo make it searchable. */
-export async function keepText(db: D1Database, jobId: string, now: number): Promise<void> {
+export async function keepText(db: Database, jobId: string, now: number): Promise<void> {
 	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
 	const fileId = job && (JSON.parse(job.options_json || '{}') as { cosmo_file?: string }).cosmo_file;
 	if (!fileId || (job.op !== 'transcribe' && job.op !== 'ocr')) return;
@@ -367,7 +367,7 @@ export async function keepText(db: D1Database, jobId: string, now: number): Prom
 }
 
 /** Nightly: delete Studio job files and rows older than JOB_RETENTION_MS. */
-export async function purgeOldJobs(db: D1Database, bucket: { delete(keys: string | string[]): Promise<void> }, now: number): Promise<number> {
+export async function purgeOldJobs(db: Database, bucket: { delete(keys: string | string[]): Promise<void> }, now: number): Promise<number> {
 	const old = await db
 		.prepare('SELECT id, input_r2_key, output_r2_key FROM studio_jobs WHERE created_at < ? LIMIT 500')
 		.bind(now - JOB_RETENTION_MS)

@@ -21,16 +21,9 @@ import {
 	revokeSessionByHash,
 	startDevicePair
 } from '../../../lib/server/auth.ts';
-import {
-	API_CORS_HEADERS,
-	buildSessionCookies,
-	clearSessionCookies,
-	getAuthDb,
-	getEnvVar,
-	inferDeviceLabel,
-	jsonResponse,
-	timingSafeEqualStr
-} from '../../../lib/server/cf.ts';
+import { timingSafeEqualStr } from '../../../lib/server/crypto.ts';
+import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, inferDeviceLabel, jsonResponse } from '../../../lib/server/http.ts';
+import { env, services } from '../../../lib/server/services.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../lib/server/oauth.ts';
 
 export const trailingSlash = 'ignore';
@@ -39,15 +32,15 @@ export const OPTIONS: RequestHandler = async () => {
 	return new Response(null, { status: 204, headers: API_CORS_HEADERS });
 };
 
-export const GET: RequestHandler = async ({ url, request, platform }) => {
+export const GET: RequestHandler = async ({ url, request }) => {
 	const action = url.searchParams.get('action') || 'me';
-	const googleClientId = getEnvVar(platform, 'GOOGLE_CLIENT_ID');
-	const githubClientId = getEnvVar(platform, 'GITHUB_CLIENT_ID');
+	const googleClientId = env('GOOGLE_CLIENT_ID');
+	const githubClientId = env('GITHUB_CLIENT_ID');
 
 	if (action === 'me') {
-		const auth = await resolveAuth(request, platform);
+		const auth = await resolveAuth(request);
 		const includeDevices = url.searchParams.get('include_devices') === '1';
-		const db = getAuthDb(platform);
+		const db = services().auth;
 
 		let identities = undefined;
 		let sessions = undefined;
@@ -77,12 +70,12 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	}
 
 	if (action === 'login') {
-		return handleOAuthLogin(url, request, platform, '/cosmo');
+		return handleOAuthLogin(url, request, '/cosmo');
 	}
 
 	if (action === 'callback') {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
-		return handleOAuthCallback(url, request, platform, {
+		return handleOAuthCallback(url, request, {
 			provider,
 			redirectUri: `${url.origin}/api/auth?action=callback&provider=${provider}`,
 			defaultNext: '/cosmo'
@@ -92,11 +85,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	return jsonResponse({ ok: false, error: `Unknown auth GET action: ${action}` }, 400);
 };
 
-export const POST: RequestHandler = async ({ request, url, platform }) => {
-	const db = getAuthDb(platform);
-	if (!db) {
-		return jsonResponse({ ok: false, error: 'AUTH_DB binding not available' }, 500);
-	}
+export const POST: RequestHandler = async ({ request, url }) => {
+	const db = services().auth;
 	await ensureOwnerSeed(db);
 
 	let body: Record<string, unknown> = {};
@@ -143,7 +133,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 
 	// 3. Approve a waiting device from an already-signed-in owner device
 	if (action === 'pair_approve') {
-		const guard = await requireOwner(request, platform);
+		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
 		const code = String(body.code || '');
 		const res = await approveDevicePair(db, code, guard.auth.user.id);
@@ -154,20 +144,14 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 	// 4. Unlock browser session directly using master NOTES_SYNC_KEY or a personal pk_ API token
 	if (action === 'unlock_key') {
 		const candidate = String(body.key || '').trim();
-		const masterKey = getEnvVar(platform, 'NOTES_SYNC_KEY').trim();
+		const masterKey = env('NOTES_SYNC_KEY').trim();
 		let matchedUserId = '';
 
 		if (candidate && masterKey && timingSafeEqualStr(candidate, masterKey)) {
-			const ownerCheck = await resolveAuth(
-				new Request(request.url, { headers: { 'X-Auth-Key': candidate } }),
-				platform
-			);
+			const ownerCheck = await resolveAuth(new Request(request.url, { headers: { 'X-Auth-Key': candidate } }));
 			matchedUserId = ownerCheck?.user.id || '';
 		} else if (candidate.startsWith('pk_')) {
-			const tokenCheck = await resolveAuth(
-				new Request(request.url, { headers: { 'X-Auth-Key': candidate } }),
-				platform
-			);
+			const tokenCheck = await resolveAuth(new Request(request.url, { headers: { 'X-Auth-Key': candidate } }));
 			if (tokenCheck?.isOwner) matchedUserId = tokenCheck.user.id;
 		}
 
@@ -177,10 +161,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 
 		const deviceLabel = String(body.device_label || '').trim() || inferDeviceLabel(ua);
 		const { token } = await createSession(db, matchedUserId, deviceLabel, ua);
-		const authAfter = await resolveAuth(
-			new Request(request.url, { headers: { Authorization: `Bearer ${token}` } }),
-			platform
-		);
+		const authAfter = await resolveAuth(new Request(request.url, { headers: { Authorization: `Bearer ${token}` } }));
 		return jsonResponse(
 			{ ok: true, user: authAfter?.user || null },
 			200,
@@ -191,7 +172,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 
 	// 5. Link an additional Google email alias to the owner account
 	if (action === 'add_email') {
-		const guard = await requireOwner(request, platform);
+		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
 		const res = await addEmailAlias(
 			db,
@@ -206,7 +187,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 
 	// 6. Remove a linked identity / alias
 	if (action === 'remove_identity') {
-		const guard = await requireOwner(request, platform);
+		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
 		const res = await removeUserIdentity(
 			db,
@@ -221,7 +202,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 
 	// 7. Create a personal device API token (for CLI / shortcuts / scripts)
 	if (action === 'create_token') {
-		const guard = await requireOwner(request, platform);
+		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
 		const scopes = String(body.scopes || FULL_SCOPES);
 		if (scopes !== FULL_SCOPES && scopes !== RUNNER_SCOPE) return jsonResponse({ ok: false, error: `scopes: '${RUNNER_SCOPE}', or leave it out` }, 400);
@@ -232,7 +213,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 
 	// 8. Revoke an API token
 	if (action === 'revoke_token') {
-		const guard = await requireOwner(request, platform);
+		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
 		await revokeApiToken(db, guard.auth.user.id, String(body.id || ''));
 		const apiTokens = await listApiTokens(db, guard.auth.user.id);
@@ -241,7 +222,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 
 	// 9. Revoke an active device session
 	if (action === 'revoke_session') {
-		const auth = await resolveAuth(request, platform);
+		const auth = await resolveAuth(request);
 		if (!auth) return jsonResponse({ ok: false, error: 'Authentication required' }, 401);
 		await revokeSessionByHash(db, auth.user.id, String(body.id_hash || ''));
 		const sessions = await listUserSessions(db, auth.user.id, auth.sessionToken);

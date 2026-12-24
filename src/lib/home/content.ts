@@ -144,7 +144,7 @@ export const projects: Project[] = [
 	{
 		name: 'MTG Commander Arena',
 		short: 'Commander Arena',
-		stack: ['Svelte 5', 'Cloudflare D1', 'Rules Engine'],
+		stack: ['Svelte 5', 'SQLite', 'Rules Engine'],
 		descHtml:
 			'A live, strictly rules-enforced Magic: The Gathering Commander service with OAuth accounts, Scryfall deck importing, private invite-code lobbies, configurable host rules, VFX, and live chat.',
 		links: [{ label: 'Launch Arena', href: '/magic' }],
@@ -180,7 +180,7 @@ export const projects: Project[] = [
 	{
 		name: 'peckhamr.com',
 		short: 'This Website',
-		stack: ['Svelte', 'Cloudflare Workers', 'TypeScript'],
+		stack: ['Svelte', 'TypeScript', 'SQLite', 'NixOS'],
 		descHtml:
 			'Designed and built from scratch with <a href="https://svelte.dev/" target="_blank" rel="noopener">Svelte</a>: this site, plus a notes vault, a personal cloud drive, media tools, a course planner, and the Commander Arena.',
 		links: [{ label: 'View Code', href: 'https://github.com/statikana/peckhamr.com', external: true }]

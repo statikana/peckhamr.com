@@ -1,12 +1,6 @@
-import {
-	buildSessionCookies,
-	getEnvVar,
-	isHttpsRequest,
-	parseCookies,
-	randomHex,
-	sanitizeNextPath,
-	timingSafeEqualStr
-} from './cf.ts';
+import { randomHex, timingSafeEqualStr } from './crypto.ts';
+import { buildSessionCookies, isHttpsRequest, parseCookies, sanitizeNextPath } from './http.ts';
+import { env } from './services.ts';
 import { signInPlayer } from './players.ts';
 import { grantMetricsAccess, isMetricsEmailAllowed } from './metrics.ts';
 
@@ -42,7 +36,6 @@ function oauthFailed(
 export function handleOAuthLogin(
 	url: URL,
 	request: Request,
-	platform: App.Platform | undefined,
 	defaultNext = '/cosmo'
 ): Response {
 	const provider: OAuthProvider =
@@ -63,7 +56,7 @@ export function handleOAuthLogin(
 	);
 
 	if (provider === 'google') {
-		const googleClientId = getEnvVar(platform, 'GOOGLE_CLIENT_ID');
+		const googleClientId = env('GOOGLE_CLIENT_ID');
 		if (!googleClientId) {
 			const fallback =
 				defaultNext === '/magic'
@@ -85,7 +78,7 @@ export function handleOAuthLogin(
 		return new Response(null, { status: 302, headers });
 	}
 
-	const githubClientId = getEnvVar(platform, 'GITHUB_CLIENT_ID');
+	const githubClientId = env('GITHUB_CLIENT_ID');
 	if (!githubClientId) {
 		const fallback =
 			defaultNext === '/magic'
@@ -106,7 +99,6 @@ export function handleOAuthLogin(
 export async function handleOAuthCallback(
 	url: URL,
 	request: Request,
-	platform: App.Platform | undefined,
 	options: {
 		provider: OAuthProvider;
 		redirectUri?: string;
@@ -148,8 +140,8 @@ export async function handleOAuthCallback(
 	try {
 		let token = '';
 		if (provider === 'google') {
-			const googleClientId = getEnvVar(platform, 'GOOGLE_CLIENT_ID');
-			const googleSecret = getEnvVar(platform, 'GOOGLE_CLIENT_SECRET');
+			const googleClientId = env('GOOGLE_CLIENT_ID');
+			const googleSecret = env('GOOGLE_CLIENT_SECRET');
 			const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -188,7 +180,6 @@ export async function handleOAuthCallback(
 			};
 
 			const res = await signInPlayer(
-				platform,
 				{
 					provider: 'google',
 					providerId: profile.sub || profile.email || 'google_user',
@@ -204,14 +195,14 @@ export async function handleOAuthCallback(
 			// itself verified one of the allow-listed emails.
 			if (profile.email_verified === true && isMetricsEmailAllowed(profile.email)) {
 				try {
-					await grantMetricsAccess(platform, token, profile.email || '');
+					await grantMetricsAccess(token, profile.email || '');
 				} catch (err) {
 					console.error('[auth] failed to record metrics grant', err);
 				}
 			}
 		} else {
-			const githubClientId = getEnvVar(platform, 'GITHUB_CLIENT_ID');
-			const githubSecret = getEnvVar(platform, 'GITHUB_CLIENT_SECRET');
+			const githubClientId = env('GITHUB_CLIENT_ID');
+			const githubSecret = env('GITHUB_CLIENT_SECRET');
 			const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
 				method: 'POST',
 				headers: {
@@ -279,7 +270,6 @@ export async function handleOAuthCallback(
 			}
 
 			const res = await signInPlayer(
-				platform,
 				{
 					provider: 'github',
 					providerId: String(ghUser.id || ghUser.login || 'gh_user'),

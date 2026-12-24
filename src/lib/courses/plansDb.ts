@@ -1,15 +1,6 @@
 import { sanitizeShareablePlan } from './planShare.ts';
 import type { ShareablePlanPayload, SharedPlanRecord } from './types.ts';
 
-// In-memory fallback for local dev / tests when D1 is unbound
-const memorySnapshots = new Map<string, SharedPlanRecord>();
-const memoryUserPlans = new Map<string, SharedPlanRecord>();
-
-export function clearCoursesMemoryStore(): void {
-	memorySnapshots.clear();
-	memoryUserPlans.clear();
-}
-
 function generateShortId(): string {
 	const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
 	const bytes = new Uint8Array(10);
@@ -26,7 +17,7 @@ function generateShortId(): string {
 }
 
 export async function createPlanSnapshot(
-	db: D1Database | undefined,
+	db: Database,
 	rawPlan: unknown,
 	title?: string,
 	ownerId?: string | null
@@ -48,11 +39,6 @@ export async function createPlanSnapshot(
 		is_public: true
 	};
 
-	if (!db) {
-		memorySnapshots.set(id, record);
-		return record;
-	}
-
 	await db
 		.prepare(
 			`INSERT INTO course_plan_snapshots (id, title, plan_json, owner_id, created_at, updated_at)
@@ -64,15 +50,11 @@ export async function createPlanSnapshot(
 }
 
 export async function getPlanSnapshotById(
-	db: D1Database | undefined,
+	db: Database,
 	id: string
 ): Promise<SharedPlanRecord | null> {
 	const cleanId = id.trim().toLowerCase();
 	if (!/^[a-z0-9_-]{4,32}$/.test(cleanId)) return null;
-
-	if (!db) {
-		return memorySnapshots.get(cleanId) ?? null;
-	}
 
 	const row = await db
 		.prepare(
@@ -108,7 +90,7 @@ export async function getPlanSnapshotById(
 }
 
 export async function saveUserCloudPlan(
-	db: D1Database | undefined,
+	db: Database,
 	userId: string,
 	rawPlan: unknown,
 	title?: string
@@ -118,21 +100,6 @@ export async function saveUserCloudPlan(
 	const now = Date.now();
 	const cleanTitle = (title || plan.title || 'My Course Plan').trim().slice(0, 80);
 	plan.title = cleanTitle;
-
-	if (!db) {
-		const existing = memoryUserPlans.get(userId);
-		const rec: SharedPlanRecord = {
-			id: `user_${userId}`,
-			title: cleanTitle,
-			plan,
-			created_at: existing?.created_at ?? now,
-			updated_at: now,
-			owner_id: userId,
-			is_public: false
-		};
-		memoryUserPlans.set(userId, rec);
-		return rec;
-	}
 
 	const existing = await db
 		.prepare('SELECT created_at FROM course_user_plans WHERE user_id = ?')
@@ -164,12 +131,9 @@ export async function saveUserCloudPlan(
 }
 
 export async function getUserCloudPlan(
-	db: D1Database | undefined,
+	db: Database,
 	userId: string
 ): Promise<SharedPlanRecord | null> {
-	if (!db) {
-		return memoryUserPlans.get(userId) ?? null;
-	}
 	const row = await db
 		.prepare(
 			`SELECT user_id, title, plan_json, created_at, updated_at
@@ -203,12 +167,9 @@ export async function getUserCloudPlan(
 }
 
 export async function deleteUserCloudPlan(
-	db: D1Database | undefined,
+	db: Database,
 	userId: string
 ): Promise<boolean> {
-	if (!db) {
-		return memoryUserPlans.delete(userId);
-	}
 	const res = await db
 		.prepare('DELETE FROM course_user_plans WHERE user_id = ?')
 		.bind(userId)

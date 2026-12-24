@@ -26,7 +26,7 @@ export function ftsWords(q: string): string[] {
 }
 
 /** The best sections. All the words first; if too little has them all, any of them. */
-export async function searchSections(db: D1Database, q: string, { course = '', limit = 20, lastIsPrefix = true } = {}): Promise<SectionHit[]> {
+export async function searchSections(db: Database, q: string, { course = '', limit = 20, lastIsPrefix = true } = {}): Promise<SectionHit[]> {
 	const words = ftsWords(q);
 	if (!words.length) return [];
 	const terms = words.map((w, i) => `"${w}"${lastIsPrefix && i === words.length - 1 ? '*' : ''}`);
@@ -58,7 +58,7 @@ const unmarked = (s: string) =>
 		.trim();
 
 /** One hit per note, its best section. */
-export async function searchNotes(db: D1Database, q: string, { course = '', limit = 20 } = {}): Promise<NoteHit[]> {
+export async function searchNotes(db: Database, q: string, { course = '', limit = 20 } = {}): Promise<NoteHit[]> {
 	const out = new Map<string, NoteHit>();
 	for (const { body: _, ...hit } of await searchSections(db, q, { course, limit: limit * 4 })) if (!out.has(hit.path)) out.set(hit.path, hit);
 	return [...out.values()].slice(0, limit);

@@ -2,14 +2,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FsBucket } from './node/fsBucket.ts';
+import { FileStore } from './node/fileStore.ts';
 
 const dirs: string[] = [];
 process.on('exit', () => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-export function tempBucket() {
+export function tempStore() {
 	const dir = mkdtempSync(join(tmpdir(), 'bucket-'));
 	dirs.push(dir);
-	const bucket = new FsBucket(join(dir, 'files'));
+	const bucket = new FileStore(join(dir, 'files'));
 	return { dir, bucket, has: async (key: string) => !!(await bucket.head(key)), text: async (key: string) => (await bucket.get(key))?.text() };
 }

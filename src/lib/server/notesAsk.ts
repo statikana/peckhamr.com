@@ -5,7 +5,7 @@
  *
  * The answer is one JSON object per line: {sources}, then {text} many times, then {done} or {error}.
  */
-import { getEnvVar } from './cf.ts';
+import { env } from './services.ts';
 import { searchSections, type SectionHit } from './notesSearch.ts';
 
 const MODEL = 'vault'; // ~/nixos/modules/rig/ml.nix: 32K of context
@@ -61,7 +61,7 @@ async function searchTerms(base: string, question: string, before: Turn[], fetch
 const onlyLinks = (body: string) => body.replace(/\[\[[^\]]*\]\]/g, '').length < 0.5 * body.length;
 
 /** Sections that come up high in several searches come first. */
-export async function findSections(db: D1Database, searches: string[], course = ''): Promise<SectionHit[]> {
+export async function findSections(db: Database, searches: string[], course = ''): Promise<SectionHit[]> {
 	const found = new Map<string, { hit: SectionHit; score: number }>();
 	for (const q of searches) {
 		const hits = await searchSections(db, q, { course, limit: 40, lastIsPrefix: false });
@@ -91,8 +91,8 @@ const RULES = `You answer a University of Michigan student's questions from thei
 - If sections disagree, say so.
 - Be direct and compact: the answer first, then the reasoning or derivation if it helps. Obsidian Markdown; math as $...$ and $$...$$. No emoji.`;
 
-export function askNotes(db: D1Database, platform: App.Platform | undefined, ask: { question: string; course?: string; before?: Turn[] }, signal?: AbortSignal, fetcher: Fetcher = fetch): ReadableStream<Uint8Array> {
-	const base = getEnvVar(platform, 'OLLAMA_URL') || 'http://127.0.0.1:11434';
+export function askNotes(db: Database, ask: { question: string; course?: string; before?: Turn[] }, signal?: AbortSignal, fetcher: Fetcher = fetch): ReadableStream<Uint8Array> {
+	const base = env('OLLAMA_URL') || 'http://127.0.0.1:11434';
 	const enc = new TextEncoder();
 	const stop = new AbortController();
 	signal?.addEventListener('abort', () => stop.abort());

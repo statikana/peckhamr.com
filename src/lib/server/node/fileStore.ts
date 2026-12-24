@@ -1,6 +1,6 @@
 /**
- * An R2Bucket stand-in on the local disk, for running the site under Node (self-hosted).
- * Implements the slice of R2 the app uses: get (with ranges), head, put, delete, list
+ * The file store: files on the local disk with an index in SQLite.
+ * Implements what the app uses: get (with ranges), head, put, delete, list
  * (prefix, delimiter, cursor) and multipart uploads.
  *
  * Layout under `root`:
@@ -57,7 +57,7 @@ function normalizeHttpMetadata(m: unknown): HttpMetadata {
 	return out;
 }
 
-export class FsObject {
+export class StoredFile {
 	readonly key: string;
 	readonly version: string;
 	readonly size: number;
@@ -89,7 +89,7 @@ export class FsObject {
 	}
 }
 
-export class FsObjectBody extends FsObject {
+export class StoredFileBody extends StoredFile {
 	readonly #path: string;
 	readonly #start: number;
 	readonly #end: number; // inclusive; -1 when empty
@@ -186,7 +186,7 @@ export async function writeValue(path: string, value: PutValue): Promise<{ size:
 	return { size, md5: hash.digest('hex') };
 }
 
-export class FsBucket {
+export class FileStore {
 	readonly root: string;
 	readonly #db: DatabaseSync;
 
@@ -250,14 +250,14 @@ export class FsBucket {
 		return row;
 	}
 
-	async head(key: string): Promise<FsObject | null> {
+	async head(key: string): Promise<StoredFile | null> {
 		const row = this.#row(key);
-		return row ? new FsObject(row) : null;
+		return row ? new StoredFile(row) : null;
 	}
 
-	async get(key: string, options?: { range?: Range | Headers }): Promise<FsObjectBody | null> {
+	async get(key: string, options?: { range?: Range | Headers }): Promise<StoredFileBody | null> {
 		const row = this.#row(key);
-		return row ? new FsObjectBody(row, this.blobPath(key), FsBucket.rangeOf(options?.range)) : null;
+		return row ? new StoredFileBody(row, this.blobPath(key), FileStore.rangeOf(options?.range)) : null;
 	}
 
 	static rangeOf(range: Range | Headers | undefined): Range | undefined {
@@ -273,17 +273,17 @@ export class FsBucket {
 		key: string,
 		value: PutValue,
 		options?: { httpMetadata?: unknown; customMetadata?: CustomMetadata }
-	): Promise<FsObject> {
+	): Promise<StoredFile> {
 		const path = this.blobPath(key);
 		mkdirSync(join(path, '..'), { recursive: true });
 		const { size, md5 } = await writeValue(path, value);
-		return new FsObject(
+		return new StoredFile(
 			this.#record(key, size, md5, normalizeHttpMetadata(options?.httpMetadata), options?.customMetadata ?? {})
 		);
 	}
 
 	/** Store a copy of a file already on this machine. On btrfs it shares the original's space and is instant. */
-	async putFile(key: string, from: string, options?: { httpMetadata?: unknown }): Promise<FsObject> {
+	async putFile(key: string, from: string, options?: { httpMetadata?: unknown }): Promise<StoredFile> {
 		const path = this.blobPath(key);
 		mkdirSync(join(path, '..'), { recursive: true });
 		const tmp = `${path}.${randomUUID()}.tmp`;
@@ -295,7 +295,7 @@ export class FsBucket {
 			throw err;
 		}
 		const { size, mtimeMs } = await stat(path);
-		return new FsObject(this.#record(key, size, `${size.toString(36)}-${Math.round(mtimeMs).toString(36)}`, normalizeHttpMetadata(options?.httpMetadata), {}));
+		return new StoredFile(this.#record(key, size, `${size.toString(36)}-${Math.round(mtimeMs).toString(36)}`, normalizeHttpMetadata(options?.httpMetadata), {}));
 	}
 
 	async delete(keys: string | string[]): Promise<void> {
@@ -312,7 +312,7 @@ export class FsBucket {
 		startAfter?: string;
 		limit?: number;
 		include?: string[];
-	} = {}): Promise<{ objects: FsObject[]; delimitedPrefixes: string[]; truncated: boolean; cursor?: string }> {
+	} = {}): Promise<{ objects: StoredFile[]; delimitedPrefixes: string[]; truncated: boolean; cursor?: string }> {
 		const prefix = options.prefix ?? '';
 		const limit = Math.max(1, Math.min(options.limit ?? 1000, 1000));
 		const after = options.cursor ?? options.startAfter ?? '';
@@ -321,7 +321,7 @@ export class FsBucket {
 				`SELECT * FROM objects WHERE key >= ? AND key < ? AND key > ? ORDER BY key LIMIT ?`
 			)
 			.all(prefix, prefix + '￿', after, limit * 50 + 1) as unknown as ObjectRow[];
-		const objects: FsObject[] = [];
+		const objects: StoredFile[] = [];
 		const prefixes: string[] = [];
 		let last = '';
 		let count = 0;
@@ -336,7 +336,7 @@ export class FsBucket {
 				prefixes.push(p);
 				last = p + '￿';
 			} else {
-				objects.push(new FsObject(row));
+				objects.push(new StoredFile(row));
 				last = row.key;
 			}
 			count++;
@@ -349,9 +349,9 @@ export class FsBucket {
 
 	async createMultipartUpload(
 		key: string,
-		/** `partBytes`: every part but the last is exactly this long. See FsMultipartUpload. */
+		/** `partBytes`: every part but the last is exactly this long. See PartialUpload. */
 		options?: { httpMetadata?: unknown; customMetadata?: CustomMetadata; partBytes?: number }
-	): Promise<FsMultipartUpload> {
+	): Promise<PartialUpload> {
 		const uploadId = randomUUID();
 		const dir = join(this.root, 'multipart', uploadId);
 		mkdirSync(dir, { recursive: true });
@@ -368,11 +368,11 @@ export class FsBucket {
 				JSON.stringify(options?.customMetadata ?? {}),
 				Date.now()
 			);
-		return new FsMultipartUpload(this, key, uploadId);
+		return new PartialUpload(this, key, uploadId);
 	}
 
-	resumeMultipartUpload(key: string, uploadId: string): FsMultipartUpload {
-		return new FsMultipartUpload(this, key, uploadId);
+	resumeMultipartUpload(key: string, uploadId: string): PartialUpload {
+		return new PartialUpload(this, key, uploadId);
 	}
 
 	/** @internal */
@@ -385,11 +385,11 @@ export class FsBucket {
 	}
 
 	/** @internal */
-	finishUpload(uploadId: string, key: string, size: number, etag: string): FsObject {
+	finishUpload(uploadId: string, key: string, size: number, etag: string): StoredFile {
 		const up = this.upload(uploadId, key);
 		this.#db.prepare('DELETE FROM uploads WHERE upload_id = ?').run(uploadId);
 		rmSync(join(this.root, 'multipart', uploadId), { recursive: true, force: true });
-		return new FsObject(
+		return new StoredFile(
 			this.#record(key, size, etag, JSON.parse(up.http_metadata), JSON.parse(up.custom_metadata))
 		);
 	}
@@ -414,12 +414,12 @@ const PART_BYTES = 'part-bytes';
  * straight to its place in one file and finishing is only a rename, however big it is. Otherwise
  * the parts are kept apart and joined at the end.
  */
-export class FsMultipartUpload {
+export class PartialUpload {
 	readonly key: string;
 	readonly uploadId: string;
-	readonly #bucket: FsBucket;
+	readonly #bucket: FileStore;
 
-	constructor(bucket: FsBucket, key: string, uploadId: string) {
+	constructor(bucket: FileStore, key: string, uploadId: string) {
 		this.#bucket = bucket;
 		this.key = key;
 		this.uploadId = uploadId;
@@ -464,7 +464,7 @@ export class FsMultipartUpload {
 		this.#bucket.dropUpload(this.uploadId);
 	}
 
-	async complete(parts: Array<{ partNumber: number; etag: string }>): Promise<FsObject> {
+	async complete(parts: Array<{ partNumber: number; etag: string }>): Promise<StoredFile> {
 		this.#bucket.upload(this.uploadId, this.key);
 		const dest = this.#bucket.blobPath(this.key);
 		mkdirSync(join(dest, '..'), { recursive: true });
@@ -506,7 +506,7 @@ export class FsMultipartUpload {
 }
 
 /** Size on disk of an object's bytes (for tests and checks). */
-export function blobSize(bucket: FsBucket, key: string): number {
+export function blobSize(bucket: FileStore, key: string): number {
 	try {
 		return statSync(bucket.blobPath(key)).size;
 	} catch {

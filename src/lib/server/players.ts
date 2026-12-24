@@ -3,7 +3,7 @@
  * It keeps decks and games; who somebody is stays here, guests included.
  */
 import { createGuestUserAndSession, createSession, deleteSession, ensureOwnerSeed, extractSessionToken, resolveAuth, upsertOAuthIdentity, type AuthUser } from './auth.ts';
-import { getAuthDb } from './cf.ts';
+import { services } from './services.ts';
 
 export interface Player {
 	id: string;
@@ -42,13 +42,13 @@ function toPlayer(u: AuthUser): Player {
 	};
 }
 
-export async function playerOf(request: Request, platform: App.Platform | undefined): Promise<Player | null> {
-	const auth = await resolveAuth(request, platform);
+export async function playerOf(request: Request): Promise<Player | null> {
+	const auth = await resolveAuth(request);
 	return auth && toPlayer(auth.user);
 }
 
-export async function signInPlayer(platform: App.Platform | undefined, who: SignIn, userAgent = ''): Promise<{ user: Player; token: string }> {
-	const db = getAuthDb(platform);
+export async function signInPlayer(who: SignIn, userAgent = ''): Promise<{ user: Player; token: string }> {
+	const db = services().auth;
 	if (!db) throw new Error('AUTH_DB is not available');
 	await ensureOwnerSeed(db);
 	if (who.provider === 'google' || who.provider === 'github') {
@@ -75,8 +75,8 @@ export async function signInPlayer(platform: App.Platform | undefined, who: Sign
 	return { user: { id, ...who, isGuest: false, stats: { gamesPlayed: 0, wins: 0 }, createdAt: now, lastLoginAt: now }, token };
 }
 
-export async function signOut(request: Request, platform: App.Platform | undefined): Promise<void> {
+export async function signOut(request: Request): Promise<void> {
 	const token = extractSessionToken(request);
-	const db = getAuthDb(platform);
+	const db = services().auth;
 	if (token && db) await deleteSession(db, token);
 }

@@ -15,16 +15,16 @@
  *
  * The owner's own big files use the same parts (ownerUploads.ts).
  *
- * Uploads stream to R2 as multipart uploads: `start` reserves a slot and opens the upload, the
+ * Uploads arrive in parts: `start` reserves a slot and opens the upload, the
  * client PUTs fixed-size parts, `complete` checks the size and adds the file. Replacements go
- * to a fresh R2 key and swap in only on complete, so a failed replace leaves the original.
+ * to a fresh file and swap in only on complete, so a failed replace leaves the original.
  */
 
-import { randomHex } from './cf.ts';
+import { randomHex } from './crypto.ts';
 import { driveRoom, type HasCapacity } from './driveRoom.ts';
 
 export const MB = 1024 * 1024;
-/** Part size for every upload. R2 needs equal parts (except the last), at least 5 MB. */
+/** Part size for every upload. Equal parts, except the last. */
 export const UPLOAD_PART_BYTES = 25 * MB;
 export const MAX_FILE_BYTES_CAP = 5 * 1024 * MB;
 export const MIN_FILE_BYTES = MB;
@@ -72,15 +72,15 @@ export interface PendingRow {
 	replaces_file_id: string;
 }
 
-/** The slice of R2Bucket this module uses (so tests can pass a fake). */
-export interface MultipartBucket extends HasCapacity {
-	createMultipartUpload(key: string, options?: R2MultipartOptions & { partBytes?: number }): Promise<{ uploadId: string }>;
+/** The slice of FileStore this module uses (so tests can pass a fake). */
+export interface PartStore extends HasCapacity {
+	createMultipartUpload(key: string, options?: PartialUploadOptions & { partBytes?: number }): Promise<{ uploadId: string }>;
 	resumeMultipartUpload(
 		key: string,
 		uploadId: string
 	): {
-		uploadPart(partNumber: number, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob): Promise<R2UploadedPart>;
-		complete(parts: R2UploadedPart[]): Promise<unknown>;
+		uploadPart(partNumber: number, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob): Promise<UploadedPart>;
+		complete(parts: UploadedPart[]): Promise<unknown>;
 		abort(): Promise<void>;
 	};
 	head(key: string): Promise<{ size: number } | null>;
@@ -246,7 +246,7 @@ function cleanName(raw: string, fallback: string): string {
 
 // ---------------------------------------------------------------- owner side
 
-async function checkTarget(db: D1Database, ownerId: string, type: 'folder' | 'file', id: string) {
+async function checkTarget(db: Database, ownerId: string, type: 'folder' | 'file', id: string) {
 	if (type === 'folder' && !id) return; // My Drive
 	const table = type === 'folder' ? 'drive_folders' : 'drive_files';
 	const row = await db.prepare(`SELECT id FROM ${table} WHERE id = ? AND owner_id = ? AND trashed_at = 0`).bind(id, ownerId).first();
@@ -257,7 +257,7 @@ function expiryFrom(opts: KeyOptions, now: number): number {
 	return opts.windowHours > 0 ? now + Math.round(opts.windowHours * 3600 * 1000) : 0;
 }
 
-export async function createKey(db: D1Database, ownerId: string, opts: KeyOptions, now: number) {
+export async function createKey(db: Database, ownerId: string, opts: KeyOptions, now: number) {
 	await checkTarget(db, ownerId, opts.targetType, opts.targetId);
 	const token = randomHex(12);
 	const expiresAt = expiryFrom(opts, now);
@@ -291,7 +291,7 @@ export async function createKey(db: D1Database, ownerId: string, opts: KeyOption
 }
 
 /** Changes a key's permissions, limits, label or expiry. Its target can't change. */
-export async function updateKey(db: D1Database, ownerId: string, token: string, opts: KeyOptions, now: number) {
+export async function updateKey(db: Database, ownerId: string, token: string, opts: KeyOptions, now: number) {
 	const key = await db.prepare('SELECT * FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId).first<KeyRow>();
 	if (!key) throw new KeyError('Key not found', 404);
 	if (key.target_type === 'file' && opts.add) throw new KeyError('A key for a single file can’t add files', 400);
@@ -307,7 +307,7 @@ export async function updateKey(db: D1Database, ownerId: string, token: string, 
 	return { token, expires_at: expiresAt };
 }
 
-export async function listKeys(db: D1Database, ownerId: string, now: number) {
+export async function listKeys(db: Database, ownerId: string, now: number) {
 	const res = await db
 		.prepare(
 			`SELECT k.*,
@@ -331,7 +331,7 @@ export async function listKeys(db: D1Database, ownerId: string, now: number) {
  * Deletes the key, aborts its unfinished uploads and forgets which files it added. Files stay in
  * the drive.
  */
-export async function revokeKey(db: D1Database, bucket: MultipartBucket | undefined, ownerId: string, token: string) {
+export async function revokeKey(db: Database, bucket: PartStore | undefined, ownerId: string, token: string) {
 	const key = await db.prepare('SELECT token FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId).first();
 	const pending = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE token = ? AND owner_id = ?')
@@ -348,12 +348,12 @@ export async function revokeKey(db: D1Database, bucket: MultipartBucket | undefi
 }
 
 /** Removes every key pointing at a file or folder that is being deleted for good. */
-export function deleteKeysForTarget(db: D1Database, type: 'folder' | 'file', id: string): D1PreparedStatement[] {
+export function deleteKeysForTarget(db: Database, type: 'folder' | 'file', id: string): Statement[] {
 	return [db.prepare('DELETE FROM drive_keys WHERE target_type = ? AND target_id = ?').bind(type, id)];
 }
 
 /** Active view-all key per target, for the drive's "Shared" markers. */
-export async function viewKeysByTarget(db: D1Database, ownerId: string, now: number): Promise<Map<string, string>> {
+export async function viewKeysByTarget(db: Database, ownerId: string, now: number): Promise<Map<string, string>> {
 	const res = await db
 		.prepare(
 			`SELECT token, target_type, target_id FROM drive_keys
@@ -371,7 +371,7 @@ export async function viewKeysByTarget(db: D1Database, ownerId: string, now: num
 
 // ---------------------------------------------------------------- public side
 
-export async function getKey(db: D1Database, token: string): Promise<KeyRow> {
+export async function getKey(db: Database, token: string): Promise<KeyRow> {
 	if (!/^[0-9a-f]{16,64}$/.test(token)) throw new KeyError('Link not found', 404);
 	const key = await db.prepare('SELECT * FROM drive_keys WHERE token = ?').bind(token).first<KeyRow>();
 	if (!key) throw new KeyError('Link not found', 404);
@@ -405,7 +405,7 @@ function allows(scope: Scope, own: boolean): boolean {
 }
 
 /** What the public page shows. Names the folder or file only when the key can view. */
-export async function keyInfo(db: D1Database, key: KeyRow, now: number) {
+export async function keyInfo(db: Database, key: KeyRow, now: number) {
 	let targetName = '';
 	let targetOk = true;
 	if (key.target_type === 'file') {
@@ -462,7 +462,7 @@ const FILE_COLS = `f.id, f.name, f.mime_type, f.size_bytes, f.updated_at, f.desc
 	EXISTS (SELECT 1 FROM drive_upload_files u WHERE u.file_id = f.id AND u.token = ?) AS own`;
 
 /** Files the key can list: none, the ones it added, or everything directly in its folder (or its file). */
-export async function listKeyFiles(db: D1Database, key: KeyRow, now: number): Promise<KeyFile[]> {
+export async function listKeyFiles(db: Database, key: KeyRow, now: number): Promise<KeyFile[]> {
 	assertOpen(key, now);
 	if (key.can_view === 'none') return [];
 	let sql: string;
@@ -492,7 +492,7 @@ interface ResolvedFile extends KeyFile {
  * A file this key may act on with `scope`. "own" files are found wherever the owner moved them;
  * "all" means the key's file, or a live file directly in the key's folder.
  */
-async function resolveFile(db: D1Database, key: KeyRow, fileId: string, scope: Scope, verb: string): Promise<ResolvedFile> {
+async function resolveFile(db: Database, key: KeyRow, fileId: string, scope: Scope, verb: string): Promise<ResolvedFile> {
 	if (scope === 'none') deny(verb);
 	const f = await db
 		.prepare(`SELECT ${FILE_COLS}, f.r2_key, f.folder_id, f.trashed_at FROM drive_files f WHERE f.id = ? AND f.owner_id = ?`)
@@ -508,7 +508,7 @@ async function resolveFile(db: D1Database, key: KeyRow, fileId: string, scope: S
 }
 
 /** A file to stream for download, counting the download. */
-export async function fileForDownload(db: D1Database, key: KeyRow, fileId: string, now: number) {
+export async function fileForDownload(db: Database, key: KeyRow, fileId: string, now: number) {
 	assertOpen(key, now);
 	const id = key.target_type === 'file' && !fileId ? key.target_id : fileId;
 	const f = await resolveFile(db, key, id, key.can_view, 'show');
@@ -520,7 +520,7 @@ export async function fileForDownload(db: D1Database, key: KeyRow, fileId: strin
 }
 
 /** Details of specific files this key may edit or delete, for a page that can't list (view = none). */
-export async function describeFiles(db: D1Database, key: KeyRow, ids: string[], now: number): Promise<KeyFile[]> {
+export async function describeFiles(db: Database, key: KeyRow, ids: string[], now: number): Promise<KeyFile[]> {
 	assertOpen(key, now);
 	const out: ResolvedFile[] = [];
 	for (const id of ids.slice(0, 200)) {
@@ -546,7 +546,7 @@ export async function describeFiles(db: D1Database, key: KeyRow, ids: string[], 
 	}));
 }
 
-export async function releasePending(db: D1Database, bucket: MultipartBucket, p: PendingRow) {
+export async function releasePending(db: Database, bucket: PartStore, p: PendingRow) {
 	await bucket.resumeMultipartUpload(p.r2_key, p.upload_id).abort().catch(() => {});
 	const del = await db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id).run();
 	// Only give the slot back if this call removed the row (no double release). Replacements took none.
@@ -555,7 +555,7 @@ export async function releasePending(db: D1Database, bucket: MultipartBucket, p:
 	}
 }
 
-async function releaseStale(db: D1Database, bucket: MultipartBucket, token: string, now: number) {
+async function releaseStale(db: Database, bucket: PartStore, token: string, now: number) {
 	const stale = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE token = ? AND created_at < ?')
 		.bind(token, now - STALE_PENDING_MS)
@@ -564,7 +564,7 @@ async function releaseStale(db: D1Database, bucket: MultipartBucket, token: stri
 }
 
 /** Nightly sweep: release every abandoned upload, on any key. Returns how many were released. */
-export async function releaseAllStale(db: D1Database, bucket: MultipartBucket, now: number): Promise<number> {
+export async function releaseAllStale(db: Database, bucket: PartStore, now: number): Promise<number> {
 	const stale = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE created_at < ?')
 		.bind(now - STALE_PENDING_MS)
@@ -574,7 +574,7 @@ export async function releaseAllStale(db: D1Database, bucket: MultipartBucket, n
 }
 
 /** Nightly: forget "added with this key" records whose key or file is gone for good. */
-export async function pruneKeyFiles(db: D1Database): Promise<number> {
+export async function pruneKeyFiles(db: Database): Promise<number> {
 	const res = await db
 		.prepare(
 			`DELETE FROM drive_upload_files
@@ -586,7 +586,7 @@ export async function pruneKeyFiles(db: D1Database): Promise<number> {
 }
 
 /** Uploads in progress count in full, so several at once can't overshoot the disk together. */
-export async function checkRoom(db: D1Database, bucket: HasCapacity, addBytes: number, message = 'The drive behind this link is out of space') {
+export async function checkRoom(db: Database, bucket: HasCapacity, addBytes: number, message = 'The drive behind this link is out of space') {
 	const pending = await db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM drive_upload_pending').first<{ bytes: number }>();
 	if (addBytes > 0 && Number(pending?.bytes || 0) + addBytes > (await driveRoom(bucket))) {
 		throw new KeyError(message, 507);
@@ -607,7 +607,7 @@ export interface StartInput {
 	uploader: string;
 }
 
-export async function startUpload(db: D1Database, bucket: MultipartBucket, key: KeyRow, input: StartInput, now: number) {
+export async function startUpload(db: Database, bucket: PartStore, key: KeyRow, input: StartInput, now: number) {
 	if (!key.can_add) deny('add');
 	assertOpen(key, now);
 	await releaseStale(db, bucket, key.token, now);
@@ -657,11 +657,11 @@ export async function startUpload(db: D1Database, bucket: MultipartBucket, key: 
 
 /**
  * Starts replacing a file's contents (edit permission). Same per-file cap as adding, no slot used.
- * The new bytes go to a fresh R2 key; the drive keeps the old version until `complete` succeeds.
+ * The new bytes go to a fresh file; the drive keeps the old version until `complete` succeeds.
  */
 export async function startReplace(
-	db: D1Database,
-	bucket: MultipartBucket,
+	db: Database,
+	bucket: PartStore,
 	key: KeyRow,
 	fileId: string,
 	input: { name?: string; size: number; mime?: string },
@@ -690,7 +690,7 @@ export async function startReplace(
 	return { file_id: uploadId, part_bytes: UPLOAD_PART_BYTES, parts: partCount(size) };
 }
 
-export async function getPending(db: D1Database, token: string, fileId: string): Promise<PendingRow> {
+export async function getPending(db: Database, token: string, fileId: string): Promise<PendingRow> {
 	const p = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE file_id = ? AND token = ?')
 		.bind(fileId, token)
@@ -700,8 +700,8 @@ export async function getPending(db: D1Database, token: string, fileId: string):
 }
 
 export async function uploadPart(
-	db: D1Database,
-	bucket: MultipartBucket,
+	db: Database,
+	bucket: PartStore,
 	key: Pick<KeyRow, 'token'>,
 	fileId: string,
 	partNumber: number,
@@ -726,7 +726,7 @@ export interface CompletedFile {
 }
 
 /** Turns the parts into one object at `p.r2_key`, exactly as big as announced. */
-export async function joinParts(db: D1Database, bucket: MultipartBucket, p: PendingRow, parts: Array<{ part_number: number; etag: string }>) {
+export async function joinParts(db: Database, bucket: PartStore, p: PendingRow, parts: Array<{ part_number: number; etag: string }>) {
 	const count = partCount(p.size_bytes);
 	const sorted = [...parts]
 		.map((x) => ({ partNumber: Number(x.part_number), etag: String(x.etag || '') }))
@@ -745,8 +745,8 @@ export async function joinParts(db: D1Database, bucket: MultipartBucket, p: Pend
 }
 
 export async function completeUpload(
-	db: D1Database,
-	bucket: MultipartBucket,
+	db: Database,
+	bucket: PartStore,
 	key: KeyRow,
 	fileId: string,
 	parts: Array<{ part_number: number; etag: string }>,
@@ -763,7 +763,7 @@ export async function completeUpload(
 	return commit(() => (p.replaces_file_id ? finishReplace(db, bucket, key, p, now) : finishAdd(db, key, p, now)));
 }
 
-async function finishAdd(db: D1Database, key: KeyRow, p: PendingRow, now: number): Promise<CompletedFile> {
+async function finishAdd(db: Database, key: KeyRow, p: PendingRow, now: number): Promise<CompletedFile> {
 
 	// Keep the folder only if it still exists; otherwise land in My Drive rather than an orphan id.
 	let folderId = key.target_id;
@@ -793,7 +793,7 @@ async function finishAdd(db: D1Database, key: KeyRow, p: PendingRow, now: number
 }
 
 /** Swaps the finished replacement in and deletes the old bytes, if the key may still edit it. */
-async function finishReplace(db: D1Database, bucket: MultipartBucket, key: KeyRow, p: PendingRow, now: number): Promise<CompletedFile> {
+async function finishReplace(db: Database, bucket: PartStore, key: KeyRow, p: PendingRow, now: number): Promise<CompletedFile> {
 	let target: ResolvedFile;
 	try {
 		target = await resolveFile(db, key, p.replaces_file_id, key.can_edit, 'change');
@@ -818,7 +818,7 @@ async function finishReplace(db: D1Database, bucket: MultipartBucket, key: KeyRo
 	return { id: target.id, name: p.name, size_bytes: p.size_bytes, replaced: true };
 }
 
-export async function renameFile(db: D1Database, key: KeyRow, fileId: string, name: string, now: number) {
+export async function renameFile(db: Database, key: KeyRow, fileId: string, name: string, now: number) {
 	assertOpen(key, now);
 	const file = await resolveFile(db, key, fileId, key.can_edit, 'change');
 	const clean = cleanName(String(name || ''), '');
@@ -828,7 +828,7 @@ export async function renameFile(db: D1Database, key: KeyRow, fileId: string, na
 }
 
 /** Moves the file to the owner's trash (recoverable there). A file this key added frees its slot. */
-export async function deleteFile(db: D1Database, key: KeyRow, fileId: string, now: number) {
+export async function deleteFile(db: Database, key: KeyRow, fileId: string, now: number) {
 	assertOpen(key, now);
 	const file = await resolveFile(db, key, fileId, key.can_delete, 'delete');
 	await db.batch([
@@ -849,8 +849,8 @@ export async function deleteFile(db: D1Database, key: KeyRow, fileId: string, no
  * that file's contents instead (edit permission).
  */
 export async function uploadSmallFile(
-	db: D1Database,
-	bucket: MultipartBucket,
+	db: Database,
+	bucket: PartStore,
 	key: KeyRow,
 	input: { name: string; mime: string; uploader: string },
 	contentLength: number,
@@ -876,7 +876,7 @@ export async function uploadSmallFile(
 }
 
 /** Cancelled or a part failed: drop the upload and give the slot back. */
-export async function abortUpload(db: D1Database, bucket: MultipartBucket, key: Pick<KeyRow, 'token'>, fileId: string) {
+export async function abortUpload(db: Database, bucket: PartStore, key: Pick<KeyRow, 'token'>, fileId: string) {
 	const p = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE file_id = ? AND token = ?')
 		.bind(fileId, key.token)

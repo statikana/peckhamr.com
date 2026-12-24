@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
+import { applyMigrations, openSqlite } from './sqlite.ts';
 import {
 	BACKUP_PREFIX,
 	DAY_MS,
@@ -17,15 +17,15 @@ import {
 	verifyBackups,
 	gzip,
 	sqlLiteral,
-	type MaintenanceBucket
+	type MaintenanceStore
 } from './maintenance.ts';
 import { STALE_PENDING_MS } from './driveKeys.ts';
 
-function fakeBucket() {
+function fakeStore() {
 	const objects = new Map<string, Uint8Array | string>();
 	const meta = new Map<string, Record<string, string>>();
 	const aborted: string[] = [];
-	const bucket: MaintenanceBucket = {
+	const bucket: MaintenanceStore = {
 		async put(key, value, options) {
 			objects.set(key, typeof value === 'string' ? value : new Uint8Array(value as ArrayBuffer));
 			meta.set(key, options?.customMetadata ?? {});
@@ -74,12 +74,12 @@ function fakeBucket() {
 }
 
 function driveDb() {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	return db;
 }
 
-async function addFolder(db: D1Database, id: string, parent: string, trashedAt: number) {
+async function addFolder(db: Database, id: string, parent: string, trashedAt: number) {
 	await db
 		.prepare(
 			`INSERT INTO drive_folders (id, parent_id, owner_id, name, color, starred, trashed_at, created_at, updated_at)
@@ -89,7 +89,7 @@ async function addFolder(db: D1Database, id: string, parent: string, trashedAt: 
 		.run();
 }
 
-async function addFile(db: D1Database, id: string, folder: string, trashedAt: number) {
+async function addFile(db: Database, id: string, folder: string, trashedAt: number) {
 	await db
 		.prepare(
 			`INSERT INTO drive_files (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, trashed_at, created_at, updated_at)
@@ -127,7 +127,7 @@ test('dump restores into an empty database with identical rows', async () => {
 });
 
 test('backups land under the day, gzipped, and old days are pruned', async () => {
-	const { bucket, objects } = fakeBucket();
+	const { bucket, objects } = fakeStore();
 	const db = driveDb();
 	await addFile(db, 'a', '', 0);
 	const now = Date.parse('2026-12-13T09:17:00Z');
@@ -149,7 +149,7 @@ test('backups land under the day, gzipped, and old days are pruned', async () =>
 });
 
 test('trash purge deletes only items trashed over 30 days ago', async () => {
-	const { bucket, objects } = fakeBucket();
+	const { bucket, objects } = fakeStore();
 	const db = driveDb();
 	const now = 100 * DAY_MS;
 	const old = now - TRASH_RETENTION_MS - 1;
@@ -182,7 +182,7 @@ test('trash purge deletes only items trashed over 30 days ago', async () => {
 });
 
 test('expired auth rows are removed, live ones kept', async () => {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'auth');
 	const now = 10 * DAY_MS;
 	const ins = (token: string, exp: number) =>
@@ -199,13 +199,13 @@ test('expired auth rows are removed, live ones kept', async () => {
 });
 
 test('runMaintenance runs every step and records the outcome', async () => {
-	const { bucket, objects, aborted } = fakeBucket();
+	const { bucket, objects, aborted } = fakeStore();
 	const drive = driveDb();
-	const auth = createSqliteD1(':memory:');
+	const auth = openSqlite(':memory:');
 	applyMigrations(auth, 'auth');
-	const notes = createSqliteD1(':memory:');
+	const notes = openSqlite(':memory:');
 	applyMigrations(notes, 'notes');
-	const magic = createSqliteD1(':memory:');
+	const magic = openSqlite(':memory:');
 	applyMigrations(magic, 'magic');
 	const now = Date.parse('2026-12-13T09:17:00Z');
 	await drive
@@ -217,7 +217,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 		.run();
 
 	const results = await runMaintenance(
-		{ AUTH_DB: auth, DRIVE_DB: drive, NOTES_DB: notes, MAGIC_DB: magic, DRIVE_BUCKET: bucket },
+		{ auth, drive, notes, magic, files: bucket },
 		now
 	);
 	assert.deepEqual(
@@ -240,18 +240,18 @@ test('runMaintenance runs every step and records the outcome', async () => {
 });
 
 test('a failing backup skips pruning but still runs cleanup', async () => {
-	const { bucket } = fakeBucket();
+	const { bucket } = fakeStore();
 	const drive = driveDb();
-	const auth = createSqliteD1(':memory:');
+	const auth = openSqlite(':memory:');
 	applyMigrations(auth, 'auth');
-	const results = await runMaintenance({ AUTH_DB: auth, DRIVE_DB: drive, DRIVE_BUCKET: bucket }, Date.now());
+	const results = await runMaintenance({ auth, drive, files: bucket }, Date.now());
 	assert.equal(results[0].ok, false);
 	assert.ok(!results.some((r) => r.step === 'prune_backups'));
 	assert.ok(results.find((r) => r.step === 'expired_auth')?.ok);
 });
 
 test('verify_backup restores the day\'s dumps and catches broken ones', async () => {
-	const { bucket } = fakeBucket();
+	const { bucket } = fakeStore();
 	const db = driveDb();
 	await addFile(db, 'a', '', 0);
 	const now = Date.parse('2026-12-13T09:17:00Z');
@@ -271,26 +271,26 @@ test('verify_backup restores the day\'s dumps and catches broken ones', async ()
 });
 
 test('old backups are kept when today\'s don\'t verify', async () => {
-	const { bucket, objects } = fakeBucket();
+	const { bucket, objects } = fakeStore();
 	const drive = driveDb();
-	const auth = createSqliteD1(':memory:');
+	const auth = openSqlite(':memory:');
 	applyMigrations(auth, 'auth');
-	const notes = createSqliteD1(':memory:');
+	const notes = openSqlite(':memory:');
 	applyMigrations(notes, 'notes');
-	const magic = createSqliteD1(':memory:');
+	const magic = openSqlite(':memory:');
 	applyMigrations(magic, 'magic');
 	const now = Date.parse('2026-12-13T09:17:00Z');
 	await bucket.put(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`, 'old');
 	// A stray broken file in today's folder makes verification fail.
 	await bucket.put(`${BACKUP_PREFIX}2026-12-13/zz_broken.sql.gz`, await gzip('not sql at all'));
-	const results = await runMaintenance({ AUTH_DB: auth, DRIVE_DB: drive, NOTES_DB: notes, MAGIC_DB: magic, DRIVE_BUCKET: bucket }, now);
+	const results = await runMaintenance({ auth, drive, notes, magic, files: bucket }, now);
 	assert.equal(results.find((r) => r.step === 'verify_backup')?.ok, false);
 	assert.ok(!results.some((r) => r.step === 'prune_backups'));
 	assert.ok(objects.has(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`));
 });
 
 test('text with NUL characters survives a dump and restore', async () => {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	await db.prepare('CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT)').run();
 	const tricky = "page one\u0000page two, it's 'quoted' é";
 	await db.prepare('INSERT INTO t (id, body) VALUES (1, ?)').bind(tricky).run();

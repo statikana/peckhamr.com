@@ -12,7 +12,7 @@ import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { extractFrontmatterMeta, inferCourseFromPath, normalizeNotePath } from '../../notes/organization.ts';
 import { LECTURE_DATA, embedsOf, resolveNotePath, sectionsOf } from '../../notes/sections.ts';
-import { sha256Hex } from '../cf.ts';
+import { sha256Hex } from '../crypto.ts';
 
 const HELD = /^---\n(?:.*\n)*?note_check:\s*["']?held\b/;
 /** In note_assets.r2_key: a file in the vault, not one in the file bucket. */
@@ -29,11 +29,11 @@ interface Seen {
 
 export class NotesIndex {
 	readonly root: string;
-	readonly #db: D1Database;
+	readonly #db: Database;
 	#seen = new Map<string, Seen>();
 	#running: Promise<number> | null = null;
 
-	constructor(db: D1Database, root: string) {
+	constructor(db: Database, root: string) {
 		this.#db = db;
 		this.root = root;
 	}
@@ -130,7 +130,7 @@ export class NotesIndex {
 			}
 		}
 		const have = new Map((await this.#db.prepare('SELECT path, sha256 FROM note_assets').all<{ path: string; sha256: string }>()).results.map((r) => [r.path, r.sha256]));
-		const stmts: D1PreparedStatement[] = [];
+		const stmts: Statement[] = [];
 		for (const [rel, stamp] of want) {
 			if (have.get(rel) === stamp) continue;
 			stmts.push(

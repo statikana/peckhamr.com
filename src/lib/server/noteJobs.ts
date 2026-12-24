@@ -13,7 +13,7 @@
  */
 import { request as httpRequest } from 'node:http';
 import { getCourseMeta } from '../notes/organization.ts';
-import { randomHex } from './cf.ts';
+import { randomHex } from './crypto.ts';
 import { KeyError } from './driveKeys.ts';
 import { notifyOwner } from './webPush.ts';
 import { queueJob, type JobInput, type JobRow } from './studioApi.ts';
@@ -73,7 +73,7 @@ const label = (slug: string) => {
 };
 
 /** The vault's courses, and what each is about: words the model would otherwise misread. */
-export async function noteCourses(notesDb: D1Database): Promise<{ courses: Record<string, string>; topics: Record<string, string> }> {
+export async function noteCourses(notesDb: Database): Promise<{ courses: Record<string, string>; topics: Record<string, string> }> {
 	const rows = (await notesDb.prepare('SELECT course, path, title FROM notes ORDER BY path').all<{ course: string; path: string; title: string }>()).results;
 	const courses: Record<string, string> = {};
 	const topics: Record<string, string> = {};
@@ -85,8 +85,8 @@ export async function noteCourses(notesDb: D1Database): Promise<{ courses: Recor
 }
 
 export async function addPhoto(
-	dbs: { drive: D1Database; notes: D1Database },
-	bucket: R2Bucket,
+	dbs: { drive: Database; notes: Database },
+	bucket: FileStore,
 	input: { ownerId: string; name: string; mime: string; bytes: ArrayBuffer; course: string; hint: string; taken?: string; runnerSecret: string },
 	now: number
 ): Promise<string> {
@@ -108,8 +108,8 @@ export async function addPhoto(
 }
 
 export async function queueLecture(
-	dbs: { drive: D1Database; notes: D1Database },
-	bucket: R2Bucket,
+	dbs: { drive: Database; notes: Database },
+	bucket: FileStore,
 	input: { ownerId: string; name: string; mime: string; from: JobInput; course: string; date: string; runnerSecret: string },
 	now: number
 ): Promise<string> {
@@ -143,7 +143,7 @@ const pageOf = (summary: string): (ReadPage & { error?: string }) | null => {
 };
 
 /** Called when the runner has finished (or given up on) a job. Other kinds of jobs are none of its business. */
-export async function noteJobDone(dbs: { drive: D1Database; notes: D1Database }, bucket: R2Bucket, jobId: string, now: number, place: Place = placeInVault): Promise<void> {
+export async function noteJobDone(dbs: { drive: Database; notes: Database }, bucket: FileStore, jobId: string, now: number, place: Place = placeInVault): Promise<void> {
 	const job = await dbs.drive.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
 	if (!job || (job.op !== 'note_photo' && job.op !== 'lecture_notes')) return;
 	const options = JSON.parse(job.options_json || '{}') as { upload?: string; course?: string; date?: string; taken?: string };
@@ -175,7 +175,7 @@ export async function noteJobDone(dbs: { drive: D1Database; notes: D1Database },
 }
 
 /** Files a page that was read, where it seems to belong or where someone says. */
-export async function fileUpload(notesDb: D1Database, bucket: R2Bucket, id: string, where: { course?: string; date?: string }, now: number, place: Place = placeInVault): Promise<{ path: string }> {
+export async function fileUpload(notesDb: Database, bucket: FileStore, id: string, where: { course?: string; date?: string }, now: number, place: Place = placeInVault): Promise<{ path: string }> {
 	const row = await notesDb.prepare('SELECT * FROM note_uploads WHERE id = ?').bind(id).first<UploadRow>();
 	if (!row) throw new KeyError('That photo is gone', 404);
 	if (row.status === 'filed') return { path: row.routed_to };
@@ -196,7 +196,7 @@ export async function fileUpload(notesDb: D1Database, bucket: R2Bucket, id: stri
 	}
 }
 
-export async function listUploads(notesDb: D1Database) {
+export async function listUploads(notesDb: Database) {
 	const rows = (await notesDb.prepare('SELECT * FROM note_uploads ORDER BY created_at DESC LIMIT 60').all<UploadRow>()).results;
 	return rows.map((r) => {
 		const page = pageOf(r.summary);
@@ -205,7 +205,7 @@ export async function listUploads(notesDb: D1Database) {
 }
 export type NoteUpload = Awaited<ReturnType<typeof listUploads>>[number];
 
-export async function deleteUpload(notesDb: D1Database, bucket: R2Bucket, id: string): Promise<void> {
+export async function deleteUpload(notesDb: Database, bucket: FileStore, id: string): Promise<void> {
 	const row = await notesDb.prepare('SELECT id FROM note_uploads WHERE id = ?').bind(id).first();
 	if (!row) return;
 	await bucket.delete([`note-uploads/${id}/file`, `note-uploads/${id}/scan`, `note-uploads/${id}/voice`]);

@@ -3,19 +3,19 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
+import { applyMigrations, openSqlite } from './sqlite.ts';
 import { KeyError, createKey, getKey, parseKeyOptions } from './driveKeys.ts';
 import { verifyTicket } from './runnerTicket.ts';
-import { tempBucket } from './testBucket.ts';
+import { tempStore } from './testStore.ts';
 import { buildJobOptions, getJob, jobView, mediaTypeOf, pageJob, purgeOldJobs, queueJob, saveJobResult, saveTarget } from './studioApi.ts';
 
 const NOW = 5_000_000;
 
 async function setup() {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	await db.prepare("INSERT INTO drive_folders (id, parent_id, owner_id, name, created_at, updated_at) VALUES ('inbox', '', 'owner', 'Inbox', 1, 1)").run();
-	return { db, ...tempBucket() };
+	return { db, ...tempStore() };
 }
 
 async function rejects(p: Promise<unknown> | (() => unknown), status: number) {
@@ -27,7 +27,7 @@ async function rejects(p: Promise<unknown> | (() => unknown), status: number) {
 }
 
 /** The PC finishing a job: store output and summary as the upload handler does, then save. */
-async function finish(db: D1Database, bucket: R2Bucket, id: string, summary: Record<string, unknown>, bytes = 1000) {
+async function finish(db: Database, bucket: FileStore, id: string, summary: Record<string, unknown>, bytes = 1000) {
 	await db
 		.prepare("UPDATE studio_jobs SET status = 'converted', output_r2_key = ?, output_filename = 'out.mp3', output_mime = 'audio/mpeg', summary_json = ? WHERE id = ?")
 		.bind(`studio-jobs/${id}/out`, JSON.stringify(summary), id)

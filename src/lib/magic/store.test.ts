@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import { clearCardImageMemory, resolveScryfallImageLinks } from '../magic/cardImages.ts';
+import { clearCardImageMemory, resolveScryfallImageLinks } from './cardImages.ts';
 import {
 	addChatMessage,
 	deleteLobby,
@@ -12,24 +12,18 @@ import {
 	listUserDecks,
 	saveLobby,
 	saveUserDeck,
-} from '../magic/db.ts';
-import { DEFAULT_LOBBY_RULES, type MagicDeck, type MagicLobby } from '../magic/types.ts';
-import { applyMigrations, createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
+} from './db.ts';
+import { DEFAULT_LOBBY_RULES, type MagicDeck, type MagicLobby } from './types.ts';
+import { replaceServices } from '../server/services.ts';
+import { applyMigrations, openSqlite, type SqliteDatabase } from '../server/sqlite.ts';
 
-function makePlatform(db: D1Database): App.Platform {
-	return {
-		env: { MAGIC_DB: db, AUTH_DB: db } as unknown as Env
-	} as App.Platform;
-}
-
-describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
-	let db: SqliteD1Database;
-	let platform: App.Platform;
+describe('sqlite shim + real db.ts & cardImages.ts (Part 1)', () => {
+	let db: SqliteDatabase;
 
 	beforeEach(() => {
 		clearCardImageMemory();
-		db = createSqliteD1(':memory:', { migrate: ['auth', 'magic'] });
-		platform = makePlatform(db);
+		db = openSqlite(':memory:', { migrate: ['auth', 'magic'] });
+		replaceServices({ auth: db, magic: db });
 		mock.method(globalThis, 'fetch', async () => {
 			throw new Error('Unexpected network fetch in offline test');
 		});
@@ -41,7 +35,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 	});
 
 	it('applyMigrations creates the 4 snake_case Magic tables once and is idempotent', async () => {
-		const fresh = createSqliteD1(':memory:');
+		const fresh = openSqlite(':memory:');
 		try {
 			assert.deepEqual(applyMigrations(fresh, 'magic'), ['0001_initial.sql']);
 			assert.deepEqual(applyMigrations(fresh, 'magic'), []);
@@ -119,16 +113,16 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			updatedAt: now - 1000
 		};
 
-		await saveUserDeck(platform, deck);
+		await saveUserDeck(deck);
 
-		const fetched = await getDeckById(platform, 'deck_1');
+		const fetched = await getDeckById('deck_1');
 		assert.ok(fetched);
 		assert.equal(fetched.name, 'Azorius Blink');
 		assert.deepEqual(fetched.colorIdentity, ['W', 'U']);
 		assert.equal(fetched.isLegal, true);
 
 		// Update via ON CONFLICT(id) DO UPDATE
-		await saveUserDeck(platform, {
+		await saveUserDeck({
 			...deck,
 			name: 'Azorius Ephemerate',
 			isLegal: false,
@@ -136,15 +130,15 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			updatedAt: now
 		});
 
-		const listed = await listUserDecks(platform, 'usr_1');
+		const listed = await listUserDecks('usr_1');
 		assert.equal(listed.length, 1);
 		assert.equal(listed[0].name, 'Azorius Ephemerate');
 		assert.equal(listed[0].isLegal, false);
 		assert.deepEqual(listed[0].validationErrors, ['99 cards']);
 
-		await deleteUserDeck(platform, 'deck_1', 'usr_1');
-		assert.strictEqual(await getDeckById(platform, 'deck_1'), null);
-		assert.deepEqual(await listUserDecks(platform, 'usr_1'), []);
+		await deleteUserDeck('deck_1', 'usr_1');
+		assert.strictEqual(await getDeckById('deck_1'), null);
+		assert.deepEqual(await listUserDecks('usr_1'), []);
 	});
 
 	it('saveLobby / getLobbyByCode / listUserActiveLobbies / deleteLobby + chat messages', async () => {
@@ -182,11 +176,11 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 
 		// Note: code gets uppercased on lookup; store uppercase to match lobby handler convention
 		activeLobby.code = 'AB12CD';
-		await saveLobby(platform, activeLobby);
+		await saveLobby(activeLobby);
 
 		// Also insert an abandoned lobby (>60m stale) to verify listUserActiveLobbies prunes it
 		const staleTime = now - 2 * 60 * 60 * 1000;
-		await saveLobby(platform, {
+		await saveLobby({
 			...activeLobby,
 			code: 'OLD999',
 			name: 'Abandoned Pod',
@@ -195,27 +189,27 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			updatedAt: staleTime
 		});
 
-		const loaded = await getLobbyByCode(platform, 'ab12cd');
+		const loaded = await getLobbyByCode('ab12cd');
 		assert.ok(loaded);
 		assert.equal(loaded.code, 'AB12CD');
 		assert.equal(loaded.name, 'Friday Pod');
 
 		// Update via ON CONFLICT(code) DO UPDATE
-		await saveLobby(platform, { ...activeLobby, status: 'active', version: 2, updatedAt: now + 50 });
-		const updated = await getLobbyByCode(platform, 'AB12CD');
+		await saveLobby({ ...activeLobby, status: 'active', version: 2, updatedAt: now + 50 });
+		const updated = await getLobbyByCode('AB12CD');
 		assert.equal(updated?.status, 'active');
 		assert.equal(updated?.version, 2);
 
-		const userLobbies = await listUserActiveLobbies(platform, 'usr_host');
+		const userLobbies = await listUserActiveLobbies('usr_host');
 		assert.deepEqual(
 			userLobbies.map((l) => l.code),
 			['AB12CD']
 		);
 		// Abandoned lobby was deleted from SQLite
-		assert.strictEqual(await getLobbyByCode(platform, 'OLD999'), null);
+		assert.strictEqual(await getLobbyByCode('OLD999'), null);
 
 		// Chat messages
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: 'chat_1',
 			lobbyCode: 'AB12CD',
 			userId: 'usr_host',
@@ -226,7 +220,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			message: 'Lobby created.',
 			createdAt: now + 10
 		});
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: 'chat_2',
 			lobbyCode: 'AB12CD',
 			userId: 'usr_host',
@@ -238,19 +232,19 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			createdAt: now + 20
 		});
 
-		const chats = await getLobbyChatMessages(platform, 'ab12cd', 80);
+		const chats = await getLobbyChatMessages('ab12cd', 80);
 		assert.deepEqual(
 			chats.map((c) => c.message),
 			['Lobby created.', 'GLHF!']
 		);
 
 		// deleteLobby removes both lobby and its chat messages
-		await deleteLobby(platform, 'ab12cd');
-		assert.strictEqual(await getLobbyByCode(platform, 'AB12CD'), null);
-		assert.deepEqual(await getLobbyChatMessages(platform, 'AB12CD', 80), []);
+		await deleteLobby('ab12cd');
+		assert.strictEqual(await getLobbyByCode('AB12CD'), null);
+		assert.deepEqual(await getLobbyChatMessages('AB12CD', 80), []);
 	});
 
-	it('cardImages.ts reads and writes magic_card_images through sqliteD1 offline', async () => {
+	it('cardImages.ts reads and writes magic_card_images through sqlite offline', async () => {
 
 		let scryfallCalls = 0;
 		mock.restoreAll();
@@ -297,7 +291,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 
 	it('loads a pre-pacing lobby row (null bot_resume_at, botSpeed defaults to normal) and supports CAS saveLobby({ expectedVersion })', async () => {
 		// Seed an old lobby row written before bot pacing: no bot_resume_at value, no botSpeed rule
-		const legacyDb = createSqliteD1(':memory:', { migrate: ['magic'] });
+		const legacyDb = openSqlite(':memory:', { migrate: ['magic'] });
 		try {
 			legacyDb.sqlite
 				.prepare(
@@ -306,8 +300,8 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 				)
 				.run('LEGACY', 'Old Pod', 'usr_h', 'active', 1, '{"startingLife":40}', '[]', '', 3, 1000, 1000);
 
-			const legacyPlatform = makePlatform(legacyDb);
-			const loadedOld = await getLobbyByCode(legacyPlatform, 'LEGACY');
+			replaceServices({ auth: legacyDb, magic: legacyDb });
+			const loadedOld = await getLobbyByCode('LEGACY');
 			assert.ok(loadedOld);
 			assert.strictEqual(loadedOld.botResumeAt, null);
 			assert.equal(loadedOld.rules.botSpeed, 'normal');
@@ -315,7 +309,6 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 
 			// CAS write against version 3: first writer wins, second writer with stale expectedVersion 3 loses
 			const winSave = await saveLobby(
-				legacyPlatform,
 				{
 					...loadedOld,
 					name: 'Winner Update',
@@ -329,7 +322,6 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			assert.equal(winSave.changes, 1);
 
 			const loseSave = await saveLobby(
-				legacyPlatform,
 				{
 					...loadedOld,
 					name: 'Stale Loser Update',
@@ -342,7 +334,7 @@ describe('sqliteD1 shim + real db.ts & cardImages.ts (Part 1)', () => {
 			assert.equal(loseSave.saved, false);
 			assert.equal(loseSave.changes, 0);
 
-			const afterRace = await getLobbyByCode(legacyPlatform, 'LEGACY');
+			const afterRace = await getLobbyByCode('LEGACY');
 			assert.ok(afterRace);
 			assert.equal(afterRace.name, 'Winner Update');
 			assert.equal(afterRace.version, 4);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAlerts, findProblems, nextAlerts, readAlerts, type OpenProblem } from './alerts.ts';
-import { createSqliteD1 } from './sqliteD1.ts';
+import { openSqlite } from './sqlite.ts';
 import type { RigStatus } from './status.ts';
 import { b64url, savePushSubscription } from './webPush.ts';
 
@@ -100,7 +100,7 @@ test('hovering around a limit gives one message, and a lasting problem one a day
 });
 
 test('checkAlerts sends to signed-up devices, remembers it, and retries while nobody can be reached', async () => {
-	const db = createSqliteD1(':memory:', { migrate: ['drive'] });
+	const db = openSqlite(':memory:', { migrate: ['drive'] });
 	const pair = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
 	const p256dh = b64url((await crypto.subtle.exportKey('raw', pair.publicKey)) as ArrayBuffer);
 	const auth = b64url(crypto.getRandomValues(new Uint8Array(16)));

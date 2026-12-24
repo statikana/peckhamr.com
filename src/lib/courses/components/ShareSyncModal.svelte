@@ -228,7 +228,7 @@
 					</div>
 				{:else if activeTab === 'short'}
 					<p class="tab-desc">
-						Creates a read-only short URL (<code>/courses?share=…</code>) stored in Cloudflare D1 — no login required,
+						Creates a read-only short URL (<code>/courses?share=…</code>) stored on this site. No login required,
 						and strictly stripped to course codes + roadmap terms only.
 					</p>
 					<button

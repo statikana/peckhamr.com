@@ -108,7 +108,7 @@ export function nextAlerts(state: OpenProblem[], problems: Problem[], now: numbe
 	return { state: next, send };
 }
 
-export async function readAlerts(db: D1Database | undefined): Promise<OpenProblem[]> {
+export async function readAlerts(db: Database | undefined): Promise<OpenProblem[]> {
 	const row = await db?.prepare('SELECT value FROM device_state WHERE key = ?').bind(STATE_KEY).first<{ value: string }>();
 	try {
 		return row ? (JSON.parse(row.value) as OpenProblem[]) : [];
@@ -117,7 +117,7 @@ export async function readAlerts(db: D1Database | undefined): Promise<OpenProble
 	}
 }
 
-export async function checkAlerts(db: D1Database, rig: RigStatus | null, maintenance: StatusReport['maintenance'], now = Date.now(), fetcher: Fetcher = fetch) {
+export async function checkAlerts(db: Database, rig: RigStatus | null, maintenance: StatusReport['maintenance'], now = Date.now(), fetcher: Fetcher = fetch) {
 	const before = await readAlerts(db);
 	const announced = new Set(before.filter((p) => p.notified).map((p) => p.key));
 	const { state, send } = nextAlerts(before, findProblems(rig, maintenance, now, announced), now);

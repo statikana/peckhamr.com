@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, noteJobDone, pageDay, queueLecture, type Place, type ReadPage } from './noteJobs.ts';
 import { claimJob, completeJob, failJob, storeOutput } from './runnerQueue.ts';
-import { createSqliteD1 } from './sqliteD1.ts';
-import { tempBucket } from './testBucket.ts';
+import { openSqlite } from './sqlite.ts';
+import { tempStore } from './testStore.ts';
 
 const NOW = Date.UTC(2026, 11, 24, 17);
 const SCAN = new Uint8Array([0xff, 0xd8, 0xff, 1]).buffer;
 const page = (more: Partial<ReadPage> = {}): ReadPage => ({ kind: 'notes', course: 'quantum', sure: 'high', title: 'Homodyne', date: '', taken: '2026-12-20', text: '$x$', ...more });
 
 function setup(t: { after(fn: () => void): void }) {
-	const dbs = { drive: createSqliteD1(':memory:', { migrate: ['drive'] }), notes: createSqliteD1(':memory:', { migrate: ['notes'] }) };
-	const { bucket } = tempBucket();
+	const dbs = { drive: openSqlite(':memory:', { migrate: ['drive'] }), notes: openSqlite(':memory:', { migrate: ['notes'] }) };
+	const { bucket } = tempStore();
 	t.after(() => (dbs.drive.close(), dbs.notes.close()));
 	const sent: Array<Record<string, string>> = [];
 	let broken = '';
@@ -31,7 +31,7 @@ function setup(t: { after(fn: () => void): void }) {
 	};
 	return { dbs, bucket, sent, place, photo, read, fail: (why: string) => (broken = why) };
 }
-const addNote = (db: D1Database, path: string) => db.prepare("INSERT INTO notes (path, course, title, content, sha256, updated_at) VALUES (?, ?, 'T', '', '', 0)").bind(path, path.split('/')[0]).run();
+const addNote = (db: Database, path: string) => db.prepare("INSERT INTO notes (path, course, title, content, sha256, updated_at) VALUES (?, ?, 'T', '', '', 0)").bind(path, path.split('/')[0]).run();
 
 test('a photo is read and filed by itself', async (t) => {
 	const { dbs, sent, photo, read } = setup(t);

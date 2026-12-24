@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sectionsOf } from '../notes/sections.ts';
 import { askNotes, findSections } from './notesAsk.ts';
-import { createSqliteD1 } from './sqliteD1.ts';
+import { openSqlite } from './sqlite.ts';
 
 async function notes() {
-	const db = createSqliteD1(':memory:', { migrate: ['notes'] });
+	const db = openSqlite(':memory:', { migrate: ['notes'] });
 	const add = async (path: string, title: string, md: string) => {
 		await db.prepare('INSERT INTO notes (path, course, title, content, sha256, updated_at) VALUES (?, ?, ?, ?, ?, 0)').bind(path, path.split('/')[0], title, md, '').run();
 		for (const s of sectionsOf(md)) await db.prepare('INSERT INTO note_sections VALUES (?, ?, ?, ?, ?)').bind(path, path.split('/')[0], title, s.heading, s.body).run();
@@ -26,7 +26,7 @@ test('answers from the notes, with numbered sources', async () => {
 		if (!body.stream) return Response.json({ message: { content: '{"searches":["Hong-Ou-Mandel","photon bunching"]}' } });
 		return new Response('{"message":{"content":"They bunch "}}\n{"mess' + 'age":{"content":"[1]."}}\n{"done":true}\n');
 	}) as unknown as typeof fetch;
-	const lines = await read(askNotes(db, undefined, { question: 'why do photons leave together?', before: [{ question: 'q0', answer: 'a0' }] }, undefined, model));
+	const lines = await read(askNotes(db, { question: 'why do photons leave together?', before: [{ question: 'q0', answer: 'a0' }] }, undefined, model));
 	assert.deepEqual(lines[0].sources[0], { n: 1, path: 'quantum/hom.md', title: 'Beam splitters', heading: 'Hong-Ou-Mandel effect' });
 	assert.equal(lines.slice(1, -1).map((l) => l.text).join(''), 'They bunch [1].');
 	assert.deepEqual(lines.at(-1), { done: true });
@@ -43,7 +43,7 @@ test('says when the rig’s AI is away, and stays within one course', async () =
 	const off = (async () => {
 		throw new TypeError('fetch failed');
 	}) as unknown as typeof fetch;
-	assert.match((await read(askNotes(db, undefined, { question: 'x' }, undefined, off)))[0].error, /paused while a game/);
+	assert.match((await read(askNotes(db, { question: 'x' }, undefined, off)))[0].error, /paused while a game/);
 	assert.deepEqual((await findSections(db, ['photons', 'time constant'], 'physics')).map((h) => h.path), ['physics/rc.md']);
 	assert.deepEqual(await findSections(db, ['', '???']), []);
 	db.close();

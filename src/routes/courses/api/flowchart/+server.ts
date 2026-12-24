@@ -4,7 +4,7 @@ import { buildFlowchartAsync } from '../../../../lib/courses/engine.ts';
 import { tryProxyToUmflow } from '../../../../lib/courses/proxy.ts';
 import type { FlowchartRequest } from '../../../../lib/courses/types.ts';
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	let body: FlowchartRequest;
 	try {
 		body = (await request.json()) as FlowchartRequest;
@@ -12,7 +12,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return json({ detail: 'Invalid JSON request body' }, { status: 400 });
 	}
 
-	const proxied = await tryProxyToUmflow(platform, '/api/flowchart', {
+	const proxied = await tryProxyToUmflow('/api/flowchart', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body)

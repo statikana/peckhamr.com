@@ -8,8 +8,8 @@ export const OPTIONS: RequestHandler = async () => {
 	return new Response(null, { status: 204, headers: CORS_HEADERS });
 };
 
-export const GET: RequestHandler = async ({ platform }) => {
-	const db = getD1(platform);
+export const GET: RequestHandler = async () => {
+	const db = getD1();
 	let dbOk = false;
 	if (db) {
 		try {

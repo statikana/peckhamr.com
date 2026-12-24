@@ -16,20 +16,18 @@ import {
 	upsertOAuthIdentity
 } from './auth.ts';
 import { buildOAuthCallbackUri, handleOAuthCallback, handleOAuthLogin } from './oauth.ts';
-import { createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
+import { replaceServices } from './services.ts';
+import { openSqlite, type SqliteDatabase } from './sqlite.ts';
 
 describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens)', () => {
-	let db: SqliteD1Database;
-	let platform: App.Platform;
+	let db: SqliteDatabase;
 
 	beforeEach(async () => {
-		db = createSqliteD1(':memory:', { migrate: ['auth'] });
-		platform = {
-			env: {
-				AUTH_DB: db,
-				NOTES_SYNC_KEY: 'test_master_sync_key_123456'
-			} as unknown as Env
-		} as App.Platform;
+		db = openSqlite(':memory:', { migrate: ['auth'] });
+		replaceServices({
+			auth: db,
+			env: { NOTES_SYNC_KEY: 'test_master_sync_key_123456', GOOGLE_CLIENT_ID: 'gid_test', GITHUB_CLIENT_ID: 'ghid_test' }
+		});
 		await ensureOwnerSeed(db);
 	});
 
@@ -88,7 +86,7 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		const req = new Request('https://peckhamr.com/cosmo/api', {
 			headers: { Cookie: `peckhamr_session=${friend.token}` }
 		});
-		const guard = await requireOwner(req, platform);
+		const guard = await requireOwner(req);
 		assert.equal(guard.ok, false);
 		if (!guard.ok) {
 			assert.equal(guard.response.status, 403);
@@ -123,7 +121,7 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 			const req = new Request('https://peckhamr.com/cosmo/api', {
 				headers: { Cookie: `peckhamr_session=${claimed.token}` }
 			});
-			const auth = await resolveAuth(req, platform);
+			const auth = await resolveAuth(req);
 			assert.equal(auth?.isOwner, true);
 			assert.equal(auth?.user.id, OWNER_USER_ID);
 		}
@@ -138,7 +136,7 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		const masterReq = new Request('https://peckhamr.com/notes/api', {
 			headers: { 'X-Notes-Sync-Key': 'test_master_sync_key_123456' }
 		});
-		const masterAuth = await resolveAuth(masterReq, platform);
+		const masterAuth = await resolveAuth(masterReq);
 		assert.equal(masterAuth?.isOwner, true);
 		assert.equal(masterAuth?.authMethod, 'master_key');
 
@@ -149,13 +147,13 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		const apiReq = new Request('https://peckhamr.com/cosmo/api', {
 			headers: { 'X-Auth-Key': tok.token }
 		});
-		const apiAuth = await resolveAuth(apiReq, platform);
+		const apiAuth = await resolveAuth(apiReq);
 		assert.equal(apiAuth?.isOwner, true);
 		assert.equal(apiAuth?.authMethod, 'api_token');
 
 		// Revoked token rejected
 		await revokeApiToken(db, OWNER_USER_ID, tok.id);
-		const revokedAuth = await resolveAuth(apiReq, platform);
+		const revokedAuth = await resolveAuth(apiReq);
 		assert.equal(revokedAuth, null);
 	});
 
@@ -171,22 +169,22 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		];
 		for (const headers of asks) {
 			const req = new Request('https://peckhamr.com/cosmo/api', { headers: headers(runner.token) });
-			assert.equal(await resolveAuth(req, platform), null);
-			const guard = await requireOwner(req, platform);
+			assert.equal(await resolveAuth(req), null);
+			const guard = await requireOwner(req);
 			assert.equal(guard.ok ? 200 : guard.response.status, 401);
 		}
 		const bearer = (t: string) => new Request('https://peckhamr.com/cosmo/api', { headers: { Authorization: `Bearer ${t}` } });
-		assert.equal(await isRunner(bearer(runner.token), platform), true);
-		assert.equal(await isRunner(bearer(full.token), platform), false);
-		assert.equal(await isRunner(bearer('pk_made_up'), platform), false);
-		assert.equal(await isRunner(new Request('https://peckhamr.com/'), platform), false);
+		assert.equal(await isRunner(bearer(runner.token)), true);
+		assert.equal(await isRunner(bearer(full.token)), false);
+		assert.equal(await isRunner(bearer('pk_made_up')), false);
+		assert.equal(await isRunner(new Request('https://peckhamr.com/')), false);
 
 		await assert.rejects(createApiToken(db, OWNER_USER_ID, 'x', 'notes'), /scope/, 'no scope that would only look limited');
 		await db.prepare("UPDATE api_tokens SET scopes = 'notes' WHERE id = ?").bind(full.id).run();
-		assert.equal(await resolveAuth(bearer(full.token), platform), null, 'an unknown scope opens nothing');
+		assert.equal(await resolveAuth(bearer(full.token)), null, 'an unknown scope opens nothing');
 
 		await revokeApiToken(db, OWNER_USER_ID, runner.id);
-		assert.equal(await isRunner(bearer(runner.token), platform), false);
+		assert.equal(await isRunner(bearer(runner.token)), false);
 	});
 
 	it('generates clean path-based /api/auth/callback/<provider> OAuth redirect URIs', () => {
@@ -199,36 +197,25 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 			'https://peckhamr.com/api/auth/callback/github'
 		);
 
-		const oauthPlatform = {
-			env: {
-				GOOGLE_CLIENT_ID: 'gid_test',
-				GITHUB_CLIENT_ID: 'ghid_test'
-			} as unknown as Env
-		} as App.Platform;
-
 		const gUrl = new URL('https://peckhamr.com/api/auth?action=login&provider=google&next=/cosmo');
-		const gRes = handleOAuthLogin(gUrl, new Request(gUrl), oauthPlatform, '/cosmo');
+		const gRes = handleOAuthLogin(gUrl, new Request(gUrl),'/cosmo');
 		assert.equal(gRes.status, 302);
 		const gLoc = new URL(gRes.headers.get('Location') || '');
 		assert.equal(gLoc.searchParams.get('redirect_uri'), 'https://peckhamr.com/api/auth/callback/google');
 		assert.equal(gLoc.searchParams.get('prompt'), 'select_account');
 
 		const ghUrl = new URL('https://peckhamr.com/api/auth?action=login&provider=github&next=/notes');
-		const ghRes = handleOAuthLogin(ghUrl, new Request(ghUrl), oauthPlatform, '/cosmo');
+		const ghRes = handleOAuthLogin(ghUrl, new Request(ghUrl),'/cosmo');
 		assert.equal(ghRes.status, 302);
 		const ghLoc = new URL(ghRes.headers.get('Location') || '');
 		assert.equal(ghLoc.searchParams.get('redirect_uri'), 'https://peckhamr.com/api/auth/callback/github');
 	});
 
 	describe('OAuth callback failures', () => {
-		const cbPlatform = {
-			env: { GOOGLE_CLIENT_ID: 'gid_test', GITHUB_CLIENT_ID: 'ghid_test' } as unknown as Env
-		} as App.Platform;
-
 		function callback(query: string, cookie = ''): Promise<Response> {
 			const url = new URL(`https://peckhamr.com/api/auth/callback/github?${query}`);
 			const req = new Request(url, { headers: cookie ? { cookie } : {} });
-			return handleOAuthCallback(url, req, cbPlatform, { provider: 'github', defaultNext: '/cosmo' });
+			return handleOAuthCallback(url, req,{ provider: 'github', defaultNext: '/cosmo' });
 		}
 
 		function failure(res: Response) {
@@ -270,7 +257,7 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 					email: 'owner@example.com'
 				})
 			});
-			return (POST as unknown as (e: unknown) => Promise<Response>)({ request, url, platform });
+			return (POST as unknown as (e: unknown) => Promise<Response>)({ request, url });
 		};
 
 		const prod = await devLogin('https://peckhamr.com');

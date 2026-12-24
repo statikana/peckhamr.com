@@ -27,7 +27,7 @@ export function cleanRunnerName(raw: unknown): string {
 }
 
 /** Jobs stuck in 'running' (runner crashed or lost the network) go back to the queue, or fail. */
-export async function requeueStale(db: D1Database, now: number): Promise<number> {
+export async function requeueStale(db: Database, now: number): Promise<number> {
 	let changed = 0;
 	for (const [type, limits] of Object.entries(RUNNER_TYPES)) {
 		// Reports move updated_at; TeX jobs are too short to send any.
@@ -63,7 +63,7 @@ type Lane = 'tex' | 'studio';
 const laneOf = (type: string): Lane => (type === 'tex' ? 'tex' : 'studio');
 const SEEN_KEY: Record<Lane, string> = { tex: 'runner_last_seen', studio: 'runner_studio_seen' };
 
-async function seen(db: D1Database, runner: string, lane: Lane, now: number) {
+async function seen(db: Database, runner: string, lane: Lane, now: number) {
 	// The runner asks every few seconds; runnerOnline() allows 60 s, so a write every 20 s is enough.
 	// The WHERE makes the upsert a no-op (no row written) when the last check-in is recent.
 	await db
@@ -76,13 +76,13 @@ async function seen(db: D1Database, runner: string, lane: Lane, now: number) {
 		.run();
 }
 
-export async function runnerOnline(db: D1Database, lane: Lane, now: number): Promise<boolean> {
+export async function runnerOnline(db: Database, lane: Lane, now: number): Promise<boolean> {
 	const row = await db.prepare('SELECT updated_at FROM device_state WHERE key = ?').bind(SEEN_KEY[lane]).first<{ updated_at: number }>();
 	return now - Number(row?.updated_at || 0) < 60_000;
 }
 
 /** A running job's news. False: it was cancelled, or another runner has it now. */
-export async function reportProgress(db: D1Database, id: string, runner: string, pct: number, what: string, now: number): Promise<boolean> {
+export async function reportProgress(db: Database, id: string, runner: string, pct: number, what: string, now: number): Promise<boolean> {
 	const summary = JSON.stringify({ progress_pct: Math.max(0, Math.min(99, Math.round(pct) || 0)), progress_what: what.slice(0, 120) });
 	const res = await db
 		.prepare("UPDATE studio_jobs SET summary_json = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claimed_by = ?")
@@ -94,7 +94,7 @@ export async function reportProgress(db: D1Database, id: string, runner: string,
 }
 
 /** Stop a job, waiting or running. The runner hears of it at its next report. */
-export async function cancelJob(db: D1Database, id: string, now: number): Promise<boolean> {
+export async function cancelJob(db: Database, id: string, now: number): Promise<boolean> {
 	const res = await db
 		.prepare("UPDATE studio_jobs SET status = 'error', summary_json = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'running')")
 		.bind(JSON.stringify({ error: 'Cancelled' }), now, id)
@@ -102,7 +102,7 @@ export async function cancelJob(db: D1Database, id: string, now: number): Promis
 	return !!res.meta.changes;
 }
 
-export async function claimJob(db: D1Database, runner: string, types: string[], now: number): Promise<Claimed | null> {
+export async function claimJob(db: Database, runner: string, types: string[], now: number): Promise<Claimed | null> {
 	const known = types.filter((t) => t in RUNNER_TYPES);
 	if (!known.length) return null;
 	await requeueStale(db, now);
@@ -131,7 +131,7 @@ export async function claimJob(db: D1Database, runner: string, types: string[], 
 	return null;
 }
 
-async function claimedJob(db: D1Database, id: string, runner: string) {
+async function claimedJob(db: Database, id: string, runner: string) {
 	const job = await db
 		.prepare("SELECT * FROM studio_jobs WHERE id = ? AND status = 'running' AND claimed_by = ?")
 		.bind(id, runner)
@@ -143,7 +143,7 @@ async function claimedJob(db: D1Database, id: string, runner: string) {
 const outKeyOf = (id: string) => `studio-jobs/${id}/out`;
 
 /** Step 1: the runner uploads the output file. Replaces any earlier upload for the job. */
-export async function storeOutput(db: D1Database, bucket: R2Bucket, id: string, runner: string, body: ReadableStream | ArrayBuffer, size: number, mime: string) {
+export async function storeOutput(db: Database, bucket: FileStore, id: string, runner: string, body: ReadableStream | ArrayBuffer, size: number, mime: string) {
 	const job = await claimedJob(db, id, runner);
 	const limits = RUNNER_TYPES[job.op];
 	if (!(size > 0)) throw new Error('Output is empty');
@@ -158,8 +158,8 @@ export async function storeOutput(db: D1Database, bucket: R2Bucket, id: string, 
 
 /** Step 2: the runner finishes the job; the uploaded output is attached and saved if asked. */
 export async function completeJob(
-	db: D1Database,
-	bucket: R2Bucket,
+	db: Database,
+	bucket: FileStore,
 	id: string,
 	runner: string,
 	output: { name: string; mime: string },
@@ -182,7 +182,7 @@ export async function completeJob(
 	return saveJobResult(db, bucket, id, { key: outKey, size: obj.size, name: output.name, mime: output.mime }, now);
 }
 
-export async function failJob(db: D1Database, id: string, runner: string, error: string, log: string, now: number) {
+export async function failJob(db: Database, id: string, runner: string, error: string, log: string, now: number) {
 	await claimedJob(db, id, runner);
 	await db
 		.prepare("UPDATE studio_jobs SET status = 'error', summary_json = ?, updated_at = ? WHERE id = ?")

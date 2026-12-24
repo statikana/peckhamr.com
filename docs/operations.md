@@ -85,7 +85,7 @@ On the rig:
 | `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
 | `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `notes.sqlite` is an index of it and can be rebuilt |
 | `/var/lib/peckhamr/db/{auth,drive,notes,magic}.sqlite` | NVMe | The four databases |
-| `/var/lib/peckhamr/files/` | The same hard disk | Note images, Studio jobs, uploads in progress, database dumps. Stored under hashed names: read them with `scripts/fs-bucket-get.mjs` |
+| `/var/lib/peckhamr/files/` | The same hard disk | Note images, Studio jobs, uploads in progress, database dumps. Stored under hashed names: read them with `scripts/file-store-get.mjs` |
 
 The mounts are declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without them, so a missing disk can't look like an empty drive.
 
@@ -113,8 +113,8 @@ To restore a database, on the laptop:
 
 ```bash
 cd ~/statikana/peckhamr.com
-node scripts/fs-bucket-get.mjs ~/backups/peckhamr/files          # list the dumps
-node scripts/fs-bucket-get.mjs ~/backups/peckhamr/files _backups/d1/<date>/peckhamr_drive.sql.gz drive.sql.gz
+node scripts/file-store-get.mjs ~/backups/peckhamr/files          # list the dumps
+node scripts/file-store-get.mjs ~/backups/peckhamr/files _backups/d1/<date>/peckhamr_drive.sql.gz drive.sql.gz
 gunzip drive.sql.gz && nix run nixpkgs#sqlite -- drive.sqlite < drive.sql
 scp drive.sqlite root@rig:/tmp/
 ```

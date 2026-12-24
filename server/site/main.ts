@@ -26,7 +26,8 @@ import type { Duplex } from 'node:stream';
 import { checkAlerts } from '../../src/lib/server/alerts.ts';
 import { runMaintenance } from '../../src/lib/server/maintenance.ts';
 import { playerOf } from '../../src/lib/server/players.ts';
-import { cosmoRoot, dataDir, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
+import { cosmoRoot, dataDir, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
+import { services } from '../../src/lib/server/services.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
@@ -49,14 +50,7 @@ function scheduleMaintenance() {
 	if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
 	setTimeout(async () => {
 		try {
-			const steps = await runMaintenance({
-				AUTH_DB: getDb('auth'),
-				DRIVE_DB: getDb('drive'),
-				NOTES_DB: getDb('notes'),
-				MAGIC_DB: getDb('magic'),
-				DRIVE_BUCKET: getBucket(),
-				COSMO_TREE: getTree()
-			} as Parameters<typeof runMaintenance>[0]);
+			const steps = await runMaintenance(services());
 			log(`maintenance: ${JSON.stringify(steps)}`);
 		} catch (err) {
 			console.error('[peckhamr] maintenance failed:', err);
@@ -68,14 +62,13 @@ scheduleMaintenance();
 
 // Tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
 if (process.env.RIG_ALERTS === '1') {
-	const platform = { env: { DRIVE_DB: getDb('drive'), DRIVE_BUCKET: getBucket() } } as unknown as App.Platform;
 	let busy = false;
 	setInterval(async () => {
 		if (busy) return;
 		busy = true;
 		try {
 			const now = Date.now();
-			const { messages, sent } = await checkAlerts(getDb('drive'), await readRig(now), await readMaintenance(platform), now);
+			const { messages, sent } = await checkAlerts(getDb('drive'), await readRig(now), await readMaintenance(), now);
 			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
 		} catch (err) {
 			console.error('[peckhamr] alert check failed:', err);
@@ -96,7 +89,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 // Magic runs beside the site. Without MAGIC_URL (local dev, usually) /magic isn't there.
 const magic = process.env.MAGIC_URL
-	? magicProxy(process.env.MAGIC_URL, process.env.MAGIC_PROXY_SECRET || '', (req) => playerOf(req, { env: { AUTH_DB: getDb('auth') } } as unknown as App.Platform))
+	? magicProxy(process.env.MAGIC_URL, process.env.MAGIC_PROXY_SECRET || '', playerOf)
 	: null;
 
 /**

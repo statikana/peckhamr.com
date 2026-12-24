@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { COSMO_KEY, numbered, type CosmoTree } from './node/cosmoTree.ts';
 import type { ZipItem } from './node/zipStream.ts';
 
-export async function* cosmoZip(db: D1Database, tree: CosmoTree, ids: string[]): AsyncGenerator<ZipItem> {
+export async function* cosmoZip(db: Database, tree: CosmoTree, ids: string[]): AsyncGenerator<ZipItem> {
 	const used = new Set<string>();
 	async function* add(full: string, name: string): AsyncGenerator<ZipItem> {
 		const st = await lstat(full).catch(() => null);

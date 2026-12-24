@@ -6,7 +6,7 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
 import { servedType } from '../cosmo/rig/fileTypes.ts';
 import { ownerSignInTime, resolveAuth } from './auth.ts';
-import { getAuthDb } from './cf.ts';
+import { services } from './services.ts';
 
 export const OUTSIDE_MS = 12 * 3600 * 1000;
 
@@ -40,10 +40,10 @@ export interface RigAccess {
  *
  * API tokens never count, though they act as the owner elsewhere: the TeX runner has one.
  */
-export async function rigAccess(request: Request, platform: App.Platform | undefined, now = Date.now()): Promise<RigAccess> {
+export async function rigAccess(request: Request, now = Date.now()): Promise<RigAccess> {
 	const via = viaOf(request);
-	const db = getAuthDb(platform);
-	const auth = await resolveAuth(request, platform);
+	const db = services().auth;
+	const auth = await resolveAuth(request);
 	const isOwner = !!auth?.isOwner && auth.authMethod !== 'api_token';
 	// Only the owner learns whether the switch is on and where the Tailscale address is.
 	const out: RigAccess = { allowed: false, via, needs: auth ? 'owner' : 'sign-in', openUntil: 0, tailnetUrl: '' };
@@ -67,19 +67,19 @@ const REFUSED: Record<RigAccess['needs'], [string, number]> = {
 };
 
 /** null when allowed, otherwise the answer to send. */
-export async function requireRigAccess(request: Request, platform: App.Platform | undefined): Promise<Response | null> {
-	const access = await rigAccess(request, platform);
+export async function requireRigAccess(request: Request): Promise<Response | null> {
+	const access = await rigAccess(request);
 	if (access.allowed) return null;
 	const [error, status] = REFUSED[access.needs];
 	return plain({ ok: false, error, needs: access.needs }, status);
 }
 
 /** Turning outside access on takes a Tailscale device; turning it off works from anywhere the owner is signed in. */
-export async function setOutsideAccess(request: Request, platform: App.Platform | undefined, on: boolean, now = Date.now()): Promise<Response> {
-	const access = await rigAccess(request, platform, now);
+export async function setOutsideAccess(request: Request, on: boolean, now = Date.now()): Promise<Response> {
+	const access = await rigAccess(request, now);
 	if (access.needs === 'sign-in' || access.needs === 'owner') return plain({ ok: false, error: REFUSED[access.needs][0] }, REFUSED[access.needs][1]);
 	if (on && access.via !== 'tailnet') return plain({ ok: false, error: 'Outside access can only be turned on from a Tailscale device' }, 403);
-	const db = getAuthDb(platform);
+	const db = services().auth;
 	if (!db) return plain({ ok: false, error: 'Sign-in storage isn’t available' }, 500);
 	const until = on ? now + OUTSIDE_MS : 0;
 	await db

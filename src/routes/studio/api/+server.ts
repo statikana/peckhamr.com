@@ -12,10 +12,11 @@
  */
 import type { RequestHandler } from '@sveltejs/kit';
 import { resolveAuth } from '../../../lib/server/auth.ts';
-import { getCosmoTree, getDriveBucket, getDriveDb, getEnvVar, jsonResponse } from '../../../lib/server/cf.ts';
+import { jsonResponse } from '../../../lib/server/http.ts';
+import { env, services } from '../../../lib/server/services.ts';
 import { KeyError, assertOpen, getKey, mimeFor, type KeyRow } from '../../../lib/server/driveKeys.ts';
 import { COSMO_KEY } from '../../../lib/server/node/cosmoTree.ts';
-import { streamR2File } from '../../../lib/server/r2Stream.ts';
+import { streamFile } from '../../../lib/server/streamFile.ts';
 import { cancelJob, runnerOnline } from '../../../lib/server/runnerQueue.ts';
 import {
 	MEDIA_OPS,
@@ -48,7 +49,7 @@ interface Caller {
 }
 
 /** The owner (session or API token), or an open access key with the Studio permission. */
-async function caller(request: Request, url: URL, platform: App.Platform | undefined, db: D1Database, now: number): Promise<Caller> {
+async function caller(request: Request, url: URL, db: Database, now: number): Promise<Caller> {
 	const token = (url.searchParams.get('key') || request.headers.get('x-key') || '').trim();
 	if (token) {
 		const key = await getKey(db, token);
@@ -56,20 +57,20 @@ async function caller(request: Request, url: URL, platform: App.Platform | undef
 		assertOpen(key, now);
 		return { ownerId: key.owner_id, key, maxBytes: key.max_file_bytes };
 	}
-	const auth = await resolveAuth(request, platform).catch(() => null);
+	const auth = await resolveAuth(request).catch(() => null);
 	if (!auth?.isOwner) throw new KeyError('Sign in, send an API token (Authorization: Bearer pk_…), or add ?key=', 401);
 	return { ownerId: auth.user.id, key: null, maxBytes: OWNER_MAX_BYTES };
 }
 
-const isOnline = (db: D1Database, op: string, now: number) => runnerOnline(db, op === 'tex' ? 'tex' : 'studio', now);
+const isOnline = (db: Database, op: string, now: number) => runnerOnline(db, op === 'tex' ? 'tex' : 'studio', now);
 
-export const GET: RequestHandler = async ({ url, request, platform }) => {
+export const GET: RequestHandler = async ({ url, request }) => {
 	try {
-		const db = getDriveDb(platform);
-		const bucket = getDriveBucket(platform);
+		const db = services().drive;
+		const bucket = services().files;
 		if (!db || !bucket) throw new KeyError('Storage not available', 500);
 		const now = Date.now();
-		const who = await caller(request, url, platform, db, now);
+		const who = await caller(request, url, db, now);
 		const keyParam = who.key ? `&key=${who.key.token}` : '';
 		const base = `${url.origin}/studio/api`;
 		const jobId = (url.searchParams.get('job') || '').trim();
@@ -103,7 +104,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		const job = await getJob(db, jobId, who.ownerId, who.key);
 		if (url.searchParams.get('download') === '1') {
 			if (job.status !== 'converted' || !job.output_r2_key) throw new KeyError('Not ready yet', 409);
-			return await streamR2File(bucket, job.output_r2_key, job.output_filename || `converted_${job.filename}`, job.output_mime, request, true);
+			return await streamFile(bucket, job.output_r2_key, job.output_filename || `converted_${job.filename}`, job.output_mime, request, true);
 		}
 		const online = await isOnline(db, job.op, now);
 		return jsonResponse({ ok: true, job: jobView(job, base, keyParam), rig_online: online }, 200, NO_STORE);
@@ -112,20 +113,20 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	}
 };
 
-export const POST: RequestHandler = async ({ url, request, platform }) => {
+export const POST: RequestHandler = async ({ url, request }) => {
 	try {
-		const db = getDriveDb(platform);
-		const bucket = getDriveBucket(platform);
+		const db = services().drive;
+		const bucket = services().files;
 		if (!db || !bucket) throw new KeyError('Storage not available', 500);
 		const now = Date.now();
-		const who = await caller(request, url, platform, db, now);
+		const who = await caller(request, url, db, now);
 
 		// A file that's in Cosmo already, instead of a body.
 		const fileId = (url.searchParams.get('file') || '').trim();
 		let inCosmo: { name: string; mime_type: string; path: string } | null = null;
 		if (fileId) {
 			if (who.key) throw new KeyError('Links can’t use files by id. Send the file itself', 403);
-			const tree = getCosmoTree(platform);
+			const tree = services().cosmo;
 			const row = await db.prepare('SELECT name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(fileId, who.ownerId).first<{ name: string; mime_type: string; r2_key: string }>();
 			if (!tree || !row?.r2_key.startsWith(COSMO_KEY)) throw new KeyError('That file isn’t in Cosmo', 404);
 			inCosmo = { name: row.name, mime_type: row.mime_type, path: tree.abs(row.r2_key.slice(COSMO_KEY.length)) };
@@ -161,7 +162,7 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 		const body = inCosmo ? { path: inCosmo.path } : await request.arrayBuffer();
 		if (body instanceof ArrayBuffer && body.byteLength !== length) throw new KeyError('Body length didn’t match Content-Length', 400);
 		// Either name works (production has it as RIG_RUNNER_SECRET).
-		const runnerSecret = getEnvVar(platform, 'RUNNER_SECRET') || getEnvVar(platform, 'RIG_RUNNER_SECRET');
+		const runnerSecret = env('RUNNER_SECRET') || env('RIG_RUNNER_SECRET');
 		const id = await queueJob(db, bucket, { ownerId: who.ownerId, key: who.key, op, name, mime, options, saveFolderId, runnerSecret, cosmoFileId: inCosmo ? fileId : undefined }, body, now);
 		const keyParam = who.key ? `&key=${who.key.token}` : '';
 		const online = await isOnline(db, op, now);
@@ -184,12 +185,11 @@ export const POST: RequestHandler = async ({ url, request, platform }) => {
 /** `curl -T file URL` sends a PUT: same as POST. */
 export const PUT: RequestHandler = (event) => POST(event);
 
-export const DELETE: RequestHandler = async ({ url, request, platform }) => {
+export const DELETE: RequestHandler = async ({ url, request }) => {
 	try {
-		const db = getDriveDb(platform);
-		if (!db) throw new KeyError('Storage not available', 500);
+		const db = services().drive;
 		const now = Date.now();
-		const who = await caller(request, url, platform, db, now);
+		const who = await caller(request, url, db, now);
 		const job = await getJob(db, (url.searchParams.get('job') || '').trim(), who.ownerId, who.key);
 		return jsonResponse({ ok: true, cancelled: await cancelJob(db, job.id, now) }, 200, NO_STORE);
 	} catch (err) {

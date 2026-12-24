@@ -3,20 +3,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { STALE_PENDING_MS, UPLOAD_PART_BYTES, abortUpload, getKey, releaseAllStale, uploadPart, type MultipartBucket } from './driveKeys.ts';
-import { FsBucket } from './node/fsBucket.ts';
+import { STALE_PENDING_MS, UPLOAD_PART_BYTES, abortUpload, getKey, releaseAllStale, uploadPart, type PartStore } from './driveKeys.ts';
+import { FileStore } from './node/fileStore.ts';
 import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from './ownerUploads.ts';
-import { createSqliteD1 } from './sqliteD1.ts';
+import { openSqlite } from './sqlite.ts';
 
 const NOW = 1_800_000_000_000;
 const SIZE = UPLOAD_PART_BYTES + 5;
 
 async function setup(t: { after(fn: () => void): void }) {
 	const root = mkdtempSync(join(tmpdir(), 'owner-uploads-'));
-	const db = createSqliteD1(':memory:', { migrate: ['drive'] });
-	const bucket = new FsBucket(root);
+	const db = openSqlite(':memory:', { migrate: ['drive'] });
+	const bucket = new FileStore(root);
 	t.after(() => (bucket.close(), db.close(), rmSync(root, { recursive: true, force: true })));
-	const mp = bucket as unknown as MultipartBucket;
+	const mp = bucket as unknown as PartStore;
 	const send = async (id: string) => [
 		await uploadPart(db, mp, OWNER_UPLOAD, id, 2, 5, new Uint8Array([1, 2, 3, 4, 5]).buffer),
 		await uploadPart(db, mp, OWNER_UPLOAD, id, 1, UPLOAD_PART_BYTES, new ArrayBuffer(UPLOAD_PART_BYTES))
@@ -52,7 +52,7 @@ test('wrong sizes, missing parts and strangers are refused; cancelled and stale 
 	const { root, db, mp, pending } = await setup(t);
 	await assert.rejects(startOwnerUpload(db, mp, 'me', { name: 'a', mime: '', size: 0 }, NOW), /Empty/);
 	await assert.rejects(startOwnerUpload(db, mp, 'me', { name: 'a', mime: '', size: 1e15 }, NOW), /too big/);
-	await assert.rejects(startOwnerUpload(db, { ...mp, createMultipartUpload: mp.createMultipartUpload, capacity: async () => ({ total: 1e12, free: 5e10 }) } as MultipartBucket, 'me', { name: 'a', mime: '', size: SIZE }, NOW), /disk is full/);
+	await assert.rejects(startOwnerUpload(db, { ...mp, createMultipartUpload: mp.createMultipartUpload, capacity: async () => ({ total: 1e12, free: 5e10 }) } as PartStore, 'me', { name: 'a', mime: '', size: SIZE }, NOW), /disk is full/);
 	const up = await startOwnerUpload(db, mp, 'me', { name: 'a', mime: '', size: SIZE }, NOW);
 	await assert.rejects(uploadPart(db, mp, OWNER_UPLOAD, up.file_id, 1, 10, new ArrayBuffer(10)), /must be/);
 	await assert.rejects(completeOwnerUpload(db, mp, 'me', up.file_id, '', [], NOW), /Expected 2/);

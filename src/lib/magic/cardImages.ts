@@ -175,7 +175,7 @@ async function fetchToken(l: Lookup, now: number, out: Map<string, CardImages>):
 	}
 }
 
-async function readD1(db: D1Database, keys: string[], out: Map<string, CardImages>): Promise<void> {
+async function readD1(db: Database, keys: string[], out: Map<string, CardImages>): Promise<void> {
 	for (let i = 0; i < keys.length; i += 50) {
 		const chunk = keys.slice(i, i + 50);
 		const rows = await db
@@ -190,7 +190,7 @@ async function readD1(db: D1Database, keys: string[], out: Map<string, CardImage
 	}
 }
 
-async function writeD1(db: D1Database, entries: Array<[string, CardImages]>): Promise<void> {
+async function writeD1(db: Database, entries: Array<[string, CardImages]>): Promise<void> {
 	if (entries.length === 0) return;
 	await db.batch(
 		entries.map(([key, img]) =>
@@ -213,7 +213,7 @@ function usable(img: CardImages | undefined, now: number): img is CardImages {
  * results across isolates; without it only the in-memory cache is used.
  */
 export async function resolveScryfallImageLinks(
-	db: D1Database | undefined,
+	db: Database | undefined,
 	root: unknown,
 	now = Date.now()
 ): Promise<void> {

@@ -1,6 +1,6 @@
 /**
  * Web Push (RFC 8030) with VAPID (RFC 8292) and aes128gcm payload encryption (RFC 8291),
- * using only WebCrypto so it runs on Workers and Node alike.
+ * using only WebCrypto so it needs no package.
  *
  * The VAPID key pair is generated on first use and kept in app_keys (DRIVE_DB) (no secret to set up,
  * and it moves with the database if the site is self-hosted).
@@ -49,7 +49,7 @@ export async function generateVapidKeys(): Promise<VapidKeys> {
 	return { publicKey: b64url(raw), privateJwk: { kty: jwk.kty, crv: jwk.crv, d: jwk.d, x: jwk.x, y: jwk.y } };
 }
 
-export async function getVapidKeys(db: D1Database, now = Date.now()): Promise<VapidKeys> {
+export async function getVapidKeys(db: Database, now = Date.now()): Promise<VapidKeys> {
 	const row = await db.prepare('SELECT value FROM app_keys WHERE name = ?').bind(VAPID_KEY_NAME).first<{ value: string }>();
 	if (row) return JSON.parse(row.value) as VapidKeys;
 	const keys = await generateVapidKeys();
@@ -146,7 +146,7 @@ export async function sendPush(sub: PushSubscriptionRow, msg: PushMessage, keys:
 }
 
 /** Sends to every device the owner turned notifications on for; forgets devices that are gone. */
-export async function notifyOwner(db: D1Database, ownerId: string, msg: PushMessage, fetcher: Fetcher = fetch, now = Date.now()) {
+export async function notifyOwner(db: Database, ownerId: string, msg: PushMessage, fetcher: Fetcher = fetch, now = Date.now()) {
 	const subs = await db.prepare('SELECT endpoint, owner_id, p256dh, auth FROM push_subscriptions WHERE owner_id = ?').bind(ownerId).all<PushSubscriptionRow>();
 	const rows = subs.results || [];
 	if (!rows.length) return { sent: 0, removed: 0 };
@@ -172,7 +172,7 @@ export async function notifyOwner(db: D1Database, ownerId: string, msg: PushMess
 	return { sent, removed };
 }
 
-/** Only real push services: stops the endpoint field being used to make the Worker call arbitrary URLs. */
+/** Only real push services: stops the endpoint field being used to make the site call arbitrary URLs. */
 export function isPushEndpoint(endpoint: string): boolean {
 	try {
 		const u = new URL(endpoint);
@@ -189,7 +189,7 @@ export function isPushEndpoint(endpoint: string): boolean {
 }
 
 export async function savePushSubscription(
-	db: D1Database,
+	db: Database,
 	ownerId: string,
 	sub: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } },
 	deviceLabel: string,
@@ -211,7 +211,7 @@ export async function savePushSubscription(
 }
 
 /** Builds the notification for a file that just arrived through an upload link. */
-export async function notifyUpload(db: D1Database, fileId: string, updated = false, fetcher: Fetcher = fetch, now = Date.now()) {
+export async function notifyUpload(db: Database, fileId: string, updated = false, fetcher: Fetcher = fetch, now = Date.now()) {
 	const f = await db
 		.prepare(
 			`SELECT f.owner_id, f.name, f.description, f.folder_id, COALESCE(d.name, '') AS folder_name

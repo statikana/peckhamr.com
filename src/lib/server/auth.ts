@@ -1,14 +1,6 @@
-import {
-	getAuthDb,
-	getEnvVar,
-	inferDeviceLabel,
-	jsonResponse,
-	parseCookies,
-	randomHex,
-	randomPairCode,
-	sha256Hex,
-	timingSafeEqualStr
-} from './cf.ts';
+import { randomHex, randomPairCode, sha256Hex, timingSafeEqualStr } from './crypto.ts';
+import { inferDeviceLabel, jsonResponse, parseCookies } from './http.ts';
+import { env, services } from './services.ts';
 import { OWNER_USER_ID } from './owner.ts';
 
 export { OWNER_USER_ID };
@@ -109,7 +101,7 @@ const authInitPromises = new WeakMap<object, Promise<void>>();
  * (INSERT OR IGNORE), once per isolate per database. Tables themselves are
  * defined in migrations/auth/ and applied when the server starts.
  */
-export async function ensureOwnerSeed(db: D1Database | undefined): Promise<void> {
+export async function ensureOwnerSeed(db: Database | undefined): Promise<void> {
 	if (!db || initializedAuthDbs.has(db)) return;
 	const existing = authInitPromises.get(db);
 	if (existing) {
@@ -121,7 +113,7 @@ export async function ensureOwnerSeed(db: D1Database | undefined): Promise<void>
 		const now = Date.now();
 
 		// Seed canonical owner account and initial linked Google/GitHub identities (idempotent)
-		const seedStmts: D1PreparedStatement[] = [
+		const seedStmts: Statement[] = [
 			db
 				.prepare(
 					`INSERT OR IGNORE INTO users
@@ -201,7 +193,7 @@ export function extractSessionToken(request: Request): string {
 	return '';
 }
 
-export async function getOwnerUser(db: D1Database | undefined): Promise<AuthUser> {
+export async function getOwnerUser(db: Database | undefined): Promise<AuthUser> {
 	const now = Date.now();
 	if (db) {
 		await ensureOwnerSeed(db);
@@ -229,7 +221,7 @@ export const FULL_SCOPES = 'drive,notes,device';
 export const RUNNER_SCOPE = 'runner';
 
 /** Runners use their token every few seconds; last_used_at is kept to the minute, to save writes. */
-function touchToken(db: D1Database, id: string, now: number) {
+function touchToken(db: Database, id: string, now: number) {
 	db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND last_used_at < ?')
 		.bind(now, id, now - 60_000)
 		.run()
@@ -240,8 +232,8 @@ function touchToken(db: D1Database, id: string, now: number) {
  * Is this the rig runner? Its token counts as nobody everywhere else (resolveAuth returns null), so
  * a route opens to it only by asking this. The job calls in runnerApi.ts are all it gets.
  */
-export async function isRunner(request: Request, platform: App.Platform | undefined): Promise<boolean> {
-	const db = getAuthDb(platform);
+export async function isRunner(request: Request): Promise<boolean> {
+	const db = services().auth;
 	const key = extractBearerOrHeaderKey(request);
 	if (!db || !key.startsWith('pk_')) return false;
 	const row = await db
@@ -253,11 +245,10 @@ export async function isRunner(request: Request, platform: App.Platform | undefi
 }
 
 export async function resolveAuth(
-	request: Request,
-	platform: App.Platform | undefined
+	request: Request
 ): Promise<AuthContext | null> {
-	const db = getAuthDb(platform);
-	const masterKey = getEnvVar(platform, 'NOTES_SYNC_KEY').trim();
+	const db = services().auth;
+	const masterKey = env('NOTES_SYNC_KEY').trim();
 	const headerKey = extractBearerOrHeaderKey(request);
 
 	// 1. Master sync / daemon key (NOTES_SYNC_KEY)
@@ -334,10 +325,9 @@ export async function resolveAuth(
 }
 
 export async function requireOwner(
-	request: Request,
-	platform: App.Platform | undefined
+	request: Request
 ): Promise<{ ok: true; auth: AuthContext } | { ok: false; response: Response }> {
-	const auth = await resolveAuth(request, platform);
+	const auth = await resolveAuth(request);
 	if (!auth) {
 		return {
 			ok: false,
@@ -360,7 +350,7 @@ export async function requireOwner(
 }
 
 export async function createSession(
-	db: D1Database,
+	db: Database,
 	userId: string,
 	deviceLabel = '',
 	userAgent = '',
@@ -384,14 +374,14 @@ export async function createSession(
 	return { token, expiresAt };
 }
 
-export async function deleteSession(db: D1Database | undefined, token: string): Promise<void> {
+export async function deleteSession(db: Database | undefined, token: string): Promise<void> {
 	if (!db || !token) return;
 	await ensureOwnerSeed(db);
 	await db.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
 }
 
 export async function upsertOAuthIdentity(
-	db: D1Database,
+	db: Database,
 	params: {
 		provider: 'google' | 'github';
 		providerId: string;
@@ -499,7 +489,7 @@ export async function upsertOAuthIdentity(
  * it began another way (pairing code, sync key) or with an account linked later: anyone holding an
  * old session could start one of those.
  */
-export async function ownerSignInTime(db: D1Database | undefined, sessionToken: string | undefined): Promise<number> {
+export async function ownerSignInTime(db: Database | undefined, sessionToken: string | undefined): Promise<number> {
 	if (!db || !sessionToken) return 0;
 	const row = await db
 		.prepare('SELECT signed_in_with, created_at FROM sessions WHERE token = ? AND user_id = ? AND expires_at > ?')
@@ -513,7 +503,7 @@ export async function ownerSignInTime(db: D1Database | undefined, sessionToken: 
 }
 
 export async function createGuestUserAndSession(
-	db: D1Database,
+	db: Database,
 	username: string,
 	userAgent = ''
 ): Promise<{ user: AuthUser; token: string; expiresAt: number }> {
@@ -550,7 +540,7 @@ export async function createGuestUserAndSession(
 // ---- 6-Digit / QR Device Pairing ----
 
 export async function startDevicePair(
-	db: D1Database,
+	db: Database,
 	deviceLabel: string
 ): Promise<{ code: string; pollSecret: string; expiresAt: number }> {
 	await ensureOwnerSeed(db);
@@ -575,7 +565,7 @@ export async function startDevicePair(
 }
 
 export async function approveDevicePair(
-	db: D1Database,
+	db: Database,
 	rawCode: string,
 	userId: string
 ): Promise<{ ok: true; deviceLabel: string } | { ok: false; error: string }> {
@@ -608,7 +598,7 @@ export async function approveDevicePair(
 }
 
 export async function pollDevicePair(
-	db: D1Database,
+	db: Database,
 	rawCode: string,
 	pollSecret: string
 ): Promise<
@@ -653,7 +643,7 @@ export async function pollDevicePair(
 
 // ---- Linked Accounts, Sessions & Device API Tokens Management ----
 
-export async function listUserIdentities(db: D1Database, userId: string): Promise<LinkedIdentityRow[]> {
+export async function listUserIdentities(db: Database, userId: string): Promise<LinkedIdentityRow[]> {
 	await ensureOwnerSeed(db);
 	const { results } = await db
 		.prepare(
@@ -666,7 +656,7 @@ export async function listUserIdentities(db: D1Database, userId: string): Promis
 }
 
 export async function addEmailAlias(
-	db: D1Database,
+	db: Database,
 	userId: string,
 	rawEmail: string,
 	label = ''
@@ -694,7 +684,7 @@ export async function addEmailAlias(
 }
 
 export async function removeUserIdentity(
-	db: D1Database,
+	db: Database,
 	userId: string,
 	provider: string,
 	providerId: string
@@ -712,7 +702,7 @@ export async function removeUserIdentity(
 }
 
 export async function listUserSessions(
-	db: D1Database,
+	db: Database,
 	userId: string,
 	currentToken?: string
 ): Promise<ActiveSessionRow[]> {
@@ -749,7 +739,7 @@ export async function listUserSessions(
 }
 
 export async function revokeSessionByHash(
-	db: D1Database,
+	db: Database,
 	userId: string,
 	idHash: string
 ): Promise<boolean> {
@@ -768,7 +758,7 @@ export async function revokeSessionByHash(
 	return false;
 }
 
-export async function listApiTokens(db: D1Database, userId: string): Promise<ApiTokenRow[]> {
+export async function listApiTokens(db: Database, userId: string): Promise<ApiTokenRow[]> {
 	await ensureOwnerSeed(db);
 	const { results } = await db
 		.prepare(
@@ -781,7 +771,7 @@ export async function listApiTokens(db: D1Database, userId: string): Promise<Api
 }
 
 export async function createApiToken(
-	db: D1Database,
+	db: Database,
 	userId: string,
 	name: string,
 	scopes: string = FULL_SCOPES
@@ -806,7 +796,7 @@ export async function createApiToken(
 	return { id, token, prefix, name: cleanName };
 }
 
-export async function revokeApiToken(db: D1Database, userId: string, id: string): Promise<void> {
+export async function revokeApiToken(db: Database, userId: string, id: string): Promise<void> {
 	await ensureOwnerSeed(db);
 	await db.prepare('DELETE FROM api_tokens WHERE id = ? AND user_id = ?').bind(id, userId).run();
 }

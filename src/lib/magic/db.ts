@@ -1,5 +1,5 @@
 import { resolveScryfallImageLinks } from './cardImages.ts';
-import { getEnvVar as getServerEnvVar, getMagicDb } from '../server/cf.ts';
+import { env, services } from '../server/services.ts';
 import { playerOf } from '../server/players.ts';
 import {
 	DEFAULT_LOBBY_RULES,
@@ -33,14 +33,14 @@ export function jsonResponse(
 	});
 }
 
-export function getD1(platform: App.Platform | undefined): D1Database | undefined {
-	return getMagicDb(platform);
+export function getD1(): Database | undefined {
+	return services().magic;
 }
 
 export const getAuthenticatedUser = playerOf;
 
-export function getEnvVar(platform: App.Platform | undefined, key: string): string {
-	return getServerEnvVar(platform, key);
+export function getEnvVar(key: string): string {
+	return env(key);
 }
 
 // In-memory fallback store if D1 is not bound in a bare Node/Vite test environment
@@ -85,11 +85,9 @@ function mapRowToDeck(row: Record<string, any>): MagicDeck {
 	};
 }
 
-export async function listUserDecks(
-	platform: App.Platform | undefined,
-	userId: string
+export async function listUserDecks(userId: string
 ): Promise<MagicDeck[]> {
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		const res = await db
 			.prepare('SELECT * FROM magic_decks WHERE user_id = ? ORDER BY updated_at DESC')
@@ -102,11 +100,9 @@ export async function listUserDecks(
 		.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function getDeckById(
-	platform: App.Platform | undefined,
-	deckId: string
+export async function getDeckById(deckId: string
 ): Promise<MagicDeck | null> {
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		const row = await db
 			.prepare('SELECT * FROM magic_decks WHERE id = ?')
@@ -117,11 +113,9 @@ export async function getDeckById(
 	return memoryStore.decks.get(deckId) || null;
 }
 
-export async function saveUserDeck(
-	platform: App.Platform | undefined,
-	deck: MagicDeck
+export async function saveUserDeck(deck: MagicDeck
 ): Promise<MagicDeck> {
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		await db
 			.prepare(
@@ -162,12 +156,10 @@ export async function saveUserDeck(
 	return deck;
 }
 
-export async function deleteUserDeck(
-	platform: App.Platform | undefined,
-	deckId: string,
+export async function deleteUserDeck(deckId: string,
 	userId: string
 ): Promise<boolean> {
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		await db
 			.prepare('DELETE FROM magic_decks WHERE id = ? AND user_id = ?')
@@ -225,12 +217,10 @@ function mapRowToLobby(row: Record<string, any>): MagicLobby {
 	};
 }
 
-export async function getLobbyByCode(
-	platform: App.Platform | undefined,
-	code: string
+export async function getLobbyByCode(code: string
 ): Promise<MagicLobby | null> {
 	const cleanCode = code.trim().toUpperCase();
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		const row = await db
 			.prepare('SELECT * FROM magic_lobbies WHERE code = ?')
@@ -241,12 +231,10 @@ export async function getLobbyByCode(
 	return memoryStore.lobbies.get(cleanCode) || null;
 }
 
-export async function deleteLobby(
-	platform: App.Platform | undefined,
-	code: string
+export async function deleteLobby(code: string
 ): Promise<void> {
 	const cleanCode = code.trim().toUpperCase();
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		await db.prepare('DELETE FROM magic_lobbies WHERE code = ?').bind(cleanCode).run();
 		await db.prepare('DELETE FROM magic_chat_messages WHERE lobby_code = ?').bind(cleanCode).run();
@@ -256,11 +244,9 @@ export async function deleteLobby(
 	}
 }
 
-export async function listUserActiveLobbies(
-	platform: App.Platform | undefined,
-	userId: string
+export async function listUserActiveLobbies(userId: string
 ): Promise<MagicLobby[]> {
-	const db = getD1(platform);
+	const db = getD1();
 	const staleThreshold = Date.now() - 60 * 60 * 1000;
 
 	const isLobbyAbandoned = (l: MagicLobby): boolean => {
@@ -278,7 +264,7 @@ export async function listUserActiveLobbies(
 		const valid: MagicLobby[] = [];
 		for (const l of all) {
 			if (isLobbyAbandoned(l)) {
-				await deleteLobby(platform, l.code);
+				await deleteLobby(l.code);
 				continue;
 			}
 			if (l.hostUserId === userId || l.seats.some((s) => s.userId === userId)) {
@@ -311,12 +297,10 @@ export interface SaveLobbyResult {
 	changes: number;
 }
 
-export async function saveLobby(
-	platform: App.Platform | undefined,
-	lobby: MagicLobby,
+export async function saveLobby(lobby: MagicLobby,
 	opts: SaveLobbyOptions = {}
 ): Promise<SaveLobbyResult> {
-	const db = getD1(platform);
+	const db = getD1();
 	await resolveScryfallImageLinks(db, lobby);
 	const resumeAt = lobby.botResumeAt ?? null;
 	if (db) {
@@ -370,11 +354,9 @@ export async function saveLobby(
 	return { lobby, saved: true, changes: 1 };
 }
 
-export async function addChatMessage(
-	platform: App.Platform | undefined,
-	msg: MagicChatMessage
+export async function addChatMessage(msg: MagicChatMessage
 ): Promise<MagicChatMessage> {
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		await db
 			.prepare(
@@ -402,12 +384,10 @@ export async function addChatMessage(
 	return msg;
 }
 
-export async function getLobbyChatMessages(
-	platform: App.Platform | undefined,
-	lobbyCode: string,
+export async function getLobbyChatMessages(lobbyCode: string,
 	limit = 80
 ): Promise<MagicChatMessage[]> {
-	const db = getD1(platform);
+	const db = getD1();
 	if (db) {
 		const res = await db
 			.prepare(

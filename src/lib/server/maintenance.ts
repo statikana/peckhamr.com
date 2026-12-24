@@ -13,7 +13,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
-import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type MultipartBucket } from './driveKeys.ts';
+import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type PartStore } from './driveKeys.ts';
 import type { CosmoTree } from './node/cosmoTree.ts';
 import { purgeOldJobs } from './studioApi.ts';
 
@@ -23,8 +23,8 @@ export const BACKUP_RETENTION_DAYS = 30;
 export const BACKUP_PREFIX = '_backups/d1/';
 export const LAST_RUN_KEY = '_backups/last-run.json';
 
-/** The slice of R2 the backups and the trash purge use. */
-export interface MaintenanceBucket extends MultipartBucket {
+/** What the backups and the trash purge need from the file store. */
+export interface MaintenanceStore extends PartStore {
 	put(key: string, value: ArrayBuffer | Uint8Array | string, options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
 	delete(keys: string | string[]): Promise<void>;
 	get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; customMetadata?: Record<string, string> } | null>;
@@ -36,13 +36,13 @@ export interface MaintenanceBucket extends MultipartBucket {
 	}>;
 }
 
-export interface MaintenanceEnv {
-	AUTH_DB?: D1Database;
-	DRIVE_DB?: D1Database;
-	NOTES_DB?: D1Database;
-	MAGIC_DB?: D1Database;
-	DRIVE_BUCKET?: unknown;
-	COSMO_TREE?: Pick<CosmoTree, 'sync' | 'change' | 'forgetMissing'>;
+export interface MaintenanceNeeds {
+	auth?: Database;
+	drive?: Database;
+	notes?: Database;
+	magic?: Database;
+	files?: unknown;
+	cosmo?: Pick<CosmoTree, 'sync' | 'change' | 'forgetMissing'>;
 }
 
 // ---- SQL dump ----
@@ -64,7 +64,7 @@ export function sqlLiteral(v: unknown): string {
 	if (typeof v === 'boolean') return v ? '1' : '0';
 	if (v instanceof ArrayBuffer) return `X'${toHex(new Uint8Array(v))}'`;
 	if (ArrayBuffer.isView(v)) return `X'${toHex(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))}'`;
-	// D1 returns BLOB columns as arrays of byte values.
+	// BLOB columns can arrive as arrays of byte values.
 	if (Array.isArray(v)) return `X'${toHex(Uint8Array.from(v as number[]))}'`;
 	const s = String(v);
 	// A NUL inside a quoted literal ends the statement for SQLite's parser, so the dump wouldn't
@@ -87,9 +87,9 @@ const searchIndexes = (schema: Array<{ name: string; sql: string | null }>) => s
 
 /**
  * Full logical dump: CREATE TABLE statements, one INSERT per row, then indexes.
- * One row per statement keeps each statement under D1's statement size limit for ordinary rows.
+ * One row per statement keeps the statements small.
  */
-export async function dumpDatabase(db: D1Database, pageSize = 500): Promise<{ sql: string; rows: Record<string, number> }> {
+export async function dumpDatabase(db: Database, pageSize = 500): Promise<{ sql: string; rows: Record<string, number> }> {
 	const schema = await db
 		.prepare(
 			`SELECT type, name, sql FROM sqlite_master
@@ -99,7 +99,7 @@ export async function dumpDatabase(db: D1Database, pageSize = 500): Promise<{ sq
 		.all<SchemaRow>();
 	const virtual = searchIndexes(schema.results || []);
 	const items = (schema.results || []).filter((i) => !virtual.some((v) => i.name.startsWith(`${v}_`)));
-	const out: string[] = [`-- D1 backup, ${new Date().toISOString()}`];
+	const out: string[] = [`-- Backup, ${new Date().toISOString()}`];
 	const rows: Record<string, number> = {};
 
 	for (const t of items.filter((i) => i.type === 'table')) {
@@ -140,8 +140,8 @@ export function backupDate(now: number): string {
 }
 
 export async function backupDatabases(
-	bucket: MaintenanceBucket,
-	dbs: Record<string, D1Database | undefined>,
+	bucket: MaintenanceStore,
+	dbs: Record<string, Database | undefined>,
 	now: number
 ): Promise<Record<string, { bytes: number; rows: number }>> {
 	const date = backupDate(now);
@@ -165,7 +165,7 @@ export async function backupDatabases(
  * SQLite's integrity check, and hold as many rows as the backup recorded. A backup nobody has
  * restored isn't known to be one.
  */
-export async function verifyBackups(bucket: MaintenanceBucket, now: number): Promise<Record<string, { rows: number; tables: number }>> {
+export async function verifyBackups(bucket: MaintenanceStore, now: number): Promise<Record<string, { rows: number; tables: number }>> {
 	const date = backupDate(now);
 	const { objects } = await listAll(bucket, `${BACKUP_PREFIX}${date}/`);
 	const dumps = objects.filter((k) => k.endsWith('.sql.gz'));
@@ -199,7 +199,7 @@ export async function verifyBackups(bucket: MaintenanceBucket, now: number): Pro
 	return out;
 }
 
-async function listAll(bucket: MaintenanceBucket, prefix: string, delimiter?: string) {
+async function listAll(bucket: MaintenanceStore, prefix: string, delimiter?: string) {
 	const objects: string[] = [];
 	const prefixes: string[] = [];
 	let cursor: string | undefined;
@@ -213,7 +213,7 @@ async function listAll(bucket: MaintenanceBucket, prefix: string, delimiter?: st
 }
 
 /** Deletes backup days older than keepDays. Only call after today's backup succeeded. */
-export async function pruneBackups(bucket: MaintenanceBucket, now: number, keepDays = BACKUP_RETENTION_DAYS): Promise<string[]> {
+export async function pruneBackups(bucket: MaintenanceStore, now: number, keepDays = BACKUP_RETENTION_DAYS): Promise<string[]> {
 	const cutoff = backupDate(now - keepDays * DAY_MS);
 	const { prefixes } = await listAll(bucket, BACKUP_PREFIX, '/');
 	const removed: string[] = [];
@@ -234,7 +234,7 @@ export async function pruneBackups(bucket: MaintenanceBucket, now: number, keepD
  * share links and search text. Anything still live inside a purged folder (restored on its own)
  * moves to the top of My Drive so it never points at a missing folder.
  */
-export async function purgeTrash(db: D1Database, bucket: MaintenanceBucket, now: number, batch = 200): Promise<{ files: number; folders: number }> {
+export async function purgeTrash(db: Database, bucket: MaintenanceStore, now: number, batch = 200): Promise<{ files: number; folders: number }> {
 	const cutoff = now - TRASH_RETENTION_MS;
 	let files = 0;
 	for (;;) {
@@ -277,7 +277,7 @@ export async function purgeTrash(db: D1Database, bucket: MaintenanceBucket, now:
 
 // ---- Expired auth rows ----
 
-export async function cleanupAuth(db: D1Database, now: number): Promise<Record<string, number>> {
+export async function cleanupAuth(db: Database, now: number): Promise<Record<string, number>> {
 	const [sessions, pairs, grants] = await db.batch([
 		db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
 		db.prepare('DELETE FROM device_pair_codes WHERE expires_at < ?').bind(now - DAY_MS),
@@ -298,8 +298,8 @@ export interface StepResult {
 	detail: unknown;
 }
 
-export async function runMaintenance(env: MaintenanceEnv, now = Date.now()): Promise<StepResult[]> {
-	const bucket = env.DRIVE_BUCKET as MaintenanceBucket | undefined;
+export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): Promise<StepResult[]> {
+	const bucket = env.files as MaintenanceStore | undefined;
 	const results: StepResult[] = [];
 	const step = async (name: string, fn: () => Promise<unknown>) => {
 		try {
@@ -316,24 +316,24 @@ export async function runMaintenance(env: MaintenanceEnv, now = Date.now()): Pro
 
 	await step('backup', () =>
 		backupDatabases(
-			need(bucket, 'DRIVE_BUCKET'),
-			{ peckhamr_auth: env.AUTH_DB, peckhamr_drive: env.DRIVE_DB, peckhamr_notes: env.NOTES_DB, peckhamr_magic: env.MAGIC_DB },
+			need(bucket, 'files'),
+			{ peckhamr_auth: env.auth, peckhamr_drive: env.drive, peckhamr_notes: env.notes, peckhamr_magic: env.magic },
 			now
 		)
 	);
-	if (results[0].ok) await step('verify_backup', () => verifyBackups(need(bucket, 'DRIVE_BUCKET'), now));
+	if (results[0].ok) await step('verify_backup', () => verifyBackups(need(bucket, 'files'), now));
 	// Old backups go only once today's are known to restore.
-	if (results[0].ok && results[1].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'DRIVE_BUCKET'), now));
-	const tree = env.COSMO_TREE;
+	if (results[0].ok && results[1].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'files'), now));
+	const tree = env.cosmo;
 	await step('purge_trash', () => {
-		const purge = () => purgeTrash(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now);
+		const purge = () => purgeTrash(need(env.drive, 'drive'), need(bucket, 'files'), now);
 		return tree ? tree.change(purge) : purge();
 	});
 	if (tree) await step('forget_missing', () => tree.forgetMissing(now));
-	await step('stale_uploads', () => releaseAllStale(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
-	await step('old_studio_jobs', () => purgeOldJobs(need(env.DRIVE_DB, 'DRIVE_DB'), need(bucket, 'DRIVE_BUCKET'), now));
-	await step('stale_key_records', () => pruneKeyFiles(need(env.DRIVE_DB, 'DRIVE_DB')));
-	await step('expired_auth', () => cleanupAuth(need(env.AUTH_DB, 'AUTH_DB'), now));
+	await step('stale_uploads', () => releaseAllStale(need(env.drive, 'drive'), need(bucket, 'files'), now));
+	await step('old_studio_jobs', () => purgeOldJobs(need(env.drive, 'drive'), need(bucket, 'files'), now));
+	await step('stale_key_records', () => pruneKeyFiles(need(env.drive, 'drive')));
+	await step('expired_auth', () => cleanupAuth(need(env.auth, 'auth'), now));
 
 	const summary = JSON.stringify({ ran_at: new Date(now).toISOString(), results }, null, 2);
 	console.log(`maintenance: ${summary}`);

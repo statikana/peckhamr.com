@@ -3,20 +3,20 @@
  * make these, send a result (PUT runner_output) and fetch what a running job works on: see isRunner
  * in auth.ts. Nothing here may read or change anything but jobs.
  */
-import { jsonResponse } from './cf.ts';
+import { jsonResponse } from './http.ts';
 import { claimJob, cleanRunnerName, completeJob, failJob, reportProgress } from './runnerQueue.ts';
 
 const refused = (err: unknown, or: string) => jsonResponse({ ok: false, error: err instanceof Error ? err.message : or }, 409);
 
 /** A signed job a runner has claimed. */
-export async function isRunning(db: D1Database, id: string): Promise<boolean> {
+export async function isRunning(db: Database, id: string): Promise<boolean> {
 	return !!(await db.prepare("SELECT 1 AS x FROM studio_jobs WHERE id = ? AND status = 'running' AND ticket <> ''").bind(id).first());
 }
 
 /** Answers a runner's call, or null if `action` isn't one. */
 export async function runnerAction(
-	db: D1Database,
-	bucket: R2Bucket | undefined,
+	db: Database,
+	bucket: FileStore | undefined,
 	action: string,
 	body: Record<string, unknown>,
 	now: number,

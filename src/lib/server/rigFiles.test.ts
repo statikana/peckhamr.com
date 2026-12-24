@@ -1,29 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSession, OWNER_USER_ID, upsertOAuthIdentity } from './auth.ts';
-import { sha256Hex } from './cf.ts';
+import { sha256Hex } from './crypto.ts';
 import { fileHeaders, OUTSIDE_MS, rigAccess, setOutsideAccess } from './rigFiles.ts';
-import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
+import { replaceServices } from './services.ts';
+import { applyMigrations, openSqlite } from './sqlite.ts';
 
 const KEY = 'nsk_test';
 async function setup() {
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'auth');
-	const platform = { env: { AUTH_DB: db, NOTES_SYNC_KEY: KEY } } as unknown as App.Platform;
+	replaceServices({ auth: db, env: { NOTES_SYNC_KEY: KEY } });
 	const oauth = (providerId: string, email = '') =>
 		upsertOAuthIdentity(db, { provider: 'github', providerId, email, username: 'x', avatarUrl: '' }).then((r) => r.token);
 	const req = (via: string, token = '', header = 'cookie') =>
 		new Request('https://peckhamr.com/cosmo/rig/api', {
 			headers: { ...(via ? { 'x-peckhamr-via': via } : {}), ...(token ? { [header]: header === 'cookie' ? `peckhamr_session=${token}` : token } : {}) }
 		});
-	return { db, platform, oauth, req };
+	return { db, oauth, req };
 }
 
 test('who gets to the rig', async () => {
-	const { db, platform, oauth, req } = await setup();
+	const { db, oauth, req } = await setup();
 	const now = Date.now();
-	const needs = async (r: Request, at = now) => (await rigAccess(r, platform, at)).needs;
-	const ok = async (r: Request, at = now) => (await rigAccess(r, platform, at)).allowed;
+	const needs = async (r: Request, at = now) => (await rigAccess(r, at)).needs;
+	const ok = async (r: Request, at = now) => (await rigAccess(r, at)).allowed;
 
 	const fresh = await oauth('86629697');
 	const paired = (await createSession(db, OWNER_USER_ID, 'Phone', 'Device Pair')).token;
@@ -41,9 +42,9 @@ test('who gets to the rig', async () => {
 	assert.equal(await needs(req('', fresh)), 'tailscale');
 
 	// The switch only turns on over Tailscale.
-	assert.equal((await setOutsideAccess(req('edge', fresh), platform, true, now)).status, 403);
-	assert.equal((await setOutsideAccess(req('tailnet'), platform, true, now)).status, 401);
-	assert.equal((await setOutsideAccess(req('tailnet', paired), platform, true, now)).status, 200);
+	assert.equal((await setOutsideAccess(req('edge', fresh), true, now)).status, 403);
+	assert.equal((await setOutsideAccess(req('tailnet'), true, now)).status, 401);
+	assert.equal((await setOutsideAccess(req('tailnet', paired), true, now)).status, 200);
 
 	// Now a fresh sign-in gets in; a pairing code or the key doesn't, nor an account linked later.
 	assert.equal(await ok(req('edge', fresh)), true);
@@ -62,20 +63,20 @@ test('who gets to the rig', async () => {
 	assert.equal(await needs(req('edge', later), now + OUTSIDE_MS + 1), 'tailscale');
 
 	// Off works from anywhere.
-	assert.equal((await setOutsideAccess(req('edge', later), platform, false, now)).status, 200);
+	assert.equal((await setOutsideAccess(req('edge', later), false, now)).status, 200);
 	assert.equal(await needs(req('edge', later)), 'tailscale');
 });
 
 test('API tokens never open the rig, and strangers learn nothing', async () => {
-	const { db, platform, req } = await setup();
-	await rigAccess(req('tailnet', KEY, 'x-auth-key'), platform);
+	const { db, req } = await setup();
+	await rigAccess(req('tailnet', KEY, 'x-auth-key'));
 	const { token } = await createSession(db, OWNER_USER_ID);
-	await setOutsideAccess(req('tailnet', token), platform, true);
+	await setOutsideAccess(req('tailnet', token), true);
 	await db.prepare("INSERT INTO api_tokens (id, user_id, name, token_hash, prefix, scopes, created_at, last_used_at) VALUES ('t', ?, 'runner', ?, 'pk_', 'drive,notes,device', 1, 1)").bind(OWNER_USER_ID, await sha256Hex('pk_runner')).run();
 	process.env.RIG_TAILNET_URL = 'https://rig.example.ts.net:8443';
-	const a = await rigAccess(req('tailnet', 'pk_runner', 'x-auth-key'), platform);
+	const a = await rigAccess(req('tailnet', 'pk_runner', 'x-auth-key'));
 	assert.deepEqual([a.allowed, a.openUntil, a.tailnetUrl], [false, 0, '']);
-	const s = await rigAccess(req('edge'), platform);
+	const s = await rigAccess(req('edge'));
 	assert.deepEqual([s.allowed, s.openUntil, s.tailnetUrl], [false, 0, '']);
 	delete process.env.RIG_TAILNET_URL;
 });

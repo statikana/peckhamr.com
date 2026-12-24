@@ -1,4 +1,4 @@
-import { API_CORS_HEADERS, jsonResponse } from './cf.ts';
+import { API_CORS_HEADERS, jsonResponse } from './http.ts';
 
 function parseRangeHeader(rangeHeader: string | null, totalSize: number): { offset: number; length: number; end: number } | null {
 	if (!rangeHeader || totalSize <= 0) return null;
@@ -18,9 +18,9 @@ function parseRangeHeader(rangeHeader: string | null, totalSize: number): { offs
 	return { offset: start, length: end - start + 1, end };
 }
 
-/** Streams an R2 object with Range support (video seeking), inline or as a download. */
-export async function streamR2File(
-	bucket: R2Bucket,
+/** Streams a stored file with Range support (video seeking), inline or as a download. */
+export async function streamFile(
+	bucket: FileStore,
 	r2Key: string,
 	filename: string,
 	mimeType: string,

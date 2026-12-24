@@ -5,14 +5,14 @@ import {
 	getSecondaryCatalogAsync
 } from '../../../../lib/courses/dualProgram.ts';
 
-export const GET: RequestHandler = async ({ platform }) => {
+export const GET: RequestHandler = async () => {
 	const catalog = await getSecondaryCatalogAsync();
 	return json(catalog, {
 		headers: { 'Cache-Control': 'public, max-age=300' }
 	});
 };
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	let body: {
 		primary_key?: string;
 		secondary_type?: 'major' | 'minor' | 'supplemental_studies';

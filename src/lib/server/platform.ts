@@ -10,22 +10,21 @@
  * One instance per process, kept on globalThis: server/site/main.ts is bundled separately from
  * the SvelteKit app, and both must share the same connections.
  *
- * Code normally reaches these through the accessors in cf.ts (getAuthDb, getDriveBucket,
- * getEnvVar...), which also accept a test-supplied `platform.env`.
+ * Other code reaches these through `services()` and `env()` in services.ts, which tests can replace.
  */
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { CosmoBucket, CosmoTree } from './node/cosmoTree.ts';
-import type { FsBucket } from './node/fsBucket.ts';
+import { CosmoStore, CosmoTree } from './node/cosmoTree.ts';
+import type { FileStore } from './node/fileStore.ts';
 import { NotesIndex } from './node/notesIndex.ts';
 import { OWNER_USER_ID } from './owner.ts';
 import { DOMAINS, type MigrationDomain } from './migrations.ts';
-import { applyMigrations, createSqliteD1, type SqliteD1Database } from './sqliteD1.ts';
+import { applyMigrations, openSqlite, type SqliteDatabase } from './sqlite.ts';
 
 interface Runtime {
 	dataDir: string;
-	dbs: Partial<Record<MigrationDomain, SqliteD1Database>>;
-	bucket?: FsBucket;
+	dbs: Partial<Record<MigrationDomain, SqliteDatabase>>;
+	bucket?: FileStore;
 	tree?: CosmoTree;
 	notes?: NotesIndex | null;
 	pending: Set<Promise<unknown>>;
@@ -47,12 +46,12 @@ export function dataDir(): string {
 }
 
 /** Open (and migrate, the first time) one of the site's databases. */
-export function getDb(domain: MigrationDomain): SqliteD1Database {
+export function getDb(domain: MigrationDomain): SqliteDatabase {
 	const rt = runtime();
 	const open = rt.dbs[domain];
 	if (open) return open;
 	mkdirSync(join(rt.dataDir, 'db'), { recursive: true });
-	const db = createSqliteD1(join(rt.dataDir, 'db', `${domain}.sqlite`));
+	const db = openSqlite(join(rt.dataDir, 'db', `${domain}.sqlite`));
 	const ran = applyMigrations(db, domain);
 	if (ran.length) console.log(`[peckhamr] ${domain}: applied ${ran.join(', ')}`);
 	rt.dbs[domain] = db;
@@ -65,9 +64,9 @@ export function openAll(): void {
 	getBucket();
 }
 
-export function getBucket(): FsBucket {
+export function getBucket(): FileStore {
 	const rt = runtime();
-	return (rt.bucket ??= new CosmoBucket(join(rt.dataDir, 'files'), cosmoRoot()));
+	return (rt.bucket ??= new CosmoStore(join(rt.dataDir, 'files'), cosmoRoot()));
 }
 
 export function cosmoRoot(): string {
@@ -88,8 +87,7 @@ export function getNotesIndex(): NotesIndex | null {
 }
 
 /**
- * Run work after the response is sent, logging failures. (The Worker's ctx.waitUntil; under
- * Node the process stays up, so this only keeps errors from going unhandled.)
+ * Run work after the response is sent. Failures are logged, and shutdown waits for it.
  */
 export function waitUntil(work: Promise<unknown>): void {
 	const { pending } = runtime();

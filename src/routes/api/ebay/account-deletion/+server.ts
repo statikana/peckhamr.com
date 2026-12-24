@@ -1,5 +1,5 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { getEnvVar } from '../../../../lib/server/cf.ts';
+import { env } from '../../../../lib/server/services.ts';
 
 // eBay's verification challenge calls the exact URL without a trailing slash;
 // avoid SvelteKit's root `trailingSlash = 'always'` redirect.
@@ -16,7 +16,7 @@ async function sha256Hex(input: string): Promise<string> {
  * eBay sends: GET ?challenge_code=<code_string>
  * Expects 200 JSON: { "challengeResponse": sha256(challengeCode + verificationToken + endpoint) }
  */
-export const GET: RequestHandler = async ({ url, platform }) => {
+export const GET: RequestHandler = async ({ url }) => {
 	const challengeCode = url.searchParams.get('challenge_code');
 	if (!challengeCode) {
 		return new Response(JSON.stringify({ ok: false, error: 'Missing challenge_code' }), {
@@ -25,7 +25,7 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 		});
 	}
 
-	const verificationToken = getEnvVar(platform, 'EBAY_VERIFICATION_TOKEN').trim();
+	const verificationToken = env('EBAY_VERIFICATION_TOKEN').trim();
 	if (!verificationToken) {
 		return new Response(JSON.stringify({ ok: false, error: 'EBAY_VERIFICATION_TOKEN not configured' }), {
 			status: 503,
@@ -33,7 +33,7 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 		});
 	}
 
-	const endpoint = getEnvVar(platform, 'EBAY_DELETION_ENDPOINT').trim() || `${url.origin}${url.pathname}`;
+	const endpoint = env('EBAY_DELETION_ENDPOINT').trim() || `${url.origin}${url.pathname}`;
 	const challengeResponse = await sha256Hex(`${challengeCode}${verificationToken}${endpoint}`);
 
 	return new Response(JSON.stringify({ challengeResponse }), {

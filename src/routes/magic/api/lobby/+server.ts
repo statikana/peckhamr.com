@@ -86,15 +86,13 @@ function assignDeckToSeat(seat: LobbySeat, deck: MagicDeck): void {
 	seat.isDeckLegal = deck.isLegal;
 }
 
-async function resolveDeckForSeat(
-	platform: App.Platform | undefined,
-	deckId: string | null,
+async function resolveDeckForSeat(deckId: string | null,
 	fallbackIdx = 0
 ): Promise<MagicDeck> {
 	if (deckId) {
 		const precon = PRECON_DECKS.find((p) => p.id === deckId);
 		if (precon) return precon;
-		const custom = await getDeckById(platform, deckId);
+		const custom = await getDeckById(deckId);
 		if (custom) return custom;
 	}
 	return PRECON_DECKS[fallbackIdx % PRECON_DECKS.length];
@@ -156,13 +154,13 @@ export const OPTIONS: RequestHandler = async () => {
 	return new Response(null, { status: 204, headers: CORS_HEADERS });
 };
 
-export const GET: RequestHandler = async ({ url, request, platform }) => {
-	const user = await getAuthenticatedUser(request, platform);
+export const GET: RequestHandler = async ({ url, request }) => {
+	const user = await getAuthenticatedUser(request);
 	const code = (url.searchParams.get('code') || '').trim().toUpperCase();
 
 	if (!code) {
 		const now = Date.now();
-		const myLobbies = user ? await listUserActiveLobbies(platform, user.id) : [];
+		const myLobbies = user ? await listUserActiveLobbies(user.id) : [];
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -178,7 +176,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		});
 	}
 
-	const lobby = await getLobbyByCode(platform, code);
+	const lobby = await getLobbyByCode(code);
 	if (!lobby) {
 		return jsonResponse({ ok: false, error: `Lobby "${code}" not found.` }, 404);
 	}
@@ -215,10 +213,10 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	}
 
 	if (shouldSave) {
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 	}
 
-	const chat = await getLobbyChatMessages(platform, code, 80);
+	const chat = await getLobbyChatMessages(code, 80);
 	return jsonResponse({
 		ok: true,
 		serverNow: now,
@@ -227,12 +225,12 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 	});
 };
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	const body = (await request.json()) as Record<string, any>;
 	const action = String(body.action || '');
 	const now = Date.now();
 
-	let user = await getAuthenticatedUser(request, platform);
+	let user = await getAuthenticatedUser(request);
 	let newSessionToken: string | undefined;
 
 	// On the homelab backend the Worker already created any guest session
@@ -245,7 +243,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				400
 			);
 		}
-		const created = await signInPlayer(platform, {
+		const created = await signInPlayer({
 			provider: 'guest',
 			providerId: `${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
 			email: '',
@@ -312,8 +310,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			updatedAt: now
 		};
 
-		await saveLobby(platform, lobby);
-		await addChatMessage(platform, {
+		await saveLobby(lobby);
+		await addChatMessage({
 			id: `msg_${now}_sys_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
@@ -325,7 +323,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: now
 		});
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -339,7 +337,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return jsonResponse({ ok: false, error: 'Missing lobby invite code.' }, 400);
 	}
 
-	const lobby = await getLobbyByCode(platform, code);
+	const lobby = await getLobbyByCode(code);
 	if (!lobby) {
 		return jsonResponse(
 			{
@@ -359,9 +357,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	if (enforceLobbyEngineVersion(lobby, now)) {
 		lobby.botResumeAt = null;
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 		if (action === 'game_action' || action === 'advance_bots') {
-			const chat = await getLobbyChatMessages(platform, code, 80);
+			const chat = await getLobbyChatMessages(code, 80);
 			return jsonResponse({
 				ok: true,
 				serverNow: now,
@@ -407,9 +405,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 			lobby.version += 1;
 			lobby.updatedAt = now;
-			await saveLobby(platform, lobby);
+			await saveLobby(lobby);
 
-			await addChatMessage(platform, {
+			await addChatMessage({
 				id: `msg_${now}_${Math.random().toString(36).slice(2, 6)}`,
 				lobbyCode: code,
 				userId: 'system',
@@ -422,10 +420,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			});
 		} else if (existingSeat) {
 			existingSeat.lastHeartbeat = now;
-			await saveLobby(platform, lobby);
+			await saveLobby(lobby);
 		}
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse(
 			{
 				ok: true,
@@ -462,7 +460,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		const remainingHumans = lobby.seats.filter((s) => s.userId !== null && !s.isBot);
 		if (remainingHumans.length === 0) {
-			await deleteLobby(platform, code);
+			await deleteLobby(code);
 			return jsonResponse({
 				ok: true,
 				serverNow: now,
@@ -484,9 +482,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		if (didConcede) {
 			runLobbyBotsWithPacing(lobby, now, concededPre);
 		}
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: `msg_${now}_leave_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
@@ -498,7 +496,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: now
 		});
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -515,7 +513,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				403
 			);
 		}
-		await deleteLobby(platform, code);
+		await deleteLobby(code);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -544,9 +542,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		lobby.hostUserId = targetSeat.userId;
 		lobby.version += 1;
 		lobby.updatedAt = now;
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: `msg_${now}_host_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
@@ -558,7 +556,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: now
 		});
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -573,7 +571,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			return jsonResponse({ ok: false, error: 'You are not seated in this lobby.' }, 400);
 		}
 		const deckId = String(body.deckId || '');
-		const deck = await resolveDeckForSeat(platform, deckId, seat.seatIndex);
+		const deck = await resolveDeckForSeat(deckId, seat.seatIndex);
 
 		if (lobby.rules.deckValidationMode === 'strict_commander' && !deck.isLegal) {
 			return jsonResponse(
@@ -589,9 +587,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		seat.ready = true;
 		lobby.version += 1;
 		lobby.updatedAt = now;
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -627,9 +625,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		lobby.version += 1;
 		lobby.updatedAt = now;
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: `msg_${now}_bot_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
@@ -641,7 +639,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: now
 		});
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -659,9 +657,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			lobby.seats[seatIdx] = makeEmptySeat(seatIdx);
 			lobby.version += 1;
 			lobby.updatedAt = now;
-			await saveLobby(platform, lobby);
+			await saveLobby(lobby);
 		}
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -697,9 +695,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		lobby.version += 1;
 		lobby.updatedAt = now;
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: `msg_${now}_rules_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
@@ -711,7 +709,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: now
 		});
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -738,7 +736,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 		const decksBySeat = new Map<number, MagicDeck>();
 		for (const s of occupiedSeats) {
-			const deck = await resolveDeckForSeat(platform, s.deckId, s.seatIndex);
+			const deck = await resolveDeckForSeat(s.deckId, s.seatIndex);
 			if (lobby.rules.deckValidationMode === 'strict_commander' && !deck.isLegal) {
 				return jsonResponse(
 					{
@@ -772,9 +770,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		lobby.version += 1;
 		lobby.updatedAt = now;
 		runLobbyBotsWithPacing(lobby, now, preMulligan);
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: `msg_${now}_start_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: 'system',
@@ -786,7 +784,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: now
 		});
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -813,9 +811,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		lobby.version += 1;
 		lobby.updatedAt = now;
 		runLobbyBotsWithPacing(lobby, now, pre);
-		await saveLobby(platform, lobby);
+		await saveLobby(lobby);
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -831,7 +829,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 
 		if (lobby.botResumeAt == null || !lobby.gameState) {
-			const chat = await getLobbyChatMessages(platform, code, 80);
+			const chat = await getLobbyChatMessages(code, 80);
 			return jsonResponse({
 				ok: true,
 				serverNow: now,
@@ -841,7 +839,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 
 		if (Number(body.version) !== lobby.version) {
-			const chat = await getLobbyChatMessages(platform, code, 80);
+			const chat = await getLobbyChatMessages(code, 80);
 			return jsonResponse({
 				ok: true,
 				serverNow: now,
@@ -851,7 +849,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		}
 
 		if (now < lobby.botResumeAt) {
-			const chat = await getLobbyChatMessages(platform, code, 80);
+			const chat = await getLobbyChatMessages(code, 80);
 			return jsonResponse({
 				ok: true,
 				serverNow: now,
@@ -866,10 +864,10 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		lobby.updatedAt = now;
 		runLobbyBotsWithPacing(lobby, now);
 
-		const saved = await saveLobby(platform, lobby, { expectedVersion });
+		const saved = await saveLobby(lobby, { expectedVersion });
 		if (!saved.saved) {
-			const fresh = await getLobbyByCode(platform, code);
-			const chat = await getLobbyChatMessages(platform, code, 80);
+			const fresh = await getLobbyByCode(code);
+			const chat = await getLobbyChatMessages(code, 80);
 			return jsonResponse({
 				ok: true,
 				serverNow: Date.now(),
@@ -878,7 +876,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			});
 		}
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({
 			ok: true,
 			serverNow: now,
@@ -895,7 +893,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const kind = body.kind === 'emote' ? 'emote' : 'chat';
 		const seatIdx = lobby.seats.findIndex((s) => s.userId === user.id);
 
-		await addChatMessage(platform, {
+		await addChatMessage({
 			id: `msg_${now}_${Math.random().toString(36).slice(2, 8)}`,
 			lobbyCode: code,
 			userId: user.id,
@@ -907,7 +905,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: now
 		});
 
-		const chat = await getLobbyChatMessages(platform, code, 80);
+		const chat = await getLobbyChatMessages(code, 80);
 		return jsonResponse({ ok: true, serverNow: now, chat });
 	}
 

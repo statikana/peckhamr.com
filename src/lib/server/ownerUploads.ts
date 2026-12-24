@@ -3,14 +3,14 @@
  * 100 MB. Same parts and same table as uploads through links (driveKeys.ts), under a token no link
  * can have. What's left behind is cleared by the same nightly sweep.
  */
-import { randomHex } from './cf.ts';
-import { KeyError, UPLOAD_PART_BYTES, checkRoom, getPending, joinParts, mimeFor, partCount, type MultipartBucket } from './driveKeys.ts';
+import { randomHex } from './crypto.ts';
+import { KeyError, UPLOAD_PART_BYTES, checkRoom, getPending, joinParts, mimeFor, partCount, type PartStore } from './driveKeys.ts';
 
 /** Links' tokens are long and random. This can't be looked up as one: it has no row in drive_keys. */
 export const OWNER_UPLOAD = { token: 'owner' } as const;
 const MAX_PARTS = 10_000;
 
-export async function startOwnerUpload(db: D1Database, bucket: MultipartBucket, ownerId: string, input: { name: string; mime: string; size: number }, now: number) {
+export async function startOwnerUpload(db: Database, bucket: PartStore, ownerId: string, input: { name: string; mime: string; size: number }, now: number) {
 	const size = Number(input.size);
 	if (!Number.isInteger(size) || size <= 0) throw new KeyError('Empty files can’t be uploaded', 400);
 	if (partCount(size) > MAX_PARTS) throw new KeyError('That file is too big to send from a browser', 413);
@@ -41,8 +41,8 @@ export interface OwnerFile {
 
 /** Puts the file in its folder. Safe to ask twice: a phone can lose the answer to the first. */
 export async function completeOwnerUpload(
-	db: D1Database,
-	bucket: MultipartBucket,
+	db: Database,
+	bucket: PartStore,
 	ownerId: string,
 	fileId: string,
 	folderId: string,

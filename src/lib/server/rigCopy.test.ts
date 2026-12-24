@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { driveRoom } from './driveRoom.ts';
-import { applyMigrations, createSqliteD1 } from './sqliteD1.ts';
-import { FsBucket } from './node/fsBucket.ts';
+import { applyMigrations, openSqlite } from './sqlite.ts';
+import { FileStore } from './node/fileStore.ts';
 import type { RigEntry } from './node/rigFs.ts';
 import { copyToCosmo, freeName, type CopyLine, type RigSource } from './rigCopy.ts';
 
@@ -30,10 +30,10 @@ const rig: RigSource = {
 
 test('copies a folder tree, keeps both of two files with one name, and skips what it must', async () => {
 	const dir = await mkdtemp(join(tmpdir(), 'rigcopy-'));
-	const db = createSqliteD1(':memory:');
+	const db = openSqlite(':memory:');
 	applyMigrations(db, 'drive');
 	await db.prepare("INSERT INTO drive_files (id, owner_id, name, r2_key, created_at, updated_at) VALUES ('old', 'me', 'Notes.txt', 'k', 1, 1)").run();
-	const bucket = new FsBucket(dir);
+	const bucket = new FileStore(dir);
 	try {
 		const lines: CopyLine[] = [];
 		for await (const l of copyToCosmo(db, bucket, 'me', rig, ['/notes.txt', '/saves'], '')) lines.push(l);

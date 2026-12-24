@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { resolveAuth } from '../../../../lib/server/auth.ts';
-import { getNotesDb } from '../../../../lib/server/cf.ts';
+import { services } from '../../../../lib/server/services.ts';
 import {
 	createPlanSnapshot,
 	deleteUserCloudPlan,
@@ -9,9 +9,9 @@ import {
 	saveUserCloudPlan
 } from '../../../../lib/courses/plansDb.ts';
 
-export const GET: RequestHandler = async ({ request, platform }) => {
-	const db = getNotesDb(platform);
-	const auth = await resolveAuth(request, platform);
+export const GET: RequestHandler = async ({ request }) => {
+	const db = services().notes;
+	const auth = await resolveAuth(request);
 	const user = auth?.user ?? null;
 	if (!user) {
 		return json(
@@ -35,7 +35,7 @@ export const GET: RequestHandler = async ({ request, platform }) => {
 	);
 };
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	let body: { action?: 'snapshot' | 'sync'; title?: string; plan?: unknown };
 	try {
 		body = (await request.json()) as typeof body;
@@ -43,8 +43,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		return json({ ok: false, detail: 'Invalid JSON request body' }, { status: 400 });
 	}
 
-	const db = getNotesDb(platform);
-	const auth = await resolveAuth(request, platform);
+	const db = services().notes;
+	const auth = await resolveAuth(request);
 	const user = auth?.user ?? null;
 
 	if (body.action === 'sync') {
@@ -77,9 +77,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 };
 
-export const DELETE: RequestHandler = async ({ request, platform }) => {
-	const db = getNotesDb(platform);
-	const auth = await resolveAuth(request, platform);
+export const DELETE: RequestHandler = async ({ request }) => {
+	const db = services().notes;
+	const auth = await resolveAuth(request);
 	const user = auth?.user ?? null;
 	if (!user) {
 		return json({ ok: false, detail: 'Not signed in' }, { status: 401 });

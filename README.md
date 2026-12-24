@@ -57,18 +57,19 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 |---|---|
 | The tool launcher on every page (add new apps to its `TOOLS`) | `src/lib/ToolLauncher.svelte`, icons in `src/lib/bloom/ToolIcon.svelte` |
 | Databases, file bucket, background tasks | `src/lib/server/platform.ts` |
-| How code reaches them (`getAuthDb`, `getDriveBucket`, `getEnvVar`...) | `src/lib/server/cf.ts` |
+| How code reaches them (`services().drive`, `env('NAME')`), and how tests replace them | `src/lib/server/services.ts` |
+| Cookies and JSON answers / hashes and random ids | `src/lib/server/http.ts` / `src/lib/server/crypto.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
 | Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/node/notesIndex.ts` / `src/lib/server/notesAsk.ts` / `src/lib/server/noteJobs.ts` |
 | Cosmo's folder, and keeping the database in step with it | `src/lib/server/node/cosmoTree.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/ownerUploads.ts` / `src/lib/server/driveKeys.ts` |
-| SQLite wrapper and file store | `src/lib/server/sqliteD1.ts`, `src/lib/server/node/fsBucket.ts` |
+| SQLite wrapper and file store | `src/lib/server/sqlite.ts`, `src/lib/server/node/fileStore.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/oauth.ts`, `src/lib/server/auth.ts` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rigFiles.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |
 | Phone alerts about the rig / sending notifications | `src/lib/server/alerts.ts` / `src/lib/server/webPush.ts` |
 | Schemas: `auth`, `drive`, `notes`, `magic` | `migrations/<database>/NNNN_name.sql` |
 
-Names like `D1Database` and `R2Bucket` are left over from when this ran on Cloudflare Workers (until 2026-12-23). They now describe the SQLite wrapper and the file store.
+Database columns called `r2_key` and the `_backups/d1` folder are named after Cloudflare storage, where this ran until 2026-12-23. They hold file store keys and nightly dumps.
 
 ## License
 

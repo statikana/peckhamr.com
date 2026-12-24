@@ -21,12 +21,10 @@ import type { DeckCardEntry, MagicDeck, ScryfallCard } from '../../../../lib/mag
 
 export const trailingSlash = 'ignore';
 
-async function getEditableDeckForUser(
-	platform: App.Platform | undefined,
-	userId: string,
+async function getEditableDeckForUser(userId: string,
 	deckId: string
 ): Promise<MagicDeck | null> {
-	const existing = await getDeckById(platform, deckId);
+	const existing = await getDeckById(deckId);
 	if (existing && existing.userId === userId && !existing.isPrecon) {
 		return {
 			...existing,
@@ -38,9 +36,7 @@ async function getEditableDeckForUser(
 	return null;
 }
 
-async function revalidateAndSaveDeck(
-	platform: App.Platform | undefined,
-	deck: MagicDeck,
+async function revalidateAndSaveDeck(deck: MagicDeck,
 	now: number
 ): Promise<MagicDeck> {
 	const validation = validateCommanderDeck(deck.commanders, deck.cards);
@@ -49,7 +45,7 @@ async function revalidateAndSaveDeck(
 	deck.isLegal = validation.isLegal;
 	deck.validationErrors = validation.errors;
 	deck.updatedAt = now;
-	await saveUserDeck(platform, deck);
+	await saveUserDeck(deck);
 	return deck;
 }
 
@@ -57,11 +53,11 @@ export const OPTIONS: RequestHandler = async () => {
 	return new Response(null, { status: 204, headers: CORS_HEADERS });
 };
 
-export const GET: RequestHandler = async ({ request, platform }) => {
-	const user = await getAuthenticatedUser(request, platform);
-	const userDecks = user ? await listUserDecks(platform, user.id) : [];
+export const GET: RequestHandler = async ({ request }) => {
+	const user = await getAuthenticatedUser(request);
+	const userDecks = user ? await listUserDecks(user.id) : [];
 	// Precons (and staple cards in imported decks) carry Scryfall API image links; serve CDN links.
-	const db = getD1(platform);
+	const db = getD1();
 	await resolveScryfallImageLinks(db, { userDecks, PRECON_DECKS });
 
 	return jsonResponse({
@@ -71,8 +67,8 @@ export const GET: RequestHandler = async ({ request, platform }) => {
 	});
 };
 
-export const POST: RequestHandler = async ({ request, platform }) => {
-	const user = await getAuthenticatedUser(request, platform);
+export const POST: RequestHandler = async ({ request }) => {
+	const user = await getAuthenticatedUser(request);
 	if (!user) {
 		return jsonResponse({ ok: false, error: 'Authentication required to manage decks.' }, 401);
 	}
@@ -98,15 +94,15 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			updatedAt: now
 		};
 
-		await saveUserDeck(platform, cloned);
-		const decks = await listUserDecks(platform, user.id);
+		await saveUserDeck(cloned);
+		const decks = await listUserDecks(user.id);
 		return jsonResponse({ ok: true, deck: cloned, decks });
 	}
 
 	if (action === 'delete') {
 		const deckId = String(body.deckId || '');
-		await deleteUserDeck(platform, deckId, user.id);
-		const decks = await listUserDecks(platform, user.id);
+		await deleteUserDeck(deckId, user.id);
+		const decks = await listUserDecks(user.id);
 		return jsonResponse({ ok: true, decks });
 	}
 
@@ -117,7 +113,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		const fromCommander = Boolean(body.fromCommander);
 		const rawQty = Number(body.quantity ?? 1);
 
-		const deck = await getEditableDeckForUser(platform, user.id, deckId);
+		const deck = await getEditableDeckForUser(user.id, deckId);
 		if (!deck) {
 			return jsonResponse(
 				{
@@ -173,8 +169,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			}
 		}
 
-		await revalidateAndSaveDeck(platform, deck, now);
-		const decks = await listUserDecks(platform, user.id);
+		await revalidateAndSaveDeck(deck, now);
+		const decks = await listUserDecks(user.id);
 		return jsonResponse({ ok: true, deck, decks });
 	}
 
@@ -189,7 +185,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			return jsonResponse({ ok: false, error: 'Please select a card from the dropdown list.' }, 400);
 		}
 
-		const deck = await getEditableDeckForUser(platform, user.id, deckId);
+		const deck = await getEditableDeckForUser(user.id, deckId);
 		if (!deck) {
 			return jsonResponse(
 				{
@@ -238,8 +234,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			}
 		}
 
-		await revalidateAndSaveDeck(platform, deck, now);
-		const decks = await listUserDecks(platform, user.id);
+		await revalidateAndSaveDeck(deck, now);
+		const decks = await listUserDecks(user.id);
 		return jsonResponse({
 			ok: true,
 			deck,
@@ -356,8 +352,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			updatedAt: now
 		};
 
-		await saveUserDeck(platform, deck);
-		const decks = await listUserDecks(platform, user.id);
+		await saveUserDeck(deck);
+		const decks = await listUserDecks(user.id);
 
 		return jsonResponse({
 			ok: true,

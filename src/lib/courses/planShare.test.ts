@@ -9,14 +9,13 @@ import {
 	sanitizeShareablePlan
 } from './planShare.ts';
 import {
-	clearCoursesMemoryStore,
 	createPlanSnapshot,
 	deleteUserCloudPlan,
 	getPlanSnapshotById,
 	getUserCloudPlan,
 	saveUserCloudPlan
 } from './plansDb.ts';
-import { createSqliteD1 } from '../server/sqliteD1.ts';
+import { openSqlite } from '../server/sqlite.ts';
 
 describe('Shareable Plan URLs & Optional Cloud Sync (Workstream 1.3)', () => {
 	it('sanitizes payloads and strips any PII / unknown fields', () => {
@@ -71,10 +70,9 @@ describe('Shareable Plan URLs & Optional Cloud Sync (Workstream 1.3)', () => {
 		assert.deepEqual(decodedAsync, original);
 	});
 
-	it('stores and retrieves opt-in short snapshots and user cloud plans via sqliteD1', async () => {
-		const sqlite = createSqliteD1(':memory:', { migrate: ['notes'] });
+	it('stores and retrieves opt-in short snapshots and user cloud plans via sqlite', async () => {
+		const db = openSqlite(':memory:', { migrate: ['notes'] });
 		try {
-			const db = sqlite as unknown as D1Database;
 			const plan = {
 				v: 1,
 				title: 'Shared Quantum Plan',
@@ -110,8 +108,7 @@ describe('Shareable Plan URLs & Optional Cloud Sync (Workstream 1.3)', () => {
 			await deleteUserCloudPlan(db, 'user_123');
 			assert.equal(await getUserCloudPlan(db, 'user_123'), null);
 		} finally {
-			sqlite.close();
-			clearCoursesMemoryStore();
+			db.close();
 		}
 	});
 });

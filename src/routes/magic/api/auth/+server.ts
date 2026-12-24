@@ -1,7 +1,8 @@
 /** Signing in for Magic: Google and GitHub through the site's own OAuth, or a name as a guest. */
 import type { RequestHandler } from '@sveltejs/kit';
 import { isLocalDevHost } from '../../../../lib/apps.ts';
-import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, getEnvVar } from '../../../../lib/server/cf.ts';
+import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies } from '../../../../lib/server/http.ts';
+import { env } from '../../../../lib/server/services.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../../lib/server/oauth.ts';
 import { playerOf, signInPlayer, signOut, type SignIn } from '../../../../lib/server/players.ts';
 
@@ -15,25 +16,25 @@ function answer(data: unknown, status = 200, cookies: string[] = []): Response {
 
 export const OPTIONS: RequestHandler = async () => new Response(null, { status: 204, headers: API_CORS_HEADERS });
 
-export const GET: RequestHandler = async ({ url, request, platform }) => {
+export const GET: RequestHandler = async ({ url, request }) => {
 	const action = url.searchParams.get('action') || 'me';
 	if (action === 'me') {
-		const has = (key: string) => Boolean(getEnvVar(platform, key));
-		return answer({ ok: true, user: await playerOf(request, platform), oauthConfigured: { google: has('GOOGLE_CLIENT_ID'), github: has('GITHUB_CLIENT_ID') } });
+		const has = (key: string) => Boolean(env(key));
+		return answer({ ok: true, user: await playerOf(request), oauthConfigured: { google: has('GOOGLE_CLIENT_ID'), github: has('GITHUB_CLIENT_ID') } });
 	}
-	if (action === 'login') return handleOAuthLogin(url, request, platform, '/magic');
+	if (action === 'login') return handleOAuthLogin(url, request, '/magic');
 	if (action === 'callback') {
 		const provider = url.searchParams.get('provider') === 'github' ? 'github' : 'google';
-		return handleOAuthCallback(url, request, platform, { provider, redirectUri: `${url.origin}/magic/api/auth?action=callback&provider=${provider}`, defaultNext: '/magic' });
+		return handleOAuthCallback(url, request, { provider, redirectUri: `${url.origin}/magic/api/auth?action=callback&provider=${provider}`, defaultNext: '/magic' });
 	}
 	return answer({ ok: false, error: `Unknown auth action: ${action}` }, 400);
 };
 
-export const POST: RequestHandler = async ({ request, url, platform }) => {
+export const POST: RequestHandler = async ({ request, url }) => {
 	const body = (await request.json()) as Record<string, unknown>;
 	const s = (key: string) => String(body[key] || '').trim();
 	const signIn = async (who: SignIn) => {
-		const { user, token } = await signInPlayer(platform, who, request.headers.get('user-agent') || '');
+		const { user, token } = await signInPlayer(who, request.headers.get('user-agent') || '');
 		return answer({ ok: true, user, token }, 200, buildSessionCookies(token, request));
 	};
 
@@ -51,7 +52,7 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 		return signIn({ provider, username, email: s('email') || `${slug('.')}@planeswalker.mtg`, providerId: s('providerId') || slug('_'), avatarUrl: s('avatarUrl') });
 	}
 	if (body.action === 'logout') {
-		await signOut(request, platform);
+		await signOut(request);
 		return answer({ ok: true }, 200, clearSessionCookies(request));
 	}
 	return answer({ ok: false, error: `Unknown auth POST action: ${body.action}` }, 400);

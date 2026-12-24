@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { createSqliteD1 } from '../src/lib/server/sqliteD1.ts';
+import { openSqlite } from '../src/lib/server/sqlite.ts';
 import { DOMAINS } from '../src/lib/server/migrations.ts';
 
 describe('migrations', () => {
@@ -19,9 +19,9 @@ describe('migrations', () => {
 
 	it('every domain applies cleanly to a fresh database, and twice in a row', () => {
 		for (const domain of DOMAINS) {
-			const db = createSqliteD1(':memory:', { migrate: [domain] });
+			const db = openSqlite(':memory:', { migrate: [domain] });
 			try {
-				const again = createSqliteD1(':memory:', { migrate: [domain] });
+				const again = openSqlite(':memory:', { migrate: [domain] });
 				again.sqlite.exec(readFileSync(new URL(`../migrations/${domain}/0001_initial.sql`, import.meta.url), 'utf8'));
 				again.close();
 			} finally {

@@ -1,18 +1,14 @@
-export function getBackendUrl(platform: App.Platform | undefined): string {
-	const env = (platform as { env?: Record<string, unknown> } | undefined)?.env;
-	const raw = env?.UMFLOW_BACKEND_URL;
-	if (typeof raw === 'string' && raw.trim()) {
-		return raw.trim().replace(/\/+$/, '');
-	}
-	return '';
+import { env } from '../server/services.ts';
+
+export function getBackendUrl(): string {
+	return env('UMFLOW_BACKEND_URL').trim().replace(/\/+$/, '');
 }
 
 export async function tryProxyToUmflow(
-	platform: App.Platform | undefined,
 	apiPath: string,
 	init?: RequestInit
 ): Promise<Response | null> {
-	const base = getBackendUrl(platform);
+	const base = getBackendUrl();
 	if (!base) return null;
 
 	try {

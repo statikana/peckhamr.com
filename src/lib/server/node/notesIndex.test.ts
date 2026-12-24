@@ -6,12 +6,12 @@ import { dirname, join } from 'node:path';
 import { embedsOf, resolveNotePath, sectionsOf } from '../../notes/sections.ts';
 import { dumpDatabase } from '../maintenance.ts';
 import { ftsWords, searchNotes, searchSections } from '../notesSearch.ts';
-import { createSqliteD1 } from '../sqliteD1.ts';
+import { openSqlite } from '../sqlite.ts';
 import { NotesIndex } from './notesIndex.ts';
 
 function vault(t: { after(fn: () => void): void }) {
 	const root = mkdtempSync(join(tmpdir(), 'vault-'));
-	const db = createSqliteD1(':memory:', { migrate: ['notes'] });
+	const db = openSqlite(':memory:', { migrate: ['notes'] });
 	t.after(() => (db.close(), rmSync(root, { recursive: true, force: true })));
 	let clock = 1_700_000_000;
 	const put = (path: string, text: string) => {
@@ -76,7 +76,7 @@ test('a restored backup gets its search back', async (t) => {
 	put('classes/stats/a.md', '# One\nchi square');
 	await index.sync();
 	const { sql } = await dumpDatabase(db);
-	const back = createSqliteD1(':memory:');
+	const back = openSqlite(':memory:');
 	back.sqlite.exec(sql);
 	assert.equal((await searchNotes(back, 'chi')).length, 0);
 	await new NotesIndex(back, root).sync();

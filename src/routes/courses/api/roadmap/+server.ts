@@ -8,7 +8,7 @@ import type {
 	SemesterSeason
 } from '../../../../lib/courses/types.ts';
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request }) => {
 	let body: {
 		action?: 'validate' | 'autobuild';
 		program?: string | null;

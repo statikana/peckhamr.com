@@ -8,7 +8,8 @@
  *   METRICS_ALLOWED_EMAILS (verified). That is tracked in `metrics_grants`, keyed
  *   by the sha256 of the session token, written only by the Google OAuth callback.
  */
-import { getAuthDb, sha256Hex } from './cf.ts';
+import { sha256Hex } from './crypto.ts';
+import { services } from './services.ts';
 import { resolveAuth } from './auth.ts';
 
 export const METRICS_PATH = '/stats-ff2c94980836';
@@ -27,13 +28,11 @@ export function isMetricsEmailAllowed(email: string | null | undefined): boolean
 // ---------------------------------------------------------------------------
 
 /** Called from the Google OAuth callback only, after Google verified the email. */
-export async function grantMetricsAccess(
-	platform: App.Platform | undefined,
-	sessionToken: string,
+export async function grantMetricsAccess(sessionToken: string,
 	email: string
 ): Promise<boolean> {
 	if (!sessionToken || !isMetricsEmailAllowed(email)) return false;
-	const db = getAuthDb(platform);
+	const db = services().auth;
 	if (!db) return false;
 	const now = Date.now();
 	await db
@@ -52,11 +51,10 @@ export type MetricsAccess =
 	| { status: 'forbidden'; who: string };
 
 export async function checkMetricsAccess(
-	request: Request,
-	platform: App.Platform | undefined
+	request: Request
 ): Promise<MetricsAccess> {
-	const db = getAuthDb(platform);
-	const auth = await resolveAuth(request, platform);
+	const db = services().auth;
+	const auth = await resolveAuth(request);
 	// Only browser sessions count; master keys / API tokens never unlock the dashboard.
 	if (!auth || auth.authMethod !== 'session' || !auth.sessionToken || !db) {
 		return { status: 'anonymous' };
@@ -122,19 +120,16 @@ export interface HitPayload {
 
 export async function recordHit(
 	request: Request,
-	platform: App.Platform | undefined,
-	payload: HitPayload
+	payload: HitPayload,
+	/** Where the visitor is, from Cloudflare (hooks.server.ts). */
+	cf: IncomingRequestCfProperties = {}
 ): Promise<boolean> {
-	const db = getAuthDb(platform);
-	if (!db) return false;
+	const db = services().auth;
 	const path = clip(payload.path, 512);
 	if (!path.startsWith('/') || path.startsWith(METRICS_PATH)) return false;
 
 	const ua = clip(request.headers.get('user-agent'), 512);
 	const parsed = parseUserAgent(ua);
-	const cf = (platform?.cf ||
-		(request as unknown as { cf?: Record<string, unknown> }).cf ||
-		{}) as Record<string, unknown>;
 
 	// Strip our own origin from referrers so internal navigation shows as "(internal)".
 	let referrer = clip(payload.referrer, 512);
@@ -148,7 +143,7 @@ export async function recordHit(
 	let userEmail = '';
 	let isOwner = 0;
 	try {
-		const auth = await resolveAuth(request, platform);
+		const auth = await resolveAuth(request);
 		if (auth && auth.authMethod === 'session') {
 			userId = auth.user.id;
 			userEmail = auth.user.email;
@@ -208,8 +203,8 @@ export interface DashboardOptions {
 
 type Row = Record<string, unknown>;
 
-export async function getDashboard(platform: App.Platform | undefined, opts: DashboardOptions) {
-	const db = getAuthDb(platform);
+export async function getDashboard(opts: DashboardOptions) {
+	const db = services().auth;
 	if (!db) throw new Error('AUTH_DB binding missing');
 
 	const days = RANGES[opts.range];
