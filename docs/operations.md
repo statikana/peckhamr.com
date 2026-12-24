@@ -53,7 +53,7 @@ The site checks the rig every minute ([`alerts.ts`](../src/lib/server/alerts.ts)
 | Nightly maintenance | A step failed, or it hasn't run for 3 days |
 | The rig's health report is old | After 10 minutes |
 
-The numbers come from `rig-status` on the rig (`~/nixos/modules/rig/status.nix`). To try it: `systemd-run --unit=alert-test false` on the rig, wait 6 minutes, then `systemctl reset-failed alert-test`.
+The numbers come from `rig-status` on the rig (`~/nixos/modules/rig/status.nix`). To try it: `systemd-run --unit=alert-test false` on the rig, wait 8 minutes, then `systemctl reset-failed alert-test`.
 
 If the rig, its internet or the site is down, the site can't say so. UptimeRobot watches from outside for that.
 
