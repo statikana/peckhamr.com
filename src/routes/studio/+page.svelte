@@ -33,9 +33,6 @@
 
 	interface DeviceInfo {
 		online: boolean;
-		last_heartbeat: number;
-		tunnel_url: string;
-		gpu_status: string;
 		hostname: string;
 	}
 
@@ -58,12 +55,9 @@
 
 	let device = $state<DeviceInfo>({
 		online: false,
-		last_heartbeat: 0,
-		tunnel_url: '',
-		gpu_status: '',
 		hostname: 'ryan-nixos'
 	});
-	let localDaemonOnline = $state(false);
+	let rigOnline = $state(false);
 	let cosmoOwner = $state(false);
 
 	// Active media state
@@ -81,7 +75,9 @@
 	let progressPct = $state(0);
 	let progressLabel = $state('');
 	let engineMode = $state<EngineMode>('local');
-	let checkingPc = $state(false);
+	let checkingRig = $state(false);
+	/** The job the rig is on, for the Cancel button. */
+	let rigJobId = $state('');
 	let results = $state<JobResult[]>([]);
 	let activeTranscript = $state('');
 	let activeSrt = $state('');
@@ -89,25 +85,10 @@
 	let activeGuitarTab = $state('');
 	let theme = $state<'light' | 'dark'>('light');
 
-	// GPU jobs run on the rig's RTX 4090. The laptop's bridge (Auto Suite, ~/Documents/auto/bridge) relays
-	// them, so they need it online; they're owner-only (or a bridge on this machine, 127.0.0.1:8766).
-	let pcAvailable = $derived(localDaemonOnline || (cosmoOwner && device.online));
-	let pcGpuAllowed = $derived(cosmoOwner || localDaemonOnline);
-	let pcStatusDetail = $derived.by(() => {
-		const rig = device.gpu_status ? ` · ${device.gpu_status}` : '';
-		if (localDaemonOnline) return `Laptop bridge on this computer (127.0.0.1:8766)${rig}`;
-		if (device.online) {
-			const ago = device.last_heartbeat
-				? Math.max(0, Math.round((Date.now() - device.last_heartbeat) / 1000))
-				: 0;
-			return `Laptop bridge seen ${ago}s ago${rig}`;
-		}
-		if (device.last_heartbeat > 0) {
-			const mins = Math.max(1, Math.round((Date.now() - device.last_heartbeat) / 60000));
-			return `Laptop bridge offline (last seen ${mins < 60 ? `${mins}m` : `${Math.round(mins / 60)}h`} ago), so rig jobs can't be sent`;
-		}
-		return 'Laptop bridge offline · the browser engine is ready';
-	});
+	// The rig runs jobs itself (~/statikana/rig-runner), for the owner only. Guitar tabs are the exception:
+	// that tool is in Auto Suite, so they also need the laptop.
+	let rigAvailable = $derived(cosmoOwner && rigOnline);
+	let rigStatusDetail = $derived(rigOnline ? 'Ready for jobs' : 'Off, in Windows, or streaming a game');
 
 	function setEngineMode(next: EngineMode) {
 		engineMode = next;
@@ -257,32 +238,17 @@
 		return `rotate(${rot}deg) scale(${sx}, ${sy})`;
 	});
 
-	async function pollBackendStatus() {
-		checkingPc = true;
+	async function checkRig() {
+		checkingRig = true;
 		try {
-			// 1. Check local daemon on 127.0.0.1:8766
-			try {
-				const c = new AbortController();
-				const id = setTimeout(() => c.abort(), 1200);
-				const r = await fetch('http://127.0.0.1:8766/api/state', { signal: c.signal });
-				clearTimeout(id);
-				localDaemonOnline = r.ok;
-			} catch {
-				localDaemonOnline = false;
-			}
-
-			// 2. Check Cosmo D1 device state
-			try {
-				const res = await fetch(appUrl('cosmo', '/api?action=device_status'), { cache: 'no-store' });
-				if (res.ok) {
-					const data = (await res.json()) as { ok?: boolean; device?: typeof device };
-					if (data.ok && data.device) {
-						device = data.device;
-					}
-				}
-			} catch {}
+			const res = await fetch(appUrl('cosmo', '/api?action=device_status'), { cache: 'no-store' });
+			const data = (await res.json()) as { ok?: boolean; device?: DeviceInfo; rig?: { online: boolean } };
+			if (data.device) device = data.device;
+			rigOnline = !!data.rig?.online;
+		} catch {
+			rigOnline = false;
 		} finally {
-			checkingPc = false;
+			checkingRig = false;
 		}
 	}
 
@@ -300,8 +266,8 @@
 				engineMode = savedEng;
 			}
 		} catch {}
-		pollBackendStatus();
-		const timer = setInterval(pollBackendStatus, 5000);
+		checkRig();
+		const timer = setInterval(checkRig, 10_000);
 
 		void checkCosmoOwner();
 		const cosmoId = page.url.searchParams.get('cosmo');
@@ -406,6 +372,8 @@
 	// /studio/?cosmo=<file id>&folder=<folder id> opens a Drive file here (from Cosmo's "Edit in Studio"),
 	// and results can be saved back: into the source's folder, or a "Studio" folder for local files.
 	let cosmoSource = $state<{ id: string; folderId: string; name: string } | null>(null);
+	/** The file exactly as it came from Cosmo: the rig can read that from its own disk instead of an upload. */
+	let cosmoOriginal: File | null = null;
 	let cosmoSaved = $state<Record<string, string>>({});
 	let cosmoSaving = $state<Record<string, boolean>>({});
 
@@ -438,9 +406,9 @@
 	}
 
 	let ownerChecked = $state(false);
-	// A saved "Rig GPU" choice doesn't apply to visitors (not saved back, so the owner's choice is kept).
+	// A saved "Rig" choice doesn't apply to visitors (not saved back, so the owner's choice is kept).
 	$effect(() => {
-		if (ownerChecked && !pcGpuAllowed && engineMode === 'gpu') engineMode = 'local';
+		if (ownerChecked && !cosmoOwner && engineMode === 'gpu') engineMode = 'local';
 	});
 
 	async function loadFromCosmo(id: string, folderId: string) {
@@ -457,7 +425,8 @@
 			const blob = await res.blob();
 			const name = filenameFromDisposition(res.headers.get('content-disposition'), 'cosmo-file');
 			const type = (res.headers.get('content-type') || blob.type || '').split(';')[0].trim();
-			loadFiles([new File([blob], name, { type })]);
+			cosmoOriginal = new File([blob], name, { type });
+			loadFiles([cosmoOriginal]);
 			cosmoSource = { id, folderId, name };
 			statusMsg = `opened ${name} from cosmo; saving sends results back to its folder`;
 		} catch (e: any) {
@@ -1748,109 +1717,79 @@
 		};
 	}
 
-	async function convertViaServerOrBridge(file: File, options: Record<string, any>): Promise<JobResult> {
-		// 1. Try direct HTTP to local daemon (127.0.0.1:8766) or Cloudflare tunnel
-		const endpoints: string[] = [];
-		if (localDaemonOnline) endpoints.push('http://127.0.0.1:8766');
-		if (cosmoOwner && device.tunnel_url && device.online) endpoints.push(device.tunnel_url.replace(/\/$/, ''));
-
-		for (const base of endpoints) {
-			try {
-				const res = await fetch(`${base}/api/media/convert`, {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/octet-stream',
-						'X-Filename': encodeURIComponent(file.name),
-						'X-Options': encodeURIComponent(JSON.stringify(options))
-					},
-					body: file
-				});
-				const data = (await res.json()) as Record<string, any>;
-				if (data.ok) {
-					if (data.transcript) activeTranscript = data.transcript;
-					if (data.srt) activeSrt = data.srt;
-					if (data.vtt) activeVtt = data.vtt;
-					if (data.guitar_tab) activeGuitarTab = data.guitar_tab;
-					return {
-						id: `srv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-						inputName: file.name,
-						outputName: data.output_filename,
-						mediaType: data.media_type,
-						origSize: data.orig_size_bytes || file.size,
-						outSize: data.output_size_bytes || 0,
-						dimensions: data.output_dimensions,
-						downloadUrl: `${base}${data.download_url}`,
-						transcript: data.transcript,
-						srt: data.srt,
-						vtt: data.vtt,
-						guitarTab: data.guitar_tab,
-						elapsedSec: data.elapsed_sec,
-						engine: 'rig RTX 4090 (direct via laptop)'
-					};
+	/** Send a file to the rig and wait for it, however long it takes. */
+	async function convertOnRig(file: File, options: Record<string, any>): Promise<JobResult> {
+		progressLabel = 'sending to the rig';
+		const fromCosmo = file === cosmoOriginal && cosmoSource ? cosmoSource.id : '';
+		const upRes = await fetch(appUrl('cosmo', '/api'), {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/octet-stream',
+				'X-Studio-Job': '1',
+				'X-Filename': encodeURIComponent(file.name),
+				'X-Studio-Options': encodeURIComponent(JSON.stringify(options)),
+				...(fromCosmo ? { 'X-Studio-File': fromCosmo } : {})
+			},
+			body: fromCosmo ? 'cosmo' : file
+		});
+		const up = (await upRes.json().catch(() => ({}))) as { ok?: boolean; error?: string; id?: string };
+		if (!up.ok || !up.id) throw new Error(up.error || (upRes.status === 413 ? 'that is over the 100 MB upload limit. Put it in Cosmo and open it from there' : 'the rig did not take the job'));
+		rigJobId = up.id;
+		try {
+			let misses = 0;
+			for (;;) {
+				await new Promise((r) => setTimeout(r, 1500));
+				const st = (await fetch(appUrl('cosmo', `/api?action=studio_job&id=${encodeURIComponent(up.id)}`), { cache: 'no-store' })
+					.then((r) => r.json())
+					.catch(() => null)) as { job?: any } | null;
+				// A short outage (a deploy, a dropped connection) doesn't lose the job: it's on the rig.
+				if (!st?.job) {
+					if (++misses > 80) throw new Error('lost contact with the rig. The job may still finish; try again in a while');
+					continue;
 				}
-			} catch {}
-		}
-
-		// 2. Fallback: queue in /cosmo/api studio_jobs; the laptop bridge picks it up and runs it on the rig (owner only)
-		if (cosmoOwner && device.online) {
-			statusMsg = 'queuing for the rig GPU...';
-			const buf = await file.arrayBuffer();
-			const upRes = await fetch(appUrl('cosmo', '/api'), {
-				method: 'POST',
-				headers: {
-					'Content-Type': file.type || 'application/octet-stream',
-					'X-Studio-Job': '1',
-					'X-Filename': encodeURIComponent(file.name),
-					'X-Studio-Options': encodeURIComponent(JSON.stringify(options))
-				},
-				body: buf
-			});
-			const upData = (await upRes.json()) as { ok?: boolean; error?: string; id?: string };
-			if (!upData.ok || !upData.id) throw new Error(upData.error || 'queue failed');
-			const jobId = upData.id;
-
-			for (let attempt = 0; attempt < 45; attempt++) {
-				await new Promise((r) => setTimeout(r, 2000));
-				const stRes = await fetch(
-					appUrl('cosmo', `/api?action=studio_job&id=${encodeURIComponent(jobId)}`),
-					{ cache: 'no-store' }
-				);
-				const stData = (await stRes.json()) as { ok?: boolean; job?: any };
-				const found = stData.job;
-				if (found && found.status === 'converted') {
-					let meta: any = {};
-					try {
-						meta = JSON.parse(found.summary_json || '{}');
-					} catch {}
+				misses = 0;
+				const job = st.job;
+				let meta: any = {};
+				try {
+					meta = JSON.parse(job.summary_json || '{}');
+				} catch {}
+				if (job.status === 'queued') progressLabel = rigOnline ? 'waiting for the job before this one' : 'waiting for the rig to come back';
+				else if (job.status === 'running') {
+					progressPct = Number(meta.progress_pct) || 1;
+					progressLabel = String(meta.progress_what || 'starting').toLowerCase();
+				} else if (job.status === 'error') throw new Error(meta.error || 'the rig could not do this one');
+				else if (job.status === 'converted') {
 					if (meta.transcript) activeTranscript = meta.transcript;
 					if (meta.srt) activeSrt = meta.srt;
 					if (meta.vtt) activeVtt = meta.vtt;
 					if (meta.guitar_tab) activeGuitarTab = meta.guitar_tab;
 					return {
-						id: jobId,
+						id: up.id,
 						inputName: file.name,
-						outputName: found.output_filename || meta.output_filename || `converted_${file.name}`,
+						outputName: job.output_filename || `converted_${file.name}`,
 						mediaType: activeTab,
 						origSize: file.size,
 						outSize: meta.output_size_bytes || 0,
 						dimensions: meta.output_dimensions,
-						downloadUrl: appUrl('cosmo', `/api?action=studio_download&id=${encodeURIComponent(jobId)}&part=output`),
+						downloadUrl: appUrl('cosmo', `/api?action=studio_download&id=${encodeURIComponent(up.id)}&part=output`),
 						transcript: meta.transcript,
 						srt: meta.srt,
 						vtt: meta.vtt,
 						guitarTab: meta.guitar_tab,
 						elapsedSec: meta.elapsed_sec,
-						engine: 'rig RTX 4090 (queued via laptop)'
+						engine: 'the rig'
 					};
 				}
-				if (found && found.status === 'error') {
-					throw new Error('Rig GPU conversion failed');
-				}
 			}
-			throw new Error('conversion timed out waiting for daemon');
+		} finally {
+			rigJobId = '';
 		}
+	}
 
-		throw new Error('The laptop bridge is offline, and this needs the rig (server-only codec or transcription)');
+	async function cancelRigJob() {
+		if (!rigJobId) return;
+		progressLabel = 'cancelling';
+		await fetch(appUrl('cosmo', '/api'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'studio_cancel', id: rigJobId }) }).catch(() => {});
 	}
 
 	async function runConversion(files: File[] = filesQueue) {
@@ -1864,11 +1803,10 @@
 		statusMsg = 'processing...';
 		const options = buildOptionsPayload();
 
-		const useGpuServer = engineMode === 'gpu' && pcAvailable;
-		const fellBackFromOfflinePc = engineMode === 'gpu' && !pcAvailable;
-		if (fellBackFromOfflinePc) {
-			statusMsg = 'Rig GPU not available (laptop bridge offline): running in this browser...';
-		}
+		const needsLaptop = !!options.guitar_tab && !device.online;
+		const onRig = engineMode === 'gpu' && rigAvailable && !needsLaptop;
+		const fellBack = engineMode === 'gpu' && !onRig;
+		if (fellBack) statusMsg = needsLaptop ? 'guitar tabs on the rig need the laptop on: using this browser...' : 'the rig is not available: using this browser...';
 
 		// Multi-file Image/PDF -> single merged PDF in browser
 		if (
@@ -1876,7 +1814,7 @@
 			photoFormat === 'pdf' &&
 			files.length > 1 &&
 			pdfMergeQueue &&
-			(!photoTranscribe || !useGpuServer)
+			(!photoTranscribe || !onRig)
 		) {
 			try {
 				const mergedJob = await convertQueueToMergedPdfInBrowser(files);
@@ -1908,23 +1846,17 @@
 		try {
 			for (let i = 0; i < files.length; i++) {
 				const f = files[i];
-				statusMsg = `${useGpuServer ? 'Rig GPU' : 'Browser'} converting ${i + 1}/${files.length}: ${f.name}`;
+				statusMsg = `${onRig ? 'Rig' : 'Browser'} working on ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${f.name}`;
 
-				if (useGpuServer) {
-					try {
-						const job = await convertViaServerOrBridge(f, options);
-						results = [job, ...results];
-					} catch {
-						statusMsg = `Rig GPU unreachable: falling back to the browser for ${f.name}...`;
-						const localJobs = await runLocalForFile(f);
-						results = [...localJobs.reverse(), ...results];
-					}
+				if (onRig) {
+					// If the rig can't do it, say why. Quietly starting over in the browser could take an hour.
+					results = [await convertOnRig(f, options), ...results];
 				} else {
 					const localJobs = await runLocalForFile(f);
 					results = [...localJobs.reverse(), ...results];
 				}
 			}
-			statusMsg = `done (${files.length} file${files.length > 1 ? 's' : ''}${fellBackFromOfflinePc ? ' · ran locally' : ''})`;
+			statusMsg = `done (${files.length} file${files.length > 1 ? 's' : ''}${fellBack ? ' · in this browser' : ''})`;
 		} catch (err: any) {
 			statusMsg = `error: ${err?.message || err}`;
 		} finally {
@@ -2036,7 +1968,7 @@
 			{#if statusMsg}
 		<span class="msg">{statusMsg}</span>
 	{/if}
-	{#if pcGpuAllowed}
+	{#if cosmoOwner}
 	<div class="engine-toggle" role="group" aria-label="Processing engine">
 		<button
 			type="button"
@@ -2052,24 +1984,22 @@
 			class="engine-btn"
 			class:active={engineMode === 'gpu'}
 			onclick={() => setEngineMode('gpu')}
-			title={pcAvailable
-				? `Run on the rig's RTX 4090, relayed by the laptop (${pcStatusDetail})`
-				: "The laptop bridge is offline, so jobs can't reach the rig; they'll run in this browser"}
+			title={rigAvailable ? 'Run on the rig at home' : "The rig isn't taking jobs right now, so they'll run in this browser"}
 		>
-			Rig GPU
+			Rig
 		</button>
 	</div>
 	<button
 		type="button"
 		class="status"
-		class:online={pcAvailable}
-		class:offline={!pcAvailable}
-		onclick={pollBackendStatus}
-		title="{pcStatusDetail}. Click to check again."
+		class:online={rigAvailable}
+		class:offline={!rigAvailable}
+		onclick={checkRig}
+		title="{rigStatusDetail}. Click to check again."
 	>
 		<span class="dot"></span>
-		<span>Rig: {pcAvailable ? 'Available' : 'Not available'}</span>
-		<span class="pc-refresh" class:spin={checkingPc} aria-hidden="true">↻</span>
+		<span>Rig: {rigAvailable ? 'Available' : 'Not available'}</span>
+		<span class="pc-refresh" class:spin={checkingRig} aria-hidden="true">↻</span>
 	</button>
 	{/if}
 </SiteBar>
@@ -2078,15 +2008,15 @@
 	<section class="intro">
 		<p class="b-kicker">Photos · PDFs · video · audio</p>
 		<p class="intro-sub">
-			{pcGpuAllowed ? "Convert, trim, OCR and transcribe, in this browser or on the rig's RTX 4090 (the laptop relays those jobs, so it has to be on)." : 'Convert, trim, OCR and transcribe, right in this browser.'}
+			{cosmoOwner ? 'Convert, trim, OCR and transcribe, in this browser or on the rig at home.' : 'Convert, trim, OCR and transcribe, right in this browser.'}
 		</p>
 			{#if cosmoOwner}
 			<details class="api-doc">
 				<summary>Use Studio from a script or AI agent</summary>
 				<p>
-					Send a file to <code>/studio/api</code> with an API token from Cosmo (Account, then API tokens). Convert,
-					transcribe and OCR run on the rig's RTX 4090, relayed by the laptop (so it has to be on); TeX runs on the rig
-					directly. Up to 100 MB per request.
+					Send a file to <code>/studio/api</code> with an API token from Cosmo (Account, then API tokens). Everything runs on
+					the rig. Up to 100 MB per request, or any size for a file that's already in Cosmo:
+					<code>&file=&lt;its id&gt;</code> instead of a body.
 				</p>
 				<pre><code>curl -T clip.mov -H "Content-Type: application/octet-stream" -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=convert&name=clip.mov&format=mp4"
 curl -T lecture.m4a -H "Content-Type: application/octet-stream" -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=transcribe&name=lecture.m4a&save=1"
@@ -2094,7 +2024,7 @@ curl -T scan.jpg -H "Content-Type: application/octet-stream" -H "Authorization: 
 curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization: Bearer pk_…" "{page.url.origin}/studio/api?op=tex&name=paper.zip&main=paper.tex"</code></pre>
 				<p>
 					Each returns a <code>status_url</code>; poll it until <code>status</code> is <code>converted</code>. Text from
-					transcribe and OCR is in <code>job.text</code>, the converted file at <code>job.download_url</code>.
+					transcribe and OCR is in <code>job.text</code>, the converted file at <code>job.download_url</code>. <code>DELETE</code> cancels.
 					<code>&save=1</code> also puts the result in Drive (<code>&folder_id=</code> to pick a folder). Studio settings go in
 					<code>&options=</code> as URL-encoded JSON. Links with the Studio permission work the same way with
 					<code>?key=</code> instead of a token.
@@ -2103,24 +2033,22 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 		{/if}
 	</section>
 
-	{#if pcGpuAllowed}
-	<div class="pc-banner" class:online={pcAvailable} class:warn={engineMode === 'gpu' && !pcAvailable}>
+	{#if cosmoOwner}
+	<div class="pc-banner" class:online={rigAvailable} class:warn={engineMode === 'gpu' && !rigAvailable}>
 		<span class="pc-banner-left">
 			<span class="dot"></span>
-			<strong>{pcAvailable ? 'Rig GPU available' : 'Rig GPU not available'}</strong>
+			<strong>{rigAvailable ? 'Rig available' : 'Rig not available'}</strong>
 			<span class="sep">·</span>
-			<span class="muted">{pcStatusDetail}</span>
+			<span class="muted">{rigStatusDetail}</span>
 		</span>
 		<span class="pc-banner-right">
-			{#if engineMode === 'gpu' && !pcAvailable}
-				<span class="warn-text">Laptop bridge offline: jobs will run in this browser</span>
+			{#if engineMode === 'gpu' && !rigAvailable}
+				<span class="warn-text">Jobs will run in this browser</span>
 				<button type="button" class="btn-xs" onclick={() => setEngineMode('local')}>
 					switch to local
 				</button>
-			{:else if engineMode === 'local'}
-				<span class="muted">Running in this browser</span>
 			{:else}
-				<span class="muted">Jobs run on the rig's RTX 4090 (sent through the laptop)</span>
+				<span class="muted">{engineMode === 'local' ? 'Running in this browser' : 'Jobs run on the rig'}</span>
 			{/if}
 		</span>
 	</div>
@@ -2131,7 +2059,8 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 			<div class="progress-track">
 				<div class="progress-fill" style="width: {Math.max(4, progressPct)}%;"></div>
 			</div>
-			<span class="progress-text">{progressLabel || statusMsg} ({progressPct}%)</span>
+			<span class="progress-text">{progressLabel || statusMsg}{progressPct ? ` (${progressPct}%)` : ''}</span>
+			{#if rigJobId}<button type="button" class="btn-xs" onclick={cancelRigJob}>Cancel</button>{/if}
 		</div>
 	{/if}
 
@@ -2592,7 +2521,7 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 					<label class="chk"><input type="checkbox" bind:checked={photoSepia} /><span>sepia</span><InfoTip text={PHOTO_HELP.sepia} label="sepia" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={photoAutocontrast} /><span>auto-level</span><InfoTip text={PHOTO_HELP.autoLevel} label="auto-level" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={photoDocScan} /><span>doc scan</span><InfoTip text={PHOTO_HELP.docScan} label="doc scan" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={photoTranscribe} /><span>ocr ({engineMode === 'gpu' && pcAvailable ? 'vlm latex' : 'browser tesseract'})</span><InfoTip text={PHOTO_HELP.ocr} label="OCR" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={photoTranscribe} /><span>ocr ({engineMode === 'gpu' && rigAvailable ? 'on the rig, with LaTeX' : 'browser tesseract'})</span><InfoTip text={PHOTO_HELP.ocr} label="OCR" /></label>
 				</div>
 
 				{#if photoTranscribe}
@@ -2713,7 +2642,7 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 					<label class="chk"><input type="checkbox" bind:checked={videoMute} /><span>strip audio</span><InfoTip text={VIDEO_HELP.mute} label="strip audio" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoNormalize} /><span>loudnorm</span><InfoTip text={VIDEO_HELP.loudnorm} label="loudnorm" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoGrayscale} /><span>grayscale</span><InfoTip text={VIDEO_HELP.grayscale} label="grayscale" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'rig whisper' : 'browser whisper'})</span><InfoTip text={VIDEO_HELP.transcribe} label="transcribe" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={videoTranscribe} /><span>transcribe ({engineMode === 'gpu' && rigAvailable ? 'on the rig' : 'browser whisper'})</span><InfoTip text={VIDEO_HELP.transcribe} label="transcribe" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={videoBurnSubs} /><span>burn-in subtitles</span><InfoTip text={VIDEO_HELP.burnSubs} label="burn-in subtitles" /></label>
 				</div>
 
@@ -2813,8 +2742,8 @@ curl -T paper.zip -H "Content-Type: application/octet-stream" -H "Authorization:
 					<label class="chk"><input type="checkbox" bind:checked={audioStripSilence} /><span>strip silence</span><InfoTip text={AUDIO_HELP.stripSilence} label="strip silence" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioVoiceClean} /><span>voice bandpass</span><InfoTip text={AUDIO_HELP.voiceClean} label="voice bandpass" /></label>
 					<label class="chk"><input type="checkbox" bind:checked={audioReverse} /><span>reverse</span><InfoTip text={AUDIO_HELP.reverse} label="reverse" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && pcAvailable ? 'rig whisper' : 'browser whisper'})</span><InfoTip text={AUDIO_HELP.transcribe} label="transcribe" /></label>
-					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && pcAvailable ? 'rig hpss' : 'browser'})</span><InfoTip text={AUDIO_HELP.guitarTab} label="guitar tab" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioTranscribe} /><span>transcribe ({engineMode === 'gpu' && rigAvailable ? 'on the rig' : 'browser whisper'})</span><InfoTip text={AUDIO_HELP.transcribe} label="transcribe" /></label>
+					<label class="chk"><input type="checkbox" bind:checked={audioGuitarTab} /><span>guitar -> tab ({engineMode === 'gpu' && rigAvailable && device.online ? 'on the rig, through the laptop' : 'browser'})</span><InfoTip text={AUDIO_HELP.guitarTab} label="guitar tab" /></label>
 				</div>
 			{/if}
 		</section>

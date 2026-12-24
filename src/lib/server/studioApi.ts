@@ -1,7 +1,8 @@
 /**
- * Studio API (/studio/api): convert, transcribe or OCR a file through the studio_jobs queue. The
- * laptop's bridge (Auto Suite, ~/Documents/auto/bridge) picks up 'queued' jobs, runs them on the
- * rig's RTX 4090 and uploads the output; 'tex' jobs are signed for the rig runner instead.
+ * Studio API (/studio/api): convert, transcribe or OCR a file, or compile TeX, through the
+ * studio_jobs queue. Jobs are signed for the rig runner (~/statikana/rig-runner), which runs each
+ * in a sandbox on the rig. Guitar tabs are the exception: that tool lives in Auto Suite, so those
+ * jobs go unsigned to the laptop's bridge (~/Documents/auto/bridge), which needs the laptop on.
  *
  * Callers: the owner (session or an API token: Authorization: Bearer pk_…), or anyone holding an
  * access key with the convert permission (?key=<token>), up to the key's per-file size cap.
@@ -10,12 +11,12 @@
  */
 import { randomHex } from './cf.ts';
 import { KeyError, MB, type KeyRow } from './driveKeys.ts';
-import { RUNNER_TYPES, TICKET_TTL_MS, TICKET_VERSION, sha256Hex, signTicket } from './runnerTicket.ts';
+import { RUNNER_TYPES, TICKET_TTL_MS, TICKET_VERSION, sha256Hex, sha256Stream, signTicket } from './runnerTicket.ts';
 import { notifyUpload } from './webPush.ts';
 
 export type StudioOp = 'convert' | 'transcribe' | 'ocr' | 'tex';
 export const STUDIO_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr', 'tex'];
-/** Ops the laptop bridge runs on the rig (Studio permission); 'tex' runs on the rig runner (TeX permission). */
+/** Ops that need a link's Studio permission; 'tex' has its own. */
 export const MEDIA_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];
 export const TEX_ENGINES = ['pdflatex', 'xelatex', 'lualatex'] as const;
 /** TeX sources are small; a .zip project with images stays well under this. */
@@ -26,7 +27,7 @@ export const JOB_RETENTION_MS = 7 * 24 * 3600 * 1000;
 
 type Media = 'photo' | 'video' | 'audio';
 
-/** The option names Studio's own page sends for each kind of file (the laptop bridge reads these). */
+/** The option names Studio's own page sends for each kind of file (the runner's media/studio_job.py reads these). */
 const ALLOWED: Record<Media, readonly string[]> = {
 	photo: [
 		'quality', 'scale_pct', 'max_dim', 'width', 'height', 'rotate_deg', 'flip_h', 'flip_v', 'crop_aspect', 'crop_rect',
@@ -91,7 +92,7 @@ export function buildTexOptions(name: string, main: string, engine: string) {
 	return { main: isZip ? cleanTexPath(main) : single, engine: eng, project: isZip ? 'zip' : 'single' };
 }
 
-/** Options for the laptop bridge, in the same shape Studio's page sends. Throws KeyError(400). */
+/** Options for a job, in the same shape Studio's page sends. Throws KeyError(400). */
 export function buildJobOptions(op: StudioOp, mime: string, name: string, format: string, extra: Record<string, unknown>) {
 	if (!MEDIA_OPS.includes(op)) throw new KeyError('op must be convert, transcribe, ocr or tex', 400);
 	const media = mediaTypeOf(mime, name);
@@ -109,8 +110,25 @@ export function buildJobOptions(op: StudioOp, mime: string, name: string, format
 		}
 	}
 	options.format = op === 'convert' ? fmt : extOf(name) || (media === 'audio' ? 'mp3' : media === 'video' ? 'mp4' : 'png');
-	if (op !== 'convert') options.transcribe = true;
+	if (op !== 'convert') {
+		options.transcribe = true;
+		// Just the words: no point converting a whole video to the format it already has.
+		options.only_text = true;
+	}
 	return options;
+}
+
+/**
+ * A job from Studio's own page, which sends everything on screen at once: a format, and maybe the
+ * text too.
+ */
+export function pageJob(mime: string, name: string, raw: Record<string, unknown>): { op: StudioOp; options: Record<string, unknown> } {
+	const media = mediaTypeOf(mime, name);
+	if (!media) throw new KeyError('Studio handles images, PDFs, video and audio', 415);
+	const options = buildJobOptions('convert', mime, name, String(raw.format || ''), raw);
+	const words = raw.transcribe === true;
+	if (words) options.transcribe = true;
+	return { op: words ? (media === 'photo' ? 'ocr' : 'transcribe') : 'convert', options };
 }
 
 export interface QueueInput {
@@ -122,7 +140,9 @@ export interface QueueInput {
 	options: Record<string, unknown>;
 	/** null = don't save; '' = My Drive. */
 	saveFolderId: string | null;
-	/** Rig runner jobs (tex) are signed; needs RUNNER_SECRET and the buffered input. */
+	/** The file in Cosmo this is about: what the rig reads in it becomes its search text. */
+	cosmoFileId?: string;
+	/** Signs the job for the rig runner. */
 	runnerSecret?: string;
 }
 
@@ -145,38 +165,46 @@ export async function saveTarget(db: D1Database, ownerId: string, key: KeyRow | 
 	return folderId;
 }
 
-export async function queueJob(db: D1Database, bucket: R2Bucket, input: QueueInput, body: ReadableStream | ArrayBuffer, now: number) {
+/** What to work on: bytes from the request, or a file already on the rig (in Cosmo's folder). */
+export type JobInput = ArrayBuffer | { path: string };
+
+export async function queueJob(db: D1Database, bucket: R2Bucket, input: QueueInput, from: JobInput, now: number) {
 	const id = `sjob_${now.toString(36)}_${randomHex(8)}`;
 	const r2Key = `studio-jobs/${id}/in`;
+	const forRunner = input.op in RUNNER_TYPES && !input.options.guitar_tab;
+	if (forRunner && !input.runnerSecret) throw new KeyError('The rig isn’t set up for this yet', 503);
+	const meta = { httpMetadata: { contentType: input.mime || 'application/octet-stream' } };
+	// Always a copy, so the job doesn't notice if the original changes and cleaning up can't touch it.
+	if (from instanceof ArrayBuffer) await bucket.put(r2Key, from, meta);
+	else await bucket.putFile(r2Key, from.path, meta);
 	let ticket = '';
-	if (input.op in RUNNER_TYPES) {
-		if (!(body instanceof ArrayBuffer)) throw new Error('runner jobs need the input buffered');
-		if (!input.runnerSecret) throw new KeyError('TeX isn’t set up on this site yet', 503);
+	if (forRunner) {
+		const sum = from instanceof ArrayBuffer ? { sha256: await sha256Hex(from), bytes: from.byteLength } : await sha256Stream((await bucket.get(r2Key))!.body);
 		const ref = input.key ? (await sha256Hex(new TextEncoder().encode(input.key.token).buffer as ArrayBuffer)).slice(0, 8) : 'owner';
 		const signed = await signTicket(
 			{
 				v: TICKET_VERSION,
 				job: id,
 				type: input.op,
-				input: { r2_key: r2Key, bytes: body.byteLength, sha256: await sha256Hex(body), name: input.name },
-				options: input.options as Record<string, string>,
-				limits: RUNNER_TYPES[input.op],
+				input: { r2_key: r2Key, ...sum, name: input.name },
+				// Tickets hold whole numbers only, and Studio's settings don't, so they go in as text.
+				options: input.op === 'tex' ? (input.options as Record<string, string>) : { studio: JSON.stringify(input.options) },
+				limits: { ...RUNNER_TYPES[input.op], gpu: RUNNER_TYPES[input.op].gpu && (input.op === 'transcribe' || !!input.options.burn_subtitles) },
 				caller: { kind: input.key ? 'key' : 'owner', ref },
 				issued_at: now,
 				expires_at: now + TICKET_TTL_MS
 			},
-			input.runnerSecret
+			input.runnerSecret!
 		);
 		ticket = JSON.stringify(signed);
 	}
-	await bucket.put(r2Key, body, { httpMetadata: { contentType: input.mime || 'application/octet-stream' } });
 	await db
 		.prepare(
 			`INSERT INTO studio_jobs
 			 (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id, key_token, op, save_folder_id, ticket)
 			 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`
 		)
-		.bind(id, input.name, input.mime, JSON.stringify(input.options), r2Key, now, now, input.ownerId, input.key?.token || '', input.op, input.saveFolderId, ticket)
+		.bind(id, input.name, input.mime, JSON.stringify({ ...input.options, ...(input.cosmoFileId ? { cosmo_file: input.cosmoFileId } : {}) }), r2Key, now, now, input.ownerId, input.key?.token || '', input.op, input.saveFolderId, ticket)
 		.run();
 	return id;
 }
@@ -231,6 +259,7 @@ export function jobView(job: JobRow, base: string, auth: string) {
 		output_size: done ? meta.output_size_bytes || 0 : 0,
 		download_url: done && job.output_r2_key ? `${base}?job=${job.id}&download=1${auth}` : '',
 		text: done ? meta.transcript || '' : '',
+		progress: job.status === 'running' ? { pct: Number(meta.progress_pct) || 0, what: String(meta.progress_what || '') } : null,
 		/** TeX: the compiler's log (on success and on failure). */
 		log: meta.log || '',
 		error: job.status === 'error' ? meta.error || 'The job failed' : '',
@@ -249,7 +278,7 @@ function stemOf(name: string): string {
 }
 
 /**
- * Called when the bridge uploads a job's output: saves it into Drive if the job asked to. For
+ * Called when a job's output is in: saves it into Drive if the job asked to. For
  * transcribe and OCR the saved file is the text (.txt); for convert, the converted file.
  * A key job saves only while the key still exists, is open, may add files and has a slot left.
  */
@@ -257,7 +286,7 @@ export async function saveJobResult(
 	db: D1Database,
 	bucket: R2Bucket,
 	jobId: string,
-	output: { bytes: ArrayBuffer; name: string; mime: string },
+	output: { key: string; size: number; name: string; mime: string },
 	now: number
 ): Promise<{ savedFileId: string; error: string } | null> {
 	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
@@ -270,10 +299,10 @@ export async function saveJobResult(
 	const meta = summaryOf(job);
 	const asText = job.op === 'transcribe' || job.op === 'ocr';
 	const text = asText ? String(meta.transcript || '') : '';
-	const data = asText && text ? new TextEncoder().encode(text).buffer : output.bytes;
-	const name = asText && text ? `${stemOf(job.filename)}.txt` : output.name || `converted_${job.filename}`;
-	const mime = asText && text ? 'text/plain' : output.mime || 'application/octet-stream';
-	const size = data.byteLength;
+	const data = asText && text ? new TextEncoder().encode(text) : null;
+	const name = asText && text ? `${stemOf(job.filename)}.${job.op === 'ocr' ? 'md' : 'txt'}` : output.name || `converted_${job.filename}`;
+	const mime = asText && text ? (job.op === 'ocr' ? 'text/markdown' : 'text/plain') : output.mime || 'application/octet-stream';
+	const size = data ? data.byteLength : output.size;
 	let folderId = job.save_folder_id;
 	let ownerId = job.owner_id;
 	let key: KeyRow | null = null;
@@ -299,7 +328,8 @@ export async function saveJobResult(
 
 	const fileId = `fil_${now.toString(36)}_${randomHex(5)}`;
 	const r2Key = `drive/${ownerId}/${fileId}`;
-	await bucket.put(r2Key, data, { httpMetadata: { contentType: mime } });
+	if (data) await bucket.put(r2Key, data, { httpMetadata: { contentType: mime } });
+	else await bucket.putFile(r2Key, bucket.blobPath(output.key), { httpMetadata: { contentType: mime } });
 	const via = key ? ` via link${key.label ? ` "${key.label}"` : ''}` : '';
 	await db.batch([
 		db
@@ -319,6 +349,22 @@ export async function saveJobResult(
 	]);
 	if (key) await notifyUpload(db, fileId).catch(() => {});
 	return { savedFileId: fileId, error: '' };
+}
+
+/** Words read out of a file that's in Cosmo make it searchable. */
+export async function keepText(db: D1Database, jobId: string, now: number): Promise<void> {
+	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
+	const fileId = job && (JSON.parse(job.options_json || '{}') as { cosmo_file?: string }).cosmo_file;
+	if (!fileId || (job.op !== 'transcribe' && job.op !== 'ocr')) return;
+	const text = String(summaryOf(job).transcript || '').slice(0, 400_000);
+	await db
+		.prepare(
+			`INSERT INTO drive_file_text (file_id, owner_id, source, text, updated_at)
+			 SELECT id, owner_id, ?, ?, ? FROM drive_files WHERE id = ? AND owner_id = ?
+			 ON CONFLICT(file_id) DO UPDATE SET source = excluded.source, text = excluded.text, updated_at = excluded.updated_at`
+		)
+		.bind(text.trim() ? (job.op === 'ocr' ? 'ocr' : 'transcript') : 'none', text, now, fileId, job.owner_id)
+		.run();
 }
 
 /** Nightly: delete Studio job files and rows older than JOB_RETENTION_MS. */

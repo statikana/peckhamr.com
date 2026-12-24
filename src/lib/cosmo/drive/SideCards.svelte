@@ -32,8 +32,8 @@
 			<p>{index.label || 'Starting…'}</p>
 			<button type="button" onclick={() => (index.stopping = true)} disabled={index.stopping}>{index.stopping ? 'Stopping…' : 'Stop after this file'}</button>
 		{:else}
-			<p>The text in {index.summary} can't be searched yet. This browser reads it{index.fast.length ? '' : ', at about the speed it plays'}.</p>
-			{#if index.slow.length && index.fast.length}
+			<p>The text in {index.summary} can't be searched yet. {index.slowHere && !index.fast.length ? 'This browser can read it, at about the speed it plays.' : ''}</p>
+			{#if index.slowHere && index.fast.length}
 				<label><input type="checkbox" bind:checked={index.withSlow} /> Recordings too (slow)</label>
 			{/if}
 			<button type="button" onclick={() => index.add(index.batch)}>{index.button}</button>

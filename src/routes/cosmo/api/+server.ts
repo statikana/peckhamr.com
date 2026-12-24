@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { COSMO_KEY } from '../../../lib/server/node/cosmoTree.ts';
 import { cosmoZip } from '../../../lib/server/cosmoZip.ts';
 import { zipStream } from '../../../lib/server/node/zipStream.ts';
 import { disposition } from '../../../lib/server/rigFiles.ts';
@@ -8,8 +9,8 @@ import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts
 import { driveRoom } from '../../../lib/server/driveRoom.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
-import { saveJobResult } from '../../../lib/server/studioApi.ts';
-import { claimJob, cleanRunnerName, completeJob, failJob, storeOutput } from '../../../lib/server/runnerQueue.ts';
+import { pageJob, queueJob, saveJobResult } from '../../../lib/server/studioApi.ts';
+import { cancelJob, claimJob, cleanRunnerName, completeJob, failJob, reportProgress, runnerOnline, storeOutput } from '../../../lib/server/runnerQueue.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	KeyError,
@@ -27,6 +28,7 @@ import {
 	getDriveBucket,
 	getCosmoTree,
 	getDriveDb,
+	getEnvVar,
 	jsonResponse,
 	randomHex,
 	sha256Hex
@@ -192,7 +194,7 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		const device = buildDeviceSummary(dev, now, false);
 		const auth = await resolveAuth(request, platform).catch(() => null);
 		if (!auth?.isOwner) device.tunnel_url = '';
-		return jsonResponse({ ok: true, now, device });
+		return jsonResponse({ ok: true, now, device, rig: { online: await runnerOnline(db, 'studio', now) } });
 	}
 
 	// ---- Public Studio GPU job poll & download (scoped by unguessable job ID) ----
@@ -481,6 +483,11 @@ const TREE_ACTIONS = new Set(['create_folder', 'rename', 'move', 'trash', 'resto
 export const POST: RequestHandler = async (event) => {
 	const tree = getCosmoTree(event.platform);
 	const json = (event.request.headers.get('content-type') || '').toLowerCase().includes('application/json');
+	// The server takes requests of gigabytes, for results from the rig. Nothing sent here needs that.
+	const size = Number(event.request.headers.get('content-length') || 0);
+	if (size > (json ? 20 : 1024) * 1024 ** 2) {
+		return jsonResponse({ ok: false, error: 'Too big to send this way. Put it in Cosmo’s folder (~/Cosmo on the laptop) instead' }, 413);
+	}
 	const action = json ? String(((await event.request.clone().json().catch(() => ({}))) as { action?: unknown }).action ?? '') : '';
 	if (tree && TREE_ACTIONS.has(action)) return tree.change(async () => post(event));
 	const res = await post(event);
@@ -516,19 +523,27 @@ const post: RequestHandler = async ({ request, platform }) => {
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const fname = sanitizeName(decodeURIComponent(request.headers.get('x-filename') || `studio_${now}.bin`));
 		const mime = contentType.split(';')[0].trim() || 'application/octet-stream';
-		const optionsJson = decodeURIComponent(studioHeader(request.headers, 'options') || '{}');
-		const id = `sjob_${now.toString(36)}_${randomHex(5)}`;
-		// New jobs use studio-jobs/; older rows keep their stored media-jobs/ keys.
-		const r2Key = `studio-jobs/${id}/in`;
-		const buf = await request.arrayBuffer();
-		await bucket.put(r2Key, buf, { httpMetadata: { contentType: mime } });
-		await db
-			.prepare(
-				`INSERT INTO studio_jobs (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id)
-				 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
-			)
-			.bind(id, fname, mime, optionsJson, r2Key, now, now, ownerId)
-			.run();
+		let raw: Record<string, unknown> = {};
+		try {
+			raw = JSON.parse(decodeURIComponent(studioHeader(request.headers, 'options') || '{}'));
+		} catch {
+			return jsonResponse({ ok: false, error: 'The settings didn’t arrive in one piece' }, 400);
+		}
+		let id: string;
+		try {
+			const { op, options } = pageJob(mime, fname, raw);
+			// A file that's in Cosmo already is read from its folder, whatever its size.
+			const cosmoId = (studioHeader(request.headers, 'file') || '').trim();
+			const inCosmo = cosmoId ? await db.prepare('SELECT r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(cosmoId, ownerId).first<{ r2_key: string }>() : null;
+			const tree = getCosmoTree(platform);
+			if (cosmoId && (!tree || !inCosmo?.r2_key.startsWith(COSMO_KEY))) throw new KeyError('That file isn’t in Cosmo any more', 404);
+			const from = inCosmo ? { path: tree!.abs(inCosmo.r2_key.slice(COSMO_KEY.length)) } : await request.arrayBuffer();
+			const runnerSecret = getEnvVar(platform, 'RUNNER_SECRET') || getEnvVar(platform, 'RIG_RUNNER_SECRET');
+			id = await queueJob(db, bucket, { ownerId, key: null, op, name: fname, mime, options, saveFolderId: null, runnerSecret, cosmoFileId: cosmoId || undefined }, from, now);
+		} catch (err) {
+			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
+			throw err;
+		}
 		return jsonResponse({ ok: true, id, status: 'queued' });
 	}
 
@@ -560,7 +575,7 @@ const post: RequestHandler = async ({ request, platform }) => {
 				.bind(outKey, outFile.name, outFile.type || 'application/octet-stream', summaryJson, now, jobId)
 				.run();
 			// Studio API jobs that asked to save their result into Drive.
-			const saved = await saveJobResult(db, bucket, jobId, { bytes: outBytes, name: outFile.name, mime: outFile.type }, now).catch((err) => {
+			const saved = await saveJobResult(db, bucket, jobId, { key: outKey, size: outBytes.byteLength, name: outFile.name, mime: outFile.type }, now).catch((err) => {
 				console.error('studio save failed', err);
 				return null;
 			});
@@ -733,6 +748,14 @@ const post: RequestHandler = async ({ request, platform }) => {
 		} catch (err) {
 			return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'complete failed' }, 409);
 		}
+	}
+
+	if (action === 'runner_progress') {
+		return jsonResponse({ ok: true, wanted: await reportProgress(db, String(body.id || ''), cleanRunnerName(body.runner), Number(body.pct), String(body.what || ''), now) });
+	}
+
+	if (action === 'studio_cancel') {
+		return jsonResponse({ ok: true, cancelled: await cancelJob(db, String(body.id || ''), now) });
 	}
 
 	if (action === 'runner_fail') {
@@ -1030,7 +1053,7 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 	if (url.searchParams.get('action') !== 'runner_output') return jsonResponse({ ok: false, error: 'Unknown PUT action' }, 400);
 	try {
 		const mime = (request.headers.get('content-type') || '').split(';')[0].trim();
-		const stored = await storeOutput(db, bucket, String(url.searchParams.get('id') || ''), cleanRunnerName(url.searchParams.get('runner')), await request.arrayBuffer(), mime);
+		const stored = await storeOutput(db, bucket, String(url.searchParams.get('id') || ''), cleanRunnerName(url.searchParams.get('runner')), request.body ?? new ArrayBuffer(0), Number(request.headers.get('content-length') || 0), mime);
 		return jsonResponse({ ok: true, ...stored });
 	} catch (err) {
 		return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'upload failed' }, 409);

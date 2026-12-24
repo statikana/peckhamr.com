@@ -37,7 +37,7 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 | Site errors | `journalctl -u peckhamr -e` |
 | `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status srv-cosmo.mount var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
 | TeX builds stuck | `journalctl -u rig-runner -e` |
-| Studio's Rig GPU not available | The laptop has to be on: `systemctl --user status auto-cosmo-daemon` there |
+| Studio says the rig isn't available | Is a game streaming? Then `journalctl -u rig-runner -e` |
 | Domain not attached after an edge deploy | Attach it under Workers > peckhamr-edge > Domains & Routes |
 
 ## Where jobs run
@@ -45,10 +45,11 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 | Job | Runs on | Needs |
 |---|---|---|
 | TeX to PDF | The rig, sandboxed by `rig-runner` | The rig |
-| Studio "Rig GPU": convert, transcribe, OCR | The rig's GPU, relayed by the laptop's bridge | The rig and the laptop |
+| Studio "Rig", and Cosmo's Transcribe: convert, transcribe, OCR | The same, in a lane of their own | The rig, and no game streaming |
+| Guitar tabs in Studio | The rig, relayed by the laptop's bridge | The rig and the laptop |
 | Studio "Local" | The visitor's browser | Nothing |
 
-TeX jobs are signed by the site and checked by the runner. The limits in `src/lib/server/runnerTicket.ts` and the runner's `src/ticket.rs` have to match.
+Jobs are signed by the site and checked by the runner. The limits in `src/lib/server/runnerTicket.ts` and the runner's `src/ticket.rs` have to match. An hour of speech takes a little over a minute.
 
 ## Data and migrations
 

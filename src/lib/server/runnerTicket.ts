@@ -9,6 +9,7 @@
  * JSON.stringify does. The Rust runner implements the same rule; both test against the same
  * vector (RUNNER_TICKET_VECTOR below, mirrored in rig-runner/tests/vectors.json).
  */
+import { createHash } from 'node:crypto';
 import { MB } from './driveKeys.ts';
 
 export const TICKET_VERSION = 1;
@@ -24,7 +25,12 @@ export interface RunnerLimits {
 
 /** Job types the runner knows, with the most each may use. The runner keeps its own copy of these ceilings. */
 export const RUNNER_TYPES: Record<string, RunnerLimits> = {
-	tex: { max_seconds: 120, max_memory_mb: 2048, max_output_bytes: 50 * MB, gpu: false }
+	tex: { max_seconds: 120, max_memory_mb: 2048, max_output_bytes: 50 * MB, gpu: false },
+	// Studio. The GPU is for speech recognition, which a conversion needs too when it draws subtitles
+	// (queueJob leaves it out otherwise). The vision model behind ocr runs outside the job.
+	convert: { max_seconds: 3600, max_memory_mb: 12288, max_output_bytes: 4096 * MB, gpu: true },
+	transcribe: { max_seconds: 3600, max_memory_mb: 12288, max_output_bytes: 4096 * MB, gpu: true },
+	ocr: { max_seconds: 900, max_memory_mb: 8192, max_output_bytes: 4096 * MB, gpu: false }
 };
 
 export type TicketValue = string | number | boolean | null | TicketValue[] | { [k: string]: TicketValue };
@@ -85,6 +91,17 @@ export async function verifyTicket(ticket: Ticket, secret: string): Promise<bool
 	let diff = 0;
 	for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ sig.charCodeAt(i);
 	return diff === 0;
+}
+
+/** For files too big to hold in memory. */
+export async function sha256Stream(data: ReadableStream): Promise<{ sha256: string; bytes: number }> {
+	const hash = createHash('sha256');
+	let bytes = 0;
+	for await (const chunk of data as unknown as AsyncIterable<Uint8Array>) {
+		hash.update(chunk);
+		bytes += chunk.byteLength;
+	}
+	return { sha256: hash.digest('hex'), bytes };
 }
 
 export async function sha256Hex(data: ArrayBuffer): Promise<string> {

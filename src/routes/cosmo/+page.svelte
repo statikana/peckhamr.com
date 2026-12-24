@@ -15,6 +15,7 @@
 	import FolderTree from '../../lib/cosmo/drive/FolderTree.svelte';
 	import SideCards from '../../lib/cosmo/drive/SideCards.svelte';
 	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type DeviceInfo, type DriveFile, type DriveFolder, type Storage } from '../../lib/cosmo/drive/api';
+	import { RigJobs, rigOpFor, type RigOp } from '../../lib/cosmo/drive/rigJobs.svelte';
 	import { TextIndex, toIndexItem } from '../../lib/cosmo/drive/textIndex.svelte';
 	import { summarize } from '../../lib/cosmo/folderSummary';
 	import { keyKind, keyUrl, permSummary, type KeyRow, type KeyTarget, type Preset } from '../../lib/cosmo/keys';
@@ -385,7 +386,8 @@
 	}
 
 	// ---------------------------------------------------------------- the rest
-	const index = new TextIndex(toast, () => searching && void load(true));
+	const jobs = new RigJobs();
+	const index = new TextIndex(toast, jobs, () => searching && void load(true));
 	let disks = $state.raw<RigPlace[]>([]);
 	let drawer = $state(false);
 	let phone = $state(false);
@@ -397,8 +399,22 @@
 		messageTimer = setTimeout(() => (message = null), kind === 'err' ? 6000 : 3500);
 	}
 
+	/** Read a file on the rig and put the words next to it. */
+	async function readOnRig(f: DriveFile, op: RigOp) {
+		if (!jobs.online) toast('The rig isn’t taking jobs right now. This one waits until it does.', 'info');
+		try {
+			const { text } = await jobs.run(f, op, f.folder_id);
+			index.forget(f.id);
+			toast(text.trim() ? `The text of "${f.name}" is next to it` : `There were no words in "${f.name}"`, 'ok');
+		} catch (err) {
+			toast(`${f.name}: ${(err as Error).message}`, 'err');
+		}
+		await load(true);
+	}
+
 	async function start() {
 		await arrive();
+		await jobs.check();
 		void index.load();
 	}
 	$effect(() => {
@@ -433,7 +449,11 @@
 		mq.addEventListener('change', sized);
 		const onHash = () => isOwner && void arrive();
 		addEventListener('hashchange', onHash);
-		const poll = setInterval(() => isOwner && !uploading && !loading && document.visibilityState === 'visible' && void load(true), 12_000);
+		const poll = setInterval(() => {
+			if (!isOwner || document.visibilityState !== 'visible') return;
+			void jobs.check();
+			if (!uploading && !loading) void load(true);
+		}, 12_000);
 		return () => {
 			clearInterval(poll);
 			mq.removeEventListener('change', sized);
@@ -580,6 +600,9 @@
 						</div>
 
 						{#if uploading}<div class="cv-job"><span>{uploading}</span></div>{/if}
+						{#each jobs.running as j (j.id)}
+							<div class="cv-job"><span>{j.op === 'ocr' ? 'Reading' : 'Transcribing'} {j.name}: {j.state}</span><button type="button" onclick={() => jobs.cancel(j.id)}>Cancel</button></div>
+						{/each}
 
 						{#snippet nothing()}
 							<p class="cv-msg">
@@ -739,6 +762,10 @@
 				{#if !file}<button type="button" role="menuitem" onclick={() => share(one.id, 'upload')}>Link for others to upload here</button>{/if}
 				{#if file && canConvert(file)}<button type="button" role="menuitem" onclick={() => (converting = file)}>Convert</button>{/if}
 				{#if file && canStudio(file)}<a role="menuitem" href={studioUrl(file)}>Edit in Studio</a>{/if}
+				{#if file && rigOpFor(file)}
+					{@const op = rigOpFor(file)!}
+					<button type="button" role="menuitem" onclick={() => readOnRig(file, op)}>{op === 'ocr' ? 'Write out its text' : 'Transcribe'}</button>
+				{/if}
 				{#if file && toIndexItem(file)}<button type="button" role="menuitem" onclick={() => index.add([toIndexItem(file)!])}>Make its text searchable</button>{/if}
 				<hr />
 				<button type="button" role="menuitem" onclick={() => star(ids, !one.starred)}>{one.starred ? 'Remove the star' : 'Star'}</button>

@@ -1,0 +1,65 @@
+/** Studio jobs on files in Cosmo: the rig reads them from its own disk, so size doesn't matter. */
+import { mediaKindOf } from '../../studio/convertFile';
+import type { DriveFile } from './api';
+
+export type RigOp = 'transcribe' | 'ocr';
+export interface RigJob {
+	id: string;
+	name: string;
+	op: RigOp;
+	/** What it's doing, with a percentage once there is one. */
+	state: string;
+}
+
+/** What the rig could read out of a file, if anything. */
+export function rigOpFor(f: Pick<DriveFile, 'mime_type' | 'name'>): RigOp | null {
+	if (f.mime_type === 'application/pdf' || /\.pdf$/i.test(f.name)) return 'ocr';
+	const kind = mediaKindOf(f.mime_type, f.name);
+	if (kind === 'image') return 'ocr';
+	return (kind === 'video' && !/\.gif$/i.test(f.name)) || kind === 'audio' ? 'transcribe' : null;
+}
+
+export class RigJobs {
+	online = $state(false);
+	running = $state<RigJob[]>([]);
+
+	async check() {
+		const d = await fetch('/cosmo/api?action=device_status', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+		this.online = !!d?.rig?.online;
+	}
+
+	/** Runs to the end. With `saveTo`, the text also lands in that folder. Throws what went wrong. */
+	async run(f: Pick<DriveFile, 'id' | 'name'>, op: RigOp, saveTo?: string): Promise<{ text: string; savedId: string }> {
+		const q = new URLSearchParams({ op, file: f.id, ...(saveTo === undefined ? {} : { save: '1', folder_id: saveTo }) });
+		const sent = await fetch(`/studio/api?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: 'cosmo' }).then((r) => r.json()).catch(() => null);
+		if (!sent?.ok) throw new Error(sent?.error || 'Couldn’t reach the rig');
+		const id: string = sent.job.id;
+		this.running = [...this.running, { id, name: f.name, op, state: 'waiting its turn' }];
+		const say = (state: string) => (this.running = this.running.map((j) => (j.id === id ? { ...j, state } : j)));
+		try {
+			for (let misses = 0; ; ) {
+				await new Promise((r) => setTimeout(r, 2000));
+				const d = await fetch(`/studio/api?job=${id}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+				// A deploy or a dropped connection doesn't lose the job.
+				if (!d?.job) {
+					if (++misses > 60) throw new Error('Lost contact with the rig. The job may still finish');
+					continue;
+				}
+				misses = 0;
+				const j = d.job;
+				if (j.status === 'error') throw new Error(j.error);
+				if (j.status === 'converted') {
+					if (j.save_error) throw new Error(j.save_error);
+					return { text: j.text, savedId: j.saved_file_id };
+				}
+				say(j.progress ? `${j.progress.what.toLowerCase() || 'working'}, ${j.progress.pct}%` : d.pc_online ? 'waiting its turn' : 'waiting for the rig');
+			}
+		} finally {
+			this.running = this.running.filter((j) => j.id !== id);
+		}
+	}
+
+	cancel(id: string) {
+		return fetch(`/studio/api?job=${id}`, { method: 'DELETE' });
+	}
+}

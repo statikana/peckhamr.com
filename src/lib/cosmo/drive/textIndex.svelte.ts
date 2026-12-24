@@ -1,7 +1,11 @@
-/** Search inside images, PDFs and recordings: their text is read in this browser and stored per file. */
+/**
+ * Search inside images, PDFs and recordings: their text is read once and stored per file. The rig does
+ * recordings and pictures when it's on; otherwise, and for PDFs that carry their own text, this browser does.
+ */
 import { extractSearchText, indexSourceFor, isSlowSource, type TextSource } from '../../studio/extractText';
 import { count } from '../rig/paths';
 import { driveAction, fileUrl, type DriveFile, type Toast } from './api';
+import type { RigJobs } from './rigJobs.svelte';
 
 type Item = Pick<DriveFile, 'id' | 'name' | 'mime_type' | 'size_bytes'> & { source: TextSource };
 
@@ -24,15 +28,26 @@ export class TextIndex {
 	#skip = new Set<string>();
 	readonly #toast: Toast;
 	readonly #after: () => void;
+	readonly #rig: RigJobs;
 
 	fast = $derived(this.waiting.filter((u) => !isSlowSource(u.source)));
 	slow = $derived(this.waiting.filter((u) => isSlowSource(u.source)));
 	/** With only recordings left, the button offers those instead of nothing. */
-	batch = $derived(this.fast.length ? (this.withSlow ? [...this.fast, ...this.slow] : this.fast) : this.slow);
+	get batch(): Item[] {
+		return this.#rig.online ? this.waiting : this.fast.length ? (this.withSlow ? [...this.fast, ...this.slow] : this.fast) : this.slow;
+	}
 	summary = $derived([this.fast.length && count(this.fast.length, 'image or PDF', 'images and PDFs'), this.slow.length && count(this.slow.length, 'recording')].filter(Boolean).join(' and '));
-	button = $derived(this.fast.length ? `Read ${count(this.batch.length, 'file')}` : `Transcribe ${count(this.batch.length, 'recording')}`);
+	get button(): string {
+		return this.fast.length || this.#rig.online ? `Read ${count(this.batch.length, 'file')}` : `Transcribe ${count(this.batch.length, 'recording')}`;
+	}
 
-	constructor(toast: Toast, after: () => void) {
+	/** Is this slow here? Not with the rig. */
+	get slowHere(): boolean {
+		return !!this.slow.length && !this.#rig.online;
+	}
+
+	constructor(toast: Toast, rig: RigJobs, after: () => void) {
+		this.#rig = rig;
 		this.#toast = toast;
 		this.#after = after;
 	}
@@ -64,8 +79,15 @@ export class TextIndex {
 		while (this.#queue.length && !this.stopping) {
 			const it = this.#queue.shift()!;
 			this.#current = it.id;
-			this.label = `${it.name}: downloading`;
+			this.label = `${it.name}: ${this.#rig.online && it.source !== 'pdf' ? 'on the rig' : 'downloading'}`;
 			try {
+				if (this.#rig.online && it.source !== 'pdf') {
+					// The rig stores the text itself.
+					await this.#rig.run(it, it.source === 'transcript' ? 'transcribe' : 'ocr');
+					this.done++;
+					this.forget(it.id);
+					continue;
+				}
 				const res = await fetch(fileUrl(it));
 				if (!res.ok) throw new Error(String(res.status));
 				const text = await extractSearchText(new File([await res.blob()], it.name, { type: it.mime_type }), it.source, (_pct, label) => (this.label = `${it.name}: ${label}`));

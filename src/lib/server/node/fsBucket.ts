@@ -9,8 +9,8 @@
  *   multipart/<id>/<n>    parts of an unfinished multipart upload
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs';
-import { open, readFile, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
+import { constants, createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs';
+import { copyFile, open, readFile, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -280,6 +280,22 @@ export class FsBucket {
 		return new FsObject(
 			this.#record(key, size, md5, normalizeHttpMetadata(options?.httpMetadata), options?.customMetadata ?? {})
 		);
+	}
+
+	/** Store a copy of a file already on this machine. On btrfs it shares the original's space and is instant. */
+	async putFile(key: string, from: string, options?: { httpMetadata?: unknown }): Promise<FsObject> {
+		const path = this.blobPath(key);
+		mkdirSync(join(path, '..'), { recursive: true });
+		const tmp = `${path}.${randomUUID()}.tmp`;
+		try {
+			await copyFile(from, tmp, constants.COPYFILE_FICLONE);
+			await rename(tmp, path);
+		} catch (err) {
+			await rm(tmp, { force: true });
+			throw err;
+		}
+		const { size, mtimeMs } = await stat(path);
+		return new FsObject(this.#record(key, size, `${size.toString(36)}-${Math.round(mtimeMs).toString(36)}`, normalizeHttpMetadata(options?.httpMetadata), {}));
 	}
 
 	async delete(keys: string | string[]): Promise<void> {

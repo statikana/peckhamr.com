@@ -5,17 +5,21 @@
  *   runner_output   PUT ?action=runner_output&id=&runner=   the output file as the raw body
  *   runner_complete {id, runner, output_name, output_mime, summary}
  *   runner_fail     {id, runner, error, log}
+ *   runner_progress {id, runner, pct, what}         -> {wanted}: false once the job was cancelled
  * The output goes up as raw bytes with a real Content-Type (not multipart): scripts send no Origin
  * header, and SvelteKit's CSRF check rejects form-type bodies without one.
  * A claim is one conditional UPDATE, so a job runs once even with several runners. A job left
  * 'running' past its time limit plus a grace period goes back to the queue, up to MAX_ATTEMPTS.
+ * Studio's jobs report progress every few seconds, so for them a few silent minutes are enough.
  */
 import { RUNNER_TYPES, type Ticket } from './runnerTicket.ts';
-import { saveJobResult, type JobRow } from './studioApi.ts';
+import { keepText, saveJobResult, type JobRow } from './studioApi.ts';
 
 export const MAX_ATTEMPTS = 3;
 export const CLAIM_GRACE_MS = 2 * 60 * 1000;
 const RUNNER_SEEN_WRITE_MS = 20_000;
+/** A job that reports progress but has been silent this long has lost its runner. */
+export const SILENT_MS = 4 * 60 * 1000;
 const LOG_KEEP = 20_000;
 
 export function cleanRunnerName(raw: unknown): string {
@@ -26,18 +30,21 @@ export function cleanRunnerName(raw: unknown): string {
 export async function requeueStale(db: D1Database, now: number): Promise<number> {
 	let changed = 0;
 	for (const [type, limits] of Object.entries(RUNNER_TYPES)) {
-		const cutoff = now - limits.max_seconds * 1000 - CLAIM_GRACE_MS;
+		// Reports move updated_at; TeX jobs are too short to send any.
+		const reports = type !== 'tex';
+		const cutoff = reports ? now - SILENT_MS : now - limits.max_seconds * 1000 - CLAIM_GRACE_MS;
+		const since = reports ? 'updated_at' : 'claimed_at';
 		const back = await db
 			.prepare(
 				`UPDATE studio_jobs SET status = 'queued', claimed_by = '', claimed_at = 0, updated_at = ?
-				 WHERE status = 'running' AND op = ? AND claimed_at < ? AND attempts < ?`
+				 WHERE status = 'running' AND op = ? AND ${since} < ? AND attempts < ?`
 			)
 			.bind(now, type, cutoff, MAX_ATTEMPTS)
 			.run();
 		const dead = await db
 			.prepare(
 				`UPDATE studio_jobs SET status = 'error', summary_json = ?, updated_at = ?
-				 WHERE status = 'running' AND op = ? AND claimed_at < ? AND attempts >= ?`
+				 WHERE status = 'running' AND op = ? AND ${since} < ? AND attempts >= ?`
 			)
 			.bind(JSON.stringify({ error: 'The runner did not finish this job' }), now, type, cutoff, MAX_ATTEMPTS)
 			.run();
@@ -51,20 +58,55 @@ export interface Claimed {
 	ticket: Ticket;
 }
 
+/** The runner does TeX and Studio's jobs side by side, and each lane says for itself that it's there. */
+type Lane = 'tex' | 'studio';
+const laneOf = (type: string): Lane => (type === 'tex' ? 'tex' : 'studio');
+const SEEN_KEY: Record<Lane, string> = { tex: 'runner_last_seen', studio: 'runner_studio_seen' };
+
+async function seen(db: D1Database, runner: string, lane: Lane, now: number) {
+	// The runner asks every few seconds; runnerOnline() allows 60 s, so a write every 20 s is enough.
+	// The WHERE makes the upsert a no-op (no row written) when the last check-in is recent.
+	await db
+		.prepare(
+			`INSERT INTO device_state (key, value, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+			 WHERE device_state.updated_at < ? OR device_state.value NOT LIKE ?`
+		)
+		.bind(SEEN_KEY[lane], `${runner}@${now}`, now, now - RUNNER_SEEN_WRITE_MS, `${runner}@%`)
+		.run();
+}
+
+export async function runnerOnline(db: D1Database, lane: Lane, now: number): Promise<boolean> {
+	const row = await db.prepare('SELECT updated_at FROM device_state WHERE key = ?').bind(SEEN_KEY[lane]).first<{ updated_at: number }>();
+	return now - Number(row?.updated_at || 0) < 60_000;
+}
+
+/** A running job's news. False: it was cancelled, or another runner has it now. */
+export async function reportProgress(db: D1Database, id: string, runner: string, pct: number, what: string, now: number): Promise<boolean> {
+	const summary = JSON.stringify({ progress_pct: Math.max(0, Math.min(99, Math.round(pct) || 0)), progress_what: what.slice(0, 120) });
+	const res = await db
+		.prepare("UPDATE studio_jobs SET summary_json = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claimed_by = ?")
+		.bind(summary, now, id, runner)
+		.run();
+	const job = await db.prepare('SELECT op FROM studio_jobs WHERE id = ?').bind(id).first<{ op: string }>();
+	if (job) await seen(db, runner, laneOf(job.op), now);
+	return !!res.meta.changes;
+}
+
+/** Stop a job, waiting or running. The runner hears of it at its next report. */
+export async function cancelJob(db: D1Database, id: string, now: number): Promise<boolean> {
+	const res = await db
+		.prepare("UPDATE studio_jobs SET status = 'error', summary_json = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'running')")
+		.bind(JSON.stringify({ error: 'Cancelled' }), now, id)
+		.run();
+	return !!res.meta.changes;
+}
+
 export async function claimJob(db: D1Database, runner: string, types: string[], now: number): Promise<Claimed | null> {
 	const known = types.filter((t) => t in RUNNER_TYPES);
 	if (!known.length) return null;
 	await requeueStale(db, now);
-	// The runner asks every ~9 s; runnerOnline() allows 60 s, so a write every 20 s is enough.
-	// The WHERE makes the upsert a no-op (no row written) when the last check-in is recent.
-	await db
-		.prepare(
-			`INSERT INTO device_state (key, value, updated_at) VALUES ('runner_last_seen', ?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-			 WHERE device_state.updated_at < ? OR device_state.value NOT LIKE ?`
-		)
-		.bind(`${runner}@${now}`, now, now - RUNNER_SEEN_WRITE_MS, `${runner}@%`)
-		.run();
+	await seen(db, runner, laneOf(known[0]), now);
 	const placeholders = known.map(() => '?').join(', ');
 	const candidates = await db
 		.prepare(
@@ -101,13 +143,17 @@ async function claimedJob(db: D1Database, id: string, runner: string) {
 const outKeyOf = (id: string) => `studio-jobs/${id}/out`;
 
 /** Step 1: the runner uploads the output file. Replaces any earlier upload for the job. */
-export async function storeOutput(db: D1Database, bucket: R2Bucket, id: string, runner: string, bytes: ArrayBuffer, mime: string) {
+export async function storeOutput(db: D1Database, bucket: R2Bucket, id: string, runner: string, body: ReadableStream | ArrayBuffer, size: number, mime: string) {
 	const job = await claimedJob(db, id, runner);
 	const limits = RUNNER_TYPES[job.op];
-	if (!bytes.byteLength) throw new Error('Output is empty');
-	if (limits && bytes.byteLength > limits.max_output_bytes) throw new Error('Output is over the job type’s size limit');
-	await bucket.put(outKeyOf(id), bytes, { httpMetadata: { contentType: mime || 'application/octet-stream' } });
-	return { bytes: bytes.byteLength };
+	if (!(size > 0)) throw new Error('Output is empty');
+	if (limits && size > limits.max_output_bytes) throw new Error('Output is over the job type’s size limit');
+	const stored = await bucket.put(outKeyOf(id), body, { httpMetadata: { contentType: mime || 'application/octet-stream' } });
+	if (stored.size !== size) {
+		await bucket.delete(outKeyOf(id));
+		throw new Error('The upload stopped partway');
+	}
+	return { bytes: stored.size };
 }
 
 /** Step 2: the runner finishes the job; the uploaded output is attached and saved if asked. */
@@ -122,10 +168,9 @@ export async function completeJob(
 ) {
 	await claimedJob(db, id, runner);
 	const outKey = outKeyOf(id);
-	const obj = await bucket.get(outKey);
+	const obj = await bucket.head(outKey);
 	if (!obj) throw new Error('Upload the output first (runner_output)');
-	const bytes = await obj.arrayBuffer();
-	const meta = { ...summary, log: String(summary.log || '').slice(-LOG_KEEP), output_size_bytes: bytes.byteLength, runner };
+	const meta = { ...summary, log: String(summary.log || '').slice(-LOG_KEEP), output_size_bytes: obj.size, runner };
 	await db
 		.prepare(
 			`UPDATE studio_jobs SET output_r2_key = ?, output_filename = ?, output_mime = ?, status = 'converted', summary_json = ?, updated_at = ?
@@ -133,7 +178,8 @@ export async function completeJob(
 		)
 		.bind(outKey, output.name.slice(0, 180), output.mime || 'application/octet-stream', JSON.stringify(meta), now, id)
 		.run();
-	return saveJobResult(db, bucket, id, { bytes, name: output.name, mime: output.mime }, now);
+	await keepText(db, id, now);
+	return saveJobResult(db, bucket, id, { key: outKey, size: obj.size, name: output.name, mime: output.mime }, now);
 }
 
 export async function failJob(db: D1Database, id: string, runner: string, error: string, log: string, now: number) {

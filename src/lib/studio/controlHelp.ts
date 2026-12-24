@@ -68,7 +68,7 @@ Quarter turns still swap width and height. Applies to browser processing.`,
 
 	stripExif: `Removes camera metadata such as location, device and date.
 
-Browser exports never carry it, because the image is redrawn from pixels. This switch only matters in Rig GPU mode.`,
+Browser exports never carry it, because the image is redrawn from pixels. This switch only matters on the rig.`,
 
 	grayscale: `Removes all color. Overrides saturation. Sepia on top still tints it brown.`,
 
@@ -86,7 +86,7 @@ Overrides the color settings. Pairs well with PNG output and OCR.`,
 
 	ocr: `Reads text from the exported image, after all adjustments, and shows it in the transcription panel. In the browser it uses Tesseract (English).
 
-In Rig GPU mode a vision model writes LaTeX instead; the hint box steers it.`
+On the rig, a vision model reads the page and writes math as LaTeX; the hint box steers it.`
 } as const;
 
 export const PDF_HELP = {
@@ -110,7 +110,7 @@ MP4 plays everywhere. WebM uses the VP encoder. Animated GIF has no audio and de
 
 The "extract audio" options drop the picture and keep only the sound; speed, audio gain and loudnorm still apply, the video settings don't.`,
 
-	codec: `In the browser, WebM and the VP9 choice use the VP encoder; everything else is H.264. H.265 only takes effect in Rig GPU mode.`,
+	codec: `In the browser, WebM and the VP9 choice use the VP encoder; everything else is H.264. H.265 only takes effect on the rig.`,
 
 	resolution: `Caps the height (720p = 720 px tall) and keeps proportions. Never enlarges a smaller video. For GIFs it replaces the default 640 px width cap.`,
 
@@ -142,7 +142,7 @@ If target max MB is set, its bitrate cap decides the size and CRF matters less.`
 
 It reads the original file, so trim and speed don't change the transcript.`,
 
-	burnSubs: `Draws the transcript onto the picture. Only works in Rig GPU mode; the browser ignores it.`
+	burnSubs: `Draws the transcript onto the picture. Only works on the rig; the browser ignores it.`
 } as const;
 
 export const AUDIO_HELP = {
