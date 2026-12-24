@@ -349,10 +349,16 @@ export class FsBucket {
 
 	async createMultipartUpload(
 		key: string,
-		options?: { httpMetadata?: unknown; customMetadata?: CustomMetadata }
+		/** `partBytes`: every part but the last is exactly this long. See FsMultipartUpload. */
+		options?: { httpMetadata?: unknown; customMetadata?: CustomMetadata; partBytes?: number }
 	): Promise<FsMultipartUpload> {
 		const uploadId = randomUUID();
-		mkdirSync(join(this.root, 'multipart', uploadId), { recursive: true });
+		const dir = join(this.root, 'multipart', uploadId);
+		mkdirSync(dir, { recursive: true });
+		if (options?.partBytes) {
+			await writeFile(join(dir, WHOLE), '');
+			await writeFile(join(dir, PART_BYTES), String(options.partBytes));
+		}
 		this.#db
 			.prepare('INSERT INTO uploads (upload_id, key, http_metadata, custom_metadata, created) VALUES (?, ?, ?, ?, ?)')
 			.run(
@@ -399,6 +405,15 @@ export class FsBucket {
 	}
 }
 
+/** In an upload's folder, when its parts have a fixed length: the file being put together, and that length. */
+const WHOLE = 'whole';
+const PART_BYTES = 'part-bytes';
+
+/**
+ * An upload in parts, in any order. When the part length is known from the start, each part goes
+ * straight to its place in one file and finishing is only a rename, however big it is. Otherwise
+ * the parts are kept apart and joined at the end.
+ */
 export class FsMultipartUpload {
 	readonly key: string;
 	readonly uploadId: string;
@@ -419,8 +434,30 @@ export class FsMultipartUpload {
 		if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
 			throw new Error('Part number must be between 1 and 10000.');
 		}
-		const { md5 } = await writeValue(join(this.#dir(), String(partNumber)), value);
+		const partBytes = await this.#partBytes();
+		if (!partBytes) {
+			const { md5 } = await writeValue(join(this.#dir(), String(partNumber)), value);
+			return { partNumber, etag: md5 };
+		}
+		if (!(value instanceof ArrayBuffer) || value.byteLength > partBytes) throw new Error('Parts of a fixed length must be buffers no longer than that.');
+		const bytes = new Uint8Array(value);
+		const md5 = createHash('md5').update(bytes).digest('hex');
+		const note = join(this.#dir(), `${partNumber}.md5`);
+		await rm(note, { force: true }); // sent again: not there until it's written
+		const file = await open(join(this.#dir(), WHOLE), 'r+');
+		try {
+			for (let done = 0; done < bytes.byteLength; ) {
+				done += (await file.write(bytes, done, bytes.byteLength - done, (partNumber - 1) * partBytes + done)).bytesWritten;
+			}
+		} finally {
+			await file.close();
+		}
+		await writeFile(note, md5);
 		return { partNumber, etag: md5 };
+	}
+
+	async #partBytes(): Promise<number> {
+		return Number(await readFile(join(this.#dir(), PART_BYTES), 'utf8').catch(() => 0));
 	}
 
 	async abort(): Promise<void> {
@@ -431,8 +468,18 @@ export class FsMultipartUpload {
 		this.#bucket.upload(this.uploadId, this.key);
 		const dest = this.#bucket.blobPath(this.key);
 		mkdirSync(join(dest, '..'), { recursive: true });
-		const tmp = `${dest}.${randomUUID()}.tmp`;
 		const md5s = createHash('md5');
+		if (await this.#partBytes()) {
+			for (const part of parts) {
+				const got = await readFile(join(this.#dir(), `${part.partNumber}.md5`), 'utf8').catch(() => '');
+				if (!got) throw new Error(`Part ${part.partNumber} was not uploaded.`);
+				if (got !== part.etag) throw new Error(`Part ${part.partNumber} etag does not match.`);
+				md5s.update(Buffer.from(part.etag, 'hex'));
+			}
+			await rename(join(this.#dir(), WHOLE), dest);
+			return this.#bucket.finishUpload(this.uploadId, this.key, (await stat(dest)).size, `${md5s.digest('hex')}-${parts.length}`);
+		}
+		const tmp = `${dest}.${randomUUID()}.tmp`;
 		let size = 0;
 		try {
 			const out = createWriteStream(tmp);

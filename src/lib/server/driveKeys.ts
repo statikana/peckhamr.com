@@ -13,6 +13,8 @@
  * "own" means files added with this key (drive_upload_files), whoever holds the key.
  * "all" means every live file directly in the key's folder, or the key's file.
  *
+ * The owner's own big files use the same parts (ownerUploads.ts).
+ *
  * Uploads stream to R2 as multipart uploads: `start` reserves a slot and opens the upload, the
  * client PUTs fixed-size parts, `complete` checks the size and adds the file. Replacements go
  * to a fresh R2 key and swap in only on complete, so a failed replace leaves the original.
@@ -72,7 +74,7 @@ export interface PendingRow {
 
 /** The slice of R2Bucket this module uses (so tests can pass a fake). */
 export interface MultipartBucket extends HasCapacity {
-	createMultipartUpload(key: string, options?: R2MultipartOptions): Promise<{ uploadId: string }>;
+	createMultipartUpload(key: string, options?: R2MultipartOptions & { partBytes?: number }): Promise<{ uploadId: string }>;
 	resumeMultipartUpload(
 		key: string,
 		uploadId: string
@@ -544,7 +546,7 @@ export async function describeFiles(db: D1Database, key: KeyRow, ids: string[], 
 	}));
 }
 
-async function releasePending(db: D1Database, bucket: MultipartBucket, p: PendingRow) {
+export async function releasePending(db: D1Database, bucket: MultipartBucket, p: PendingRow) {
 	await bucket.resumeMultipartUpload(p.r2_key, p.upload_id).abort().catch(() => {});
 	const del = await db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id).run();
 	// Only give the slot back if this call removed the row (no double release). Replacements took none.
@@ -584,10 +586,10 @@ export async function pruneKeyFiles(db: D1Database): Promise<number> {
 }
 
 /** Uploads in progress count in full, so several at once can't overshoot the disk together. */
-async function checkRoom(db: D1Database, bucket: HasCapacity, addBytes: number) {
+export async function checkRoom(db: D1Database, bucket: HasCapacity, addBytes: number, message = 'The drive behind this link is out of space') {
 	const pending = await db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM drive_upload_pending').first<{ bytes: number }>();
 	if (addBytes > 0 && Number(pending?.bytes || 0) + addBytes > (await driveRoom(bucket))) {
-		throw new KeyError('The drive behind this link is out of space', 507);
+		throw new KeyError(message, 507);
 	}
 }
 
@@ -637,7 +639,7 @@ export async function startUpload(db: D1Database, bucket: MultipartBucket, key: 
 	const name = cleanName(String(input.name || ''), `upload_${now}`);
 	const uploader = String(input.uploader || '').replace(/\s+/g, ' ').trim().slice(0, 80);
 	try {
-		const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime } });
+		const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime }, partBytes: UPLOAD_PART_BYTES });
 		await db
 			.prepare(
 				`INSERT INTO drive_upload_pending
@@ -676,7 +678,7 @@ export async function startReplace(
 	const r2Key = `drive/${key.owner_id}/${file.id}.${now.toString(36)}${randomHex(2)}`;
 	const mime = String(input.mime || '').slice(0, 120) || file.mime_type || 'application/octet-stream';
 	const name = input.name ? cleanName(String(input.name), file.name) : file.name;
-	const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime } });
+	const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime }, partBytes: UPLOAD_PART_BYTES });
 	await db
 		.prepare(
 			`INSERT INTO drive_upload_pending
@@ -688,7 +690,7 @@ export async function startReplace(
 	return { file_id: uploadId, part_bytes: UPLOAD_PART_BYTES, parts: partCount(size) };
 }
 
-async function getPending(db: D1Database, token: string, fileId: string): Promise<PendingRow> {
+export async function getPending(db: D1Database, token: string, fileId: string): Promise<PendingRow> {
 	const p = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE file_id = ? AND token = ?')
 		.bind(fileId, token)
@@ -700,7 +702,7 @@ async function getPending(db: D1Database, token: string, fileId: string): Promis
 export async function uploadPart(
 	db: D1Database,
 	bucket: MultipartBucket,
-	key: KeyRow,
+	key: Pick<KeyRow, 'token'>,
 	fileId: string,
 	partNumber: number,
 	contentLength: number,
@@ -723,6 +725,25 @@ export interface CompletedFile {
 	replaced?: boolean;
 }
 
+/** Turns the parts into one object at `p.r2_key`, exactly as big as announced. */
+export async function joinParts(db: D1Database, bucket: MultipartBucket, p: PendingRow, parts: Array<{ part_number: number; etag: string }>) {
+	const count = partCount(p.size_bytes);
+	const sorted = [...parts]
+		.map((x) => ({ partNumber: Number(x.part_number), etag: String(x.etag || '') }))
+		.sort((a, b) => a.partNumber - b.partNumber);
+	if (sorted.length !== count || sorted.some((x, i) => x.partNumber !== i + 1 || !x.etag)) {
+		throw new KeyError(`Expected ${count} uploaded part(s)`, 400);
+	}
+	await bucket.resumeMultipartUpload(p.r2_key, p.upload_id).complete(sorted);
+
+	const head = await bucket.head(p.r2_key);
+	if (!head || head.size !== p.size_bytes) {
+		await bucket.delete(p.r2_key).catch(() => {});
+		await releasePending(db, bucket, p);
+		throw new KeyError('Upload size didn’t match', 400);
+	}
+}
+
 export async function completeUpload(
 	db: D1Database,
 	bucket: MultipartBucket,
@@ -734,22 +755,11 @@ export async function completeUpload(
 	commit: <T>(fn: () => Promise<T>) => Promise<T> = (fn) => fn()
 ): Promise<CompletedFile> {
 	const p = await getPending(db, key.token, fileId);
-	const count = partCount(p.size_bytes);
-	const sorted = [...parts]
-		.map((x) => ({ partNumber: Number(x.part_number), etag: String(x.etag || '') }))
-		.sort((a, b) => a.partNumber - b.partNumber);
-	if (sorted.length !== count || sorted.some((x, i) => x.partNumber !== i + 1 || !x.etag)) {
-		throw new KeyError(`Expected ${count} uploaded part(s)`, 400);
-	}
-	await bucket.resumeMultipartUpload(p.r2_key, p.upload_id).complete(sorted);
-
-	const head = await bucket.head(p.r2_key);
-	if (!head || head.size !== p.size_bytes || head.size > key.max_file_bytes) {
-		await bucket.delete(p.r2_key).catch(() => {});
+	if (p.size_bytes > key.max_file_bytes) {
 		await releasePending(db, bucket, p);
-		throw new KeyError('Upload size didn’t match', 400);
+		throw new KeyError('This link takes smaller files now', 413);
 	}
-
+	await joinParts(db, bucket, p, parts);
 	return commit(() => (p.replaces_file_id ? finishReplace(db, bucket, key, p, now) : finishAdd(db, key, p, now)));
 }
 
@@ -866,7 +876,7 @@ export async function uploadSmallFile(
 }
 
 /** Cancelled or a part failed: drop the upload and give the slot back. */
-export async function abortUpload(db: D1Database, bucket: MultipartBucket, key: KeyRow, fileId: string) {
+export async function abortUpload(db: D1Database, bucket: MultipartBucket, key: Pick<KeyRow, 'token'>, fileId: string) {
 	const p = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE file_id = ? AND token = ?')
 		.bind(fileId, key.token)

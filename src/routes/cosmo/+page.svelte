@@ -16,6 +16,7 @@
 	import SideCards from '../../lib/cosmo/drive/SideCards.svelte';
 	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type DeviceInfo, type DriveFile, type DriveFolder, type Storage } from '../../lib/cosmo/drive/api';
 	import { RigJobs, rigOpFor, type RigOp } from '../../lib/cosmo/drive/rigJobs.svelte';
+	import { uploads, type Batch } from '../../lib/cosmo/drive/uploads.svelte';
 	import { TextIndex, toIndexItem } from '../../lib/cosmo/drive/textIndex.svelte';
 	import { summarize } from '../../lib/cosmo/folderSummary';
 	import { keyKind, keyUrl, permSummary, type KeyRow, type KeyTarget, type Preset } from '../../lib/cosmo/keys';
@@ -326,50 +327,32 @@
 	const studioUrl = (f: DriveFile) => `/studio/?cosmo=${encodeURIComponent(f.id)}${f.folder_id ? `&folder=${encodeURIComponent(f.folder_id)}` : ''}`;
 
 	// ---------------------------------------------------------------- adding files
-	/** Cloudflare turns away anything bigger, whatever the rig would take. */
-	const MAX_UPLOAD = 100 * 1024 * 1024;
-	let uploading = $state('');
 	let dragging = $state(0);
 	let input = $state<HTMLInputElement>();
 	const canAdd = $derived(isOwner && place.at !== 'rig' && place.at !== 'trash');
 	const canReadClipboard = typeof navigator !== 'undefined' && typeof navigator.clipboard?.read === 'function';
 
-	async function upload(chosen: Iterable<File> | null | undefined) {
-		const all = [...(chosen ?? [])];
-		if (!all.length || uploading) return;
-		const into = folder;
-		const sent: DriveFile[] = [];
-		const big = access.via === 'tailnet' ? [] : all.filter((f) => f.size > MAX_UPLOAD);
-		const rest = all.filter((f) => !big.includes(f));
-		try {
-			for (const [i, f] of rest.entries()) {
-				uploading = `Uploading ${rest.length > 1 ? `${i + 1} of ${rest.length}: ` : ''}${f.name}`;
-				const form = new FormData();
-				form.append('file', f, f.name);
-				if (into) form.append('folder_id', into);
-				form.append('source_device', 'web');
-				const d = await fetch('/cosmo/api', { method: 'POST', body: form }).then((r) => r.json()).catch(() => null);
-				if (!d?.ok) throw new Error(d?.error || `Couldn’t upload ${f.name}`);
-				sent.push(...(d.files ?? []));
-			}
-			if (big.length) toast(`${big.length === 1 ? big[0].name : `${big.length} files`} too big for the website (100 MB). Put ${big.length === 1 ? 'it' : 'them'} in ~/Cosmo on your laptop instead.`, 'err');
-			else toast(`Uploaded ${count(sent.length, 'file')}`, 'ok');
-		} catch (err) {
-			toast((err as Error).message, 'err');
-		} finally {
-			uploading = '';
-			if (input) input.value = '';
-		}
-		if (sent.length) index.uploaded(sent, phone);
-		if (place.at === 'drive') await load(true);
-		else go({ at: 'drive', folder: '' });
+	function upload(chosen: Iterable<File> | null | undefined) {
+		const files = [...(chosen ?? [])];
+		if (input) input.value = '';
+		if (!files.length) return;
+		uploads.add(files, folder);
+		if (place.at !== 'drive') go({ at: 'drive', folder: '' });
 	}
+	async function uploaded({ sent, failed, cancelled }: Batch) {
+		if (failed.length) toast(`Couldn’t upload ${failed.length === 1 ? failed[0].name : `${failed.length} files, such as ${failed[0].name}`}: ${failed[0].error}`, 'err');
+		else if (sent.length) toast(`Uploaded ${count(sent.length, 'file')}`, 'ok');
+		else if (cancelled) toast('Upload cancelled', 'info');
+		if (sent.length) index.uploaded(sent, phone);
+		await load(true);
+	}
+	const timeLeft = (sec: number) => (sec < 60 ? 'less than a minute left' : sec < 5400 ? `${Math.round(sec / 60)} min left` : `${(sec / 3600).toFixed(1)} hours left`);
 	function onPaste(e: ClipboardEvent) {
 		if (!canAdd || dialogOpen || !e.clipboardData?.files.length) return;
 		// In a text box, plain text goes where it was meant to.
 		if ((e.target as HTMLElement).matches?.('input, textarea') && e.clipboardData.getData('text/plain')) return;
 		e.preventDefault();
-		void upload([...e.clipboardData.files].map((f) => pastedFile(f, f.name)));
+		upload([...e.clipboardData.files].map((f) => pastedFile(f, f.name)));
 	}
 	async function pasteImage() {
 		try {
@@ -378,7 +361,7 @@
 				const type = item.types.find((t) => t.startsWith('image/'));
 				if (type) out.push(pastedFile(await item.getType(type)));
 			}
-			if (out.length) await upload(out);
+			if (out.length) upload(out);
 			else toast('There’s no image on the clipboard', 'info');
 		} catch {
 			toast('The browser blocked the clipboard. Long-press a text box and paste there instead.', 'err');
@@ -449,12 +432,14 @@
 		mq.addEventListener('change', sized);
 		const onHash = () => isOwner && void arrive();
 		addEventListener('hashchange', onHash);
+		uploads.onDone = (b) => void uploaded(b);
 		const poll = setInterval(() => {
 			if (!isOwner || document.visibilityState !== 'visible') return;
 			void jobs.check();
-			if (!uploading && !loading) void load(true);
+			if (!loading) void load(true);
 		}, 12_000);
 		return () => {
+			uploads.onDone = null;
 			clearInterval(poll);
 			mq.removeEventListener('change', sized);
 			removeEventListener('hashchange', onHash);
@@ -513,7 +498,7 @@
 		dragging = 0;
 		if (!canAdd || !e.dataTransfer?.files.length) return;
 		e.preventDefault();
-		void upload(e.dataTransfer.files);
+		upload(e.dataTransfer.files);
 	}}
 >
 	<SiteBar title="Cosmo" accent="drive" flush>
@@ -533,7 +518,7 @@
 			{#if drawer}<button type="button" class="shade" aria-label="Close the menu" onclick={() => (drawer = false)}></button>{/if}
 			<aside class:open={drawer}>
 				<div class="add">
-					<button type="button" class="cv-btn main" disabled={!!uploading} onclick={(e) => { const b = e.currentTarget.getBoundingClientRect(); drawer = false; addMenu = { x: b.left, y: b.bottom + 4 }; }}>Add</button>
+					<button type="button" class="cv-btn main" onclick={(e) => { const b = e.currentTarget.getBoundingClientRect(); drawer = false; addMenu = { x: b.left, y: b.bottom + 4 }; }}>Add</button>
 				</div>
 				<div class="scroll">
 					<nav aria-label="Cosmo">
@@ -599,7 +584,13 @@
 							</div>
 						</div>
 
-						{#if uploading}<div class="cv-job"><span>{uploading}</span></div>{/if}
+						{#if uploads.now}
+							<div class="cv-job up">
+								<span>Uploading {uploads.of > 1 ? `${uploads.at} of ${uploads.of}: ` : ''}{uploads.now.name}{uploads.sent ? `, ${uploads.percent}%` : ''}{uploads.left ? `, ${timeLeft(uploads.left)}` : ''}</span>
+								<button type="button" onclick={() => uploads.cancel()}>Cancel</button>
+								<progress max="100" value={uploads.sent ? uploads.percent : undefined} aria-label="Upload progress"></progress>
+							</div>
+						{/if}
 						{#each jobs.running as j (j.id)}
 							<div class="cv-job"><span>{j.op === 'ocr' ? 'Reading' : 'Transcribing'} {j.name}: {j.state}</span><button type="button" onclick={() => jobs.cancel(j.id)}>Cancel</button></div>
 						{/each}
@@ -728,7 +719,7 @@
 			{/if}
 		</div>
 
-		{#if canAdd && place.at !== 'shared' && !preview && !picked.size}<button type="button" class="fab" disabled={!!uploading} aria-label="Add files or a folder" onclick={() => (addMenu = { x: 0, y: 0 })}>+</button>{/if}
+		{#if canAdd && place.at !== 'shared' && !preview && !picked.size}<button type="button" class="fab" aria-label="Add files or a folder" onclick={() => (addMenu = { x: 0, y: 0 })}>+</button>{/if}
 		<nav class="tabs" aria-label="Sections">
 			<button type="button" class:here={place.at === 'drive'} onclick={() => go({ at: 'drive', folder: '' })}>Drive</button>
 			<button type="button" class:here={place.at === 'recent'} onclick={() => go({ at: 'recent' })}>Recent</button>

@@ -7,6 +7,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
 import { driveRoom } from '../../../lib/server/driveRoom.ts';
+import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from '../../../lib/server/ownerUploads.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
 import { pageJob, queueJob, saveJobResult } from '../../../lib/server/studioApi.ts';
@@ -14,12 +15,15 @@ import { cancelJob, claimJob, cleanRunnerName, completeJob, failJob, reportProgr
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	KeyError,
+	UPLOAD_PART_BYTES,
+	abortUpload,
 	createKey,
 	deleteKeysForTarget,
 	listKeys,
 	parseKeyOptions,
 	revokeKey,
 	updateKey,
+	uploadPart,
 	viewKeysByTarget,
 	type MultipartBucket
 } from '../../../lib/server/driveKeys.ts';
@@ -486,7 +490,7 @@ export const POST: RequestHandler = async (event) => {
 	// The server takes requests of gigabytes, for results from the rig. Nothing sent here needs that.
 	const size = Number(event.request.headers.get('content-length') || 0);
 	if (size > (json ? 20 : 1024) * 1024 ** 2) {
-		return jsonResponse({ ok: false, error: 'Too big to send this way. Put it in Cosmo’s folder (~/Cosmo on the laptop) instead' }, 413);
+		return jsonResponse({ ok: false, error: 'Too big for one request. Send it in parts (upload_start), or put it in Cosmo’s folder (~/Cosmo on the laptop)' }, 413);
 	}
 	const action = json ? String(((await event.request.clone().json().catch(() => ({}))) as { action?: unknown }).action ?? '') : '';
 	if (tree && TREE_ACTIONS.has(action)) return tree.change(async () => post(event));
@@ -678,6 +682,29 @@ const post: RequestHandler = async ({ request, platform }) => {
 	// An empty folder id means all of My Drive, which none of these may be aimed at.
 	if (['rename', 'move', 'star', 'trash', 'restore', 'delete_forever'].includes(action) && !String(body.id || '').trim()) {
 		return jsonResponse({ ok: false, error: 'Missing id' }, 400);
+	}
+
+	// ---- Big files in parts: upload_start, a PUT per part, upload_complete ----
+	if (action === 'upload_start' || action === 'upload_complete' || action === 'upload_abort') {
+		const bucket = getDriveBucket(platform) as unknown as MultipartBucket | undefined;
+		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
+		const fileId = String(body.file_id || '');
+		try {
+			if (action === 'upload_start') {
+				return jsonResponse({ ok: true, ...(await startOwnerUpload(db, bucket, ownerId, { name: sanitizeName(String(body.name || ''), `upload_${now}`), mime: String(body.mime || ''), size: Number(body.size) }, now)) });
+			}
+			if (action === 'upload_abort') {
+				await abortUpload(db, bucket, OWNER_UPLOAD, fileId);
+				return jsonResponse({ ok: true });
+			}
+			const tree = getCosmoTree(platform);
+			const parts = Array.isArray(body.parts) ? body.parts : [];
+			const file = await completeOwnerUpload(db, bucket, ownerId, fileId, String(body.folder_id || ''), parts, now, tree ? (fn) => tree.change(fn) : undefined);
+			return jsonResponse({ ok: true, file });
+		} catch (err) {
+			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
+			throw err;
+		}
 	}
 
 	// ---- Laptop heartbeat + shared clipboard ----
@@ -1041,7 +1068,9 @@ const post: RequestHandler = async ({ request, platform }) => {
 };
 
 /**
- * Raw uploads from the rig runner (PUT ?action=runner_output&id=&runner=, body = the output file).
+ * Raw uploads:
+ *   ?action=runner_output&id=&runner=     a job's result, from the rig runner
+ *   ?action=upload_part&file_id=&part=N   one part of the owner's own big file (ownerUploads.ts)
  * A raw body with a real Content-Type passes SvelteKit's CSRF check without an Origin header.
  */
 export const PUT: RequestHandler = async ({ url, request, platform }) => {
@@ -1050,6 +1079,17 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 	if (!db || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
 	const guard = await requireOwner(request, platform);
 	if (!guard.ok) return guard.response;
+	if (url.searchParams.get('action') === 'upload_part') {
+		try {
+			const length = Number(request.headers.get('content-length') || 0);
+			if (length > UPLOAD_PART_BYTES) throw new KeyError('That part is too big', 413);
+			const part = await uploadPart(db, bucket as unknown as MultipartBucket, OWNER_UPLOAD, String(url.searchParams.get('file_id') || ''), Number(url.searchParams.get('part')), length, await request.arrayBuffer());
+			return jsonResponse({ ok: true, ...part });
+		} catch (err) {
+			if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
+			throw err;
+		}
+	}
 	if (url.searchParams.get('action') !== 'runner_output') return jsonResponse({ ok: false, error: 'Unknown PUT action' }, 400);
 	try {
 		const mime = (request.headers.get('content-type') || '').split(';')[0].trim();

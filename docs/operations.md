@@ -151,7 +151,7 @@ Outside access can only be turned on over Tailscale, and it turns itself off aft
 
 ## Room in Cosmo
 
-The website takes files up to 100 MB each (Cloudflare's limit). Bigger ones go in `~/Cosmo` on the laptop, or `/srv/cosmo` over SSH.
+The website takes files of any size the disk has room for. Cloudflare stops a single request at 100 MB, so files over 20 MB are sent in 25 MB parts ([`sendParts.ts`](../src/lib/cosmo/sendParts.ts), [`ownerUploads.ts`](../src/lib/server/ownerUploads.ts)). Uploads that were given up on are cleared at night after 12 hours. For a whole folder, `~/Cosmo` on the laptop is easier.
 
 There's no fixed limit. Uploads, share-link uploads and copies from the rig all stop when the hard disk is down to 5% free (`src/lib/server/driveRoom.ts`).
 

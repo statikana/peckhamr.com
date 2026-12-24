@@ -3,6 +3,7 @@
 	import MarkdownView from '../../../../lib/cosmo/MarkdownView.svelte';
 	import { isMarkdown } from '../../../../lib/cosmo/fileKinds';
 	import { onMount } from 'svelte';
+	import { isCancelled, putPart, sendParts } from '../../../../lib/cosmo/sendParts';
 	import { page } from '$app/state';
 
 	type Scope = 'none' | 'own' | 'all';
@@ -38,7 +39,7 @@
 		state: ItemState;
 		loaded: number;
 		error: string;
-		xhr?: XMLHttpRequest;
+		stop?: AbortController;
 		uploadId?: string;
 		/** Set when this upload replaces an existing file's contents. */
 		replaceOf?: string;
@@ -234,32 +235,6 @@
 		void run();
 	}
 
-	function putPart(item: Item, partNumber: number, blob: Blob, base: number): Promise<{ part_number: number; etag: string }> {
-		return new Promise((resolve, reject) => {
-			const xhr = new XMLHttpRequest();
-			item.xhr = xhr;
-			const qs = new URLSearchParams({ token, file_id: item.uploadId!, part: String(partNumber) });
-			xhr.open('PUT', `${API}?${qs}`);
-			xhr.upload.onprogress = (e) => {
-				const it = items.find((i) => i.key === item.key);
-				if (it) it.loaded = base + e.loaded;
-			};
-			xhr.onload = () => {
-				let d: Record<string, any> = {};
-				try {
-					d = JSON.parse(xhr.responseText);
-				} catch {
-					// non-JSON error page
-				}
-				if (xhr.status >= 200 && xhr.status < 300 && d.ok) resolve({ part_number: d.part_number, etag: d.etag });
-				else reject(Object.assign(new Error(d.error || `Upload failed (${xhr.status})`), { fatal: xhr.status >= 400 && xhr.status < 500 }));
-			};
-			xhr.onerror = () => reject(new Error('Network error'));
-			xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { cancelled: true }));
-			xhr.send(blob);
-		});
-	}
-
 	async function uploadOne(item: Item) {
 		const meta = { name: item.file.name, size: item.file.size, mime: item.file.type };
 		const started = item.replaceOf
@@ -268,23 +243,13 @@
 		item.uploadId = started.file_id;
 		// The server reserved a slot; reflect it until the next refresh.
 		if (!item.replaceOf && info && info.remaining != null) info.remaining = Math.max(0, info.remaining - 1);
-		const partBytes = Number(started.part_bytes);
-		const parts: Array<{ part_number: number; etag: string }> = [];
-		for (let n = 1; n <= started.parts; n++) {
-			const start = (n - 1) * partBytes;
-			const blob = item.file.slice(start, Math.min(item.file.size, start + partBytes));
-			// Retry each part a few times for flaky phone connections.
-			for (let attempt = 1; ; attempt++) {
-				try {
-					parts.push(await putPart(item, n, blob, start));
-					break;
-				} catch (e) {
-					const err = e as Error & { fatal?: boolean; cancelled?: boolean };
-					if (err.cancelled || err.fatal || attempt >= 3) throw err;
-					await new Promise((r) => setTimeout(r, 1500 * attempt));
-				}
-			}
-		}
+		const { signal } = (item.stop = new AbortController());
+		const parts = await sendParts(
+			item.file,
+			{ parts: Number(started.parts), part_bytes: Number(started.part_bytes) },
+			(n, blob, onSent, sig) => putPart(`${API}?${new URLSearchParams({ token, file_id: item.uploadId!, part: String(n) })}`, blob, onSent, sig),
+			{ signal, onProgress: (bytes) => (item.loaded = bytes) }
+		);
 		const done = await api({ action: 'complete', file_id: item.uploadId, parts });
 		applyState(done);
 		if (!item.replaceOf && done.file?.id) writeSent([...readSent(), done.file.id]);
@@ -304,13 +269,12 @@
 					item.state = 'done';
 					item.loaded = item.file.size;
 				} catch (e) {
-					const err = e as Error & { cancelled?: boolean };
-					item.state = err.cancelled ? 'cancelled' : 'error';
-					item.error = err.cancelled ? '' : err.message;
+					item.state = isCancelled(e) ? 'cancelled' : 'error';
+					item.error = isCancelled(e) ? '' : (e as Error).message;
 					if (item.uploadId) void api({ action: 'abort', file_id: item.uploadId }).catch(() => {});
 					await refresh();
 				} finally {
-					item.xhr = undefined;
+					item.stop = undefined;
 				}
 			}
 		} finally {
@@ -320,7 +284,7 @@
 
 	function cancel(item: Item) {
 		if (item.state === 'queued') item.state = 'cancelled';
-		else if (item.state === 'uploading') item.xhr?.abort();
+		else if (item.state === 'uploading') item.stop?.abort();
 	}
 
 	function onDrop(e: DragEvent) {

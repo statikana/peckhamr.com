@@ -90,3 +90,19 @@ test('multipart upload: complete, resume and abort', withBucket(async (b) => {
 	await assert.rejects(b.resumeMultipartUpload('gone', other.uploadId).complete([{ partNumber: 1, etag: '' }]));
 	assert.equal(await b.head('gone'), null);
 }));
+
+test('multipart upload with fixed parts: any order, sent twice, nothing missing', withBucket(async (b) => {
+	const buf = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
+	const up = await b.createMultipartUpload('big', { httpMetadata: { contentType: 'video/mp4' }, partBytes: 4 });
+	const again = b.resumeMultipartUpload('big', up.uploadId);
+	const [p3, p1] = await Promise.all([again.uploadPart(3, buf('cc')), again.uploadPart(1, buf('aaaa'))]);
+	await assert.rejects(again.complete([p1, { partNumber: 2, etag: 'x' }, p3]), /Part 2 was not uploaded/);
+	await again.uploadPart(2, buf('xxxx'));
+	const p2 = await again.uploadPart(2, buf('bbbb'));
+	await assert.rejects(again.uploadPart(4, buf('too long')), /no longer than/);
+	await assert.rejects(again.complete([p1, { ...p2, etag: p1.etag }, p3]), /does not match/);
+	const done = await again.complete([p1, p2, p3]);
+	assert.equal(done.size, 10);
+	assert.equal(await (await b.get('big'))?.text(), 'aaaabbbbcc');
+	assert.equal((await b.head('big'))?.httpMetadata.contentType, 'video/mp4');
+}));

@@ -57,7 +57,7 @@ export class TextIndex {
 		if (d?.ok) this.waiting = (d.files ?? []).map(toIndexItem).filter((x): x is Item => !!x && !this.#skip.has(x.id));
 	}
 	/** Fresh uploads: images and PDFs are read right away on a computer; phones are too slow at it. */
-	uploaded(files: DriveFile[], phone: boolean) {
+	uploaded(files: Array<Pick<DriveFile, 'id' | 'name' | 'mime_type' | 'size_bytes'>>, phone: boolean) {
 		const items = files.map(toIndexItem).filter((x): x is Item => !!x);
 		this.waiting = [...items, ...this.waiting];
 		const quick = items.filter((i) => !isSlowSource(i.source));
