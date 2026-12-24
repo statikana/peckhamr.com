@@ -6,6 +6,7 @@ Running peckhamr.com in production. For what the site is and how to develop it, 
 - [When something's wrong](#when-somethings-wrong)
 - [Where jobs run](#where-jobs-run)
 - [Data and migrations](#data-and-migrations)
+- [The vault](#the-vault)
 - [Backups and restore](#backups-and-restore)
 - [Rig files](#rig-files)
 - [Room in Cosmo](#room-in-cosmo)
@@ -49,7 +50,7 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 
 ### Alerts
 
-The site checks the rig every minute ([`alerts.ts`](../src/lib/server/alerts.ts)) and notifies every device that has notifications turned on, from `/status` or Cosmo's **Shared** page. One message when a problem starts, one a day while it lasts, one when it's over.
+The site checks the rig every minute ([`alerts.ts`](../src/lib/server/alerts.ts)) and notifies every device that has notifications turned on, from `/status` or Cosmo's **Links and keys**. One message when a problem starts, one a day while it lasts, one when it's over.
 
 | Problem | When |
 |---|---|
@@ -70,8 +71,9 @@ If the rig, its internet or the site is down, the site can't say so. UptimeRobot
 | Job | Runs on | Needs |
 |---|---|---|
 | TeX to PDF | The rig, sandboxed by `rig-runner` | The rig |
-| Studio "Rig", and Cosmo's Transcribe: convert, transcribe, OCR | The same, in a lane of their own | The rig, and no game streaming |
-| Guitar tabs in Studio | The rig, relayed by the laptop's bridge | The rig and the laptop |
+| Studio "Rig", and in Cosmo Convert (video and audio), Transcribe and Write out its text | The same, in a lane of their own | The rig, and no game streaming |
+| Photos of pages and lecture notes, from Cosmo | The same, with the rig's `vault` model. The finished note is handed to the vault service | The same |
+| Ask, in Cosmo | The rig's `vault` model, straight from the site | The same |
 | Studio "Local" | The visitor's browser | Nothing |
 
 Jobs are signed by the site and checked by the runner. The limits in `src/lib/server/runnerTicket.ts` and the runner's `src/ticket.rs` have to match. An hour of speech takes a little over a minute.
@@ -99,6 +101,25 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 - A file deleted outside the site skips the trash. If it comes back to the same place within 30 days, its links do too.
 - `.trash` holds the site's trash, and `.incoming` holds files being written. Leave both alone. `.cosmo` marks the folder as set up: without it, the site refuses to touch anything.
 - **Undo:** snapshots are taken every hour (kept for a day) and every day (kept for 30). As root: `ls /srv/hdd/snapshots`, then copy what you need back with `cp -a`.
+
+## The vault
+
+`/srv/vault` on the rig is the main copy of the Obsidian vault. The laptop needn't be on for any of this ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)).
+
+| What | How |
+|---|---|
+| The laptop | Syncthing, over Tailscale, both ways within seconds |
+| The phone | Obsidian's Remotely Save plugin, over WebDAV on Tailscale |
+| GitHub | A commit every 15 minutes, if something changed |
+| The site | Reads `classes/` and `Lecture Data/`, and looks for changes every 10 seconds. It can't write |
+| The chat models, and finished jobs from Cosmo | `vault-service`, the one program on the rig that writes notes |
+
+| Symptom | Check |
+|---|---|
+| An edit doesn't reach the other side | `systemctl status syncthing` on the rig, `systemctl --user status syncthing` on the laptop. Two edits to one note leave a second file with `sync-conflict` in its name |
+| A finished note job says the note couldn't be saved | `journalctl -u vault-service -e` |
+| A photo of a page is waiting | Cosmo > Photos of pages: it wasn't clear which class or day it's from |
+| Undo a change | Obsidian's file recovery, git, or the rig's snapshots: `ls /srv/vault-snapshots` as root, or `/var/lib/vault/versions` |
 
 ## Backups and restore
 
