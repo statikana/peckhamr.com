@@ -267,8 +267,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 
 	// The clipboard shared between devices. With &since=<updated_at> the answer waits for news, up to 50 s.
 	if (action === 'clipboard') {
-		const since = Number(url.searchParams.get('since') || 0);
-		return jsonResponse({ ok: true, ...(since ? await waitForClipboard(db, since, request.signal) : await readClipboard(db)) });
+		const since = url.searchParams.get('since');
+		return jsonResponse({ ok: true, ...(since !== null ? await waitForClipboard(db, Number(since) || 0, request.signal) : await readClipboard(db)) });
 	}
 
 	// Default action: 'list' (My Drive, Recent, Starred, Trash, or Search)
