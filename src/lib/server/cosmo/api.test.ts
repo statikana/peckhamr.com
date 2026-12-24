@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { GET, POST, PUT } from '../../../routes/cosmo/api/+server.ts';
+import { ensureOwnerSeed, OWNER_USER_ID } from '../auth.ts';
+import { CosmoStore, CosmoTree } from '../node/cosmoTree.ts';
+import { replaceServices } from '../services.ts';
+import { openSqlite } from '../sqlite.ts';
+
+const KEY = 'owner_key_for_tests';
+const auth = { 'X-Auth-Key': KEY };
+
+async function cosmo(t: { after(fn: () => void): void }) {
+	const dir = mkdtempSync(join(tmpdir(), 'cosmo-api-'));
+	const root = join(dir, 'cosmo');
+	const [drive, users, notes] = (['drive', 'auth', 'notes'] as const).map((d) => openSqlite(':memory:', { migrate: [d] }));
+	const files = new CosmoStore(join(dir, 'files'), root);
+	const tree = new CosmoTree(root, drive, files, OWNER_USER_ID);
+	await ensureOwnerSeed(users);
+	replaceServices({ drive, auth: users, notes, files, cosmo: tree, env: { NOTES_SYNC_KEY: KEY } });
+	t.after(() => {
+		files.close();
+		for (const db of [drive, users, notes]) db.close();
+		rmSync(dir, { recursive: true });
+	});
+	const send = (handler: unknown, query: string, init: RequestInit = {}) => {
+		const url = new URL(`https://peckhamr.com/cosmo/api${query}`);
+		const headers = new Headers(init.headers);
+		if (typeof init.body === 'string') headers.set('content-length', String(Buffer.byteLength(init.body)));
+		return (handler as (e: unknown) => Promise<Response>)({ url, request: new Request(url, { ...init, headers }) });
+	};
+	return {
+		root,
+		get: (query: string, headers: Record<string, string> = auth) => send(GET, query, { headers }),
+		list: async (query = '') => (await (await send(GET, `?action=list${query}`, { headers: auth })).json()) as any,
+		do: async (action: string, body: Record<string, unknown> = {}) => {
+			const res = await send(POST, '', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ action, ...body }) });
+			return { status: res.status, ...((await res.json()) as any) };
+		},
+		upload: async (name: string, text: string, headers: Record<string, string> = {}) =>
+			(await (await send(POST, '', { method: 'POST', headers: { ...auth, 'content-type': 'text/plain', 'x-filename': encodeURIComponent(name), ...headers }, body: text })).json()) as any,
+		post: (init: RequestInit) => send(POST, '', { method: 'POST', ...init }),
+		put: (query: string, init: RequestInit) => send(PUT, query, { method: 'PUT', ...init })
+	};
+}
+
+test('a file’s life: up, found, replaced, moved, trashed, back, gone', async (t) => {
+	const c = await cosmo(t);
+	const folder = (await c.do('create_folder', { name: 'Class/notes' })).folder;
+	assert.equal(folder.name, 'Class notes');
+	const file = await c.upload('week 1.txt', 'first', { 'x-folder-id': folder.id });
+	assert.equal(readFileSync(join(c.root, 'Class notes/week 1.txt'), 'utf8'), 'first');
+
+	const inside = await c.list(`&folder_id=${folder.id}`);
+	assert.deepEqual([inside.files.length, inside.breadcrumbs], [1, [{ id: folder.id, name: 'Class notes' }]]);
+	assert.deepEqual(Object.values((await c.list()).folders[0].contents.kinds), [1]);
+	assert.equal(await (await c.get(`?action=download&id=${file.id}`)).text(), 'first');
+	assert.equal(((await (await c.get(`?action=locate&id=${file.id}`)).json()) as any).folder_id, folder.id);
+
+	const again = await c.upload('ignored', 'second', { 'x-replace-id': file.id });
+	assert.deepEqual([again.id, again.name, again.replaced], [file.id, 'week 1.txt', true]);
+	assert.equal(await (await c.get(`?action=download&id=${file.id}`)).text(), 'second');
+
+	await c.do('set_file_text', { id: file.id, source: 'ocr', text: 'the word photon appears' });
+	assert.match((await c.list('&q=PHOTON')).files[0].match_snippet, /photon/);
+	assert.deepEqual((await c.list('&q=nowhere')).files, []);
+
+	await c.do('rename', { target_type: 'file', id: file.id, name: 'one.txt' });
+	await c.do('move', { target_type: 'file', id: file.id, target_folder_id: '' });
+	assert.equal(readFileSync(join(c.root, 'one.txt'), 'utf8'), 'second');
+	await c.do('star', { target_type: 'file', id: file.id, starred: true });
+	assert.equal((await c.list('&view=starred')).files[0].name, 'one.txt');
+
+	await c.do('trash', { target_type: 'file', id: file.id });
+	assert.equal((await c.list()).files.length, 0);
+	assert.equal((await c.list('&view=trash')).files.length, 1);
+	await c.do('restore', { target_type: 'file', id: file.id });
+	assert.equal((await c.list()).files.length, 1);
+	await c.do('delete_forever', { target_type: 'file', id: file.id });
+	assert.equal(existsSync(join(c.root, 'one.txt')), false);
+	assert.equal((await c.get(`?action=download&id=${file.id}`)).status, 404);
+});
+
+test('folders move, are trashed and emptied with all they hold, and never into themselves', async (t) => {
+	const c = await cosmo(t);
+	const make = async (name: string, parent_id = '') => (await c.do('create_folder', { name, parent_id })).folder.id as string;
+	const a = await make('A');
+	const b = await make('B', a);
+	const keep = await c.upload('keep.txt', 'k');
+	await c.upload('deep.txt', 'd', { 'x-folder-id': b });
+	assert.equal((await c.do('move', { target_type: 'folder', id: a, target_folder_id: b })).status, 400);
+	assert.equal((await c.do('move', { target_type: 'folder', id: a, target_folder_id: a })).status, 400);
+
+	await c.do('trash', { target_type: 'folder', id: a });
+	assert.equal((await c.list()).folders.length, 0);
+	// B comes back by itself, at the top, since A is still in the trash.
+	await c.do('restore', { target_type: 'folder', id: b });
+	assert.deepEqual((await c.list()).folders.map((f: any) => f.name), ['B']);
+	await c.do('trash', { target_type: 'folder', id: b });
+	assert.equal((await c.do('empty_trash')).emptied, 1);
+	assert.deepEqual([existsSync(join(c.root, 'A')), existsSync(join(c.root, 'B'))], [false, false]);
+	assert.equal(await (await c.get(`?action=download&id=${keep.id}`)).text(), 'k');
+});
+
+test('no id never means everything', async (t) => {
+	const c = await cosmo(t);
+	await c.upload('a.txt', 'a');
+	for (const action of ['rename', 'move', 'star', 'trash', 'restore', 'delete_forever']) {
+		for (const id of [undefined, '', '  ']) assert.equal((await c.do(action, { target_type: 'folder', id })).status, 400, `${action} ${id}`);
+	}
+	assert.equal((await c.list()).files.length, 1);
+	assert.equal((await c.do('toString')).status, 400);
+});
+
+test('a form upload, and a big file in parts', async (t) => {
+	const c = await cosmo(t);
+	const form = new FormData();
+	form.append('file', new File(['x'], 'x.md', { type: 'text/markdown' }));
+	form.append('folder_name', 'Shortcuts');
+	const res = (await (await c.post({ headers: auth, body: form })).json()) as any;
+	assert.equal(res.files[0].mime_type, 'text/markdown');
+	assert.equal(existsSync(join(c.root, 'Shortcuts/x.md')), true);
+
+	const start = await c.do('upload_start', { name: 'big.bin', mime: 'text/plain', size: 5 });
+	const part = await c.put(`?action=upload_part&file_id=${start.file_id}&part=1`, { headers: { ...auth, 'content-type': 'application/octet-stream', 'content-length': '5' }, body: 'hello' });
+	assert.equal(part.status, 200);
+	const sent = (await part.json()) as any;
+	const done = await c.do('upload_complete', { file_id: start.file_id, parts: [{ part_number: 1, etag: sent.etag }] });
+	assert.equal(done.status, 200, done.error);
+	assert.equal(readFileSync(join(c.root, 'big.bin'), 'utf8'), 'hello');
+});
+
+test('strangers get nothing but what a job’s id opens', async (t) => {
+	const c = await cosmo(t);
+	const file = await c.upload('secret.txt', 's');
+	for (const q of ['', '?action=list', `?action=download&id=${file.id}`, `?action=zip&id=${file.id}`, '?action=keys', '?action=clipboard', '?action=unindexed', '?action=nonsense']) {
+		assert.equal((await c.get(q, {})).status, 401, q);
+	}
+	const json = { 'content-type': 'application/json' };
+	for (const action of ['trash', 'empty_trash', 'create_key', 'clipboard', 'push_subscribe', 'runner_claim', 'upload_start', '']) {
+		assert.equal((await c.post({ headers: json, body: JSON.stringify({ action, id: file.id }) })).status, 401, action);
+	}
+	assert.equal((await c.post({ headers: { 'content-type': 'text/plain' }, body: 'x' })).status, 401);
+	assert.equal((await c.put('?action=runner_output&id=x', { headers: json, body: 'x' })).status, 401);
+	assert.equal((await c.put('?action=upload_part', { headers: json, body: 'x' })).status, 401);
+	assert.equal((await c.get('?action=device_status', {})).status, 200);
+	assert.equal((await c.get('?action=studio_job&id=guess', {})).status, 404);
+	assert.equal((await c.list()).files.length, 1);
+});
+
+test('links and the clipboard', async (t) => {
+	const c = await cosmo(t);
+	const file = await c.upload('a.txt', 'a');
+	const key = await c.do('create_key', { target_type: 'file', target_id: file.id, view: 'all' });
+	assert.equal(key.status, 200, key.error);
+	const { keys } = (await (await c.get('?action=keys')).json()) as any;
+	assert.equal(keys.length, 1);
+	assert.equal((await c.do('revoke_key', { token: keys[0].token })).revoked, keys[0].token);
+	assert.equal((await c.do('update_key', { token: 'nope' })).status >= 400, true);
+	await c.do('clipboard', { text: 'copied', source: 'test' });
+	assert.equal((await c.list()).clipboard.text, 'copied');
+});

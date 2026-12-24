@@ -61,6 +61,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Cookies and JSON answers / hashes and random ids | `src/lib/server/http.ts` / `src/lib/server/crypto.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
 | Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/node/notesIndex.ts` / `src/lib/server/notesAsk.ts` / `src/lib/server/noteJobs.ts` |
+| Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/` |
 | Cosmo's folder, and keeping the database in step with it | `src/lib/server/node/cosmoTree.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/ownerUploads.ts` / `src/lib/server/driveKeys.ts` |
 | SQLite wrapper and file store | `src/lib/server/sqlite.ts`, `src/lib/server/node/fileStore.ts` |
