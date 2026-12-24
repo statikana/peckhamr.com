@@ -3,6 +3,8 @@ import type { RequestHandler } from '@sveltejs/kit';
 import {
 	addEmailAlias,
 	approveDevicePair,
+	FULL_SCOPES,
+	RUNNER_SCOPE,
 	createApiToken,
 	createSession,
 	deleteSession,
@@ -221,12 +223,9 @@ export const POST: RequestHandler = async ({ request, url, platform }) => {
 	if (action === 'create_token') {
 		const guard = await requireOwner(request, platform);
 		if (!guard.ok) return guard.response;
-		const created = await createApiToken(
-			db,
-			guard.auth.user.id,
-			String(body.name || 'Device Token'),
-			String(body.scopes || 'drive,notes,device')
-		);
+		const scopes = String(body.scopes || FULL_SCOPES);
+		if (scopes !== FULL_SCOPES && scopes !== RUNNER_SCOPE) return jsonResponse({ ok: false, error: `scopes: '${RUNNER_SCOPE}', or leave it out` }, 400);
+		const created = await createApiToken(db, guard.auth.user.id, String(body.name || 'Device Token'), scopes);
 		const apiTokens = await listApiTokens(db, guard.auth.user.id);
 		return jsonResponse({ ok: true, created, apiTokens });
 	}

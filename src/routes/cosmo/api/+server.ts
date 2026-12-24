@@ -4,14 +4,15 @@ import { cosmoZip } from '../../../lib/server/cosmoZip.ts';
 import { zipStream } from '../../../lib/server/node/zipStream.ts';
 import { disposition } from '../../../lib/server/rigFiles.ts';
 import type { RequestHandler } from '@sveltejs/kit';
-import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
+import { isRunner, requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
+import { isRunning, runnerAction } from '../../../lib/server/runnerApi.ts';
 import { canonicalAction, studioHeader } from '../../../lib/server/studioJobs.ts';
 import { driveRoom } from '../../../lib/server/driveRoom.ts';
 import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from '../../../lib/server/ownerUploads.ts';
 import { streamR2File } from '../../../lib/server/r2Stream.ts';
 import { folderContents } from '../../../lib/server/folderContents.ts';
 import { pageJob, queueJob, saveJobResult } from '../../../lib/server/studioApi.ts';
-import { cancelJob, claimJob, cleanRunnerName, completeJob, failJob, reportProgress, runnerOnline, storeOutput } from '../../../lib/server/runnerQueue.ts';
+import { cancelJob, cleanRunnerName, runnerOnline, storeOutput } from '../../../lib/server/runnerQueue.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../../lib/server/webPush.ts';
 import {
 	KeyError,
@@ -219,7 +220,8 @@ export const GET: RequestHandler = async ({ url, request, platform }) => {
 		if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 		const id = (url.searchParams.get('id') || '').trim();
 		const part = url.searchParams.get('part') === 'input' ? 'input' : 'output';
-		if (part === 'input') {
+		// What someone sent in: for the owner, and for the rig runner while it works on it.
+		if (part === 'input' && !((await isRunner(request, platform)) && (await isRunning(db, id)))) {
 			const guard = await requireOwner(request, platform);
 			if (!guard.ok) return guard.response;
 		}
@@ -508,6 +510,12 @@ const post: RequestHandler = async ({ request, platform }) => {
 	const now = Date.now();
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 
+	// The rig runner's own token opens its job calls and nothing else.
+	if (await isRunner(request, platform)) {
+		const body = contentType.includes('application/json') ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
+		return (await runnerAction(db, getDriveBucket(platform), String(body.action || ''), body, now)) ?? jsonResponse({ ok: false, error: 'This key only runs jobs' }, 403);
+	}
+
 	// ============ ALL PRIVATE DRIVE MUTATIONS REQUIRE OWNER AUTH ============
 	const guard = await requireOwner(request, platform);
 	if (!guard.ok) return guard.response;
@@ -747,51 +755,12 @@ const post: RequestHandler = async ({ request, platform }) => {
 		return jsonResponse({ ok: true, shared_clipboard: text, clipboard_source: source, updated_at: now });
 	}
 
-	// ---- Rig runner (separate repo): claim a signed job / report a failure ----
-	if (action === 'runner_claim') {
-		const types = Array.isArray(body.types) ? body.types.map((t: unknown) => String(t)) : [];
-		const claimed = await claimJob(db, cleanRunnerName(body.runner), types, now);
-		if (!claimed) return jsonResponse({ ok: true, job: null });
-		return jsonResponse({
-			ok: true,
-			...claimed,
-			input_url: `/cosmo/api?action=studio_download&id=${encodeURIComponent(claimed.job.id)}&part=input`
-		});
-	}
-
-	if (action === 'runner_complete') {
-		try {
-			const summary = body.summary && typeof body.summary === 'object' ? (body.summary as Record<string, unknown>) : {};
-			const saved = await completeJob(
-				db,
-				getDriveBucket(platform)!,
-				String(body.id || ''),
-				cleanRunnerName(body.runner),
-				{ name: String(body.output_name || 'output'), mime: String(body.output_mime || 'application/octet-stream') },
-				summary,
-				now
-			);
-			return jsonResponse({ ok: true, saved_file_id: saved?.savedFileId || '', save_error: saved?.error || '' });
-		} catch (err) {
-			return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'complete failed' }, 409);
-		}
-	}
-
-	if (action === 'runner_progress') {
-		return jsonResponse({ ok: true, wanted: await reportProgress(db, String(body.id || ''), cleanRunnerName(body.runner), Number(body.pct), String(body.what || ''), now) });
-	}
+	// The owner can stand in for the rig runner, to try one out by hand.
+	const job = await runnerAction(db, getDriveBucket(platform), action, body, now);
+	if (job) return job;
 
 	if (action === 'studio_cancel') {
 		return jsonResponse({ ok: true, cancelled: await cancelJob(db, String(body.id || ''), now) });
-	}
-
-	if (action === 'runner_fail') {
-		try {
-			await failJob(db, String(body.id || ''), cleanRunnerName(body.runner), String(body.error || 'failed'), String(body.log || ''), now);
-			return jsonResponse({ ok: true });
-		} catch (err) {
-			return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'fail failed' }, 409);
-		}
 	}
 
 	if (action === 'studio_ack') {
@@ -1077,8 +1046,11 @@ export const PUT: RequestHandler = async ({ url, request, platform }) => {
 	const db = getDriveDb(platform);
 	const bucket = getDriveBucket(platform);
 	if (!db || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
-	const guard = await requireOwner(request, platform);
-	if (!guard.ok) return guard.response;
+	const forRunner = url.searchParams.get('action') === 'runner_output' && (await isRunner(request, platform));
+	if (!forRunner) {
+		const guard = await requireOwner(request, platform);
+		if (!guard.ok) return guard.response;
+	}
 	if (url.searchParams.get('action') === 'upload_part') {
 		try {
 			const length = Number(request.headers.get('content-length') || 0);

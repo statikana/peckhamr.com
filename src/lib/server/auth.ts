@@ -224,6 +224,34 @@ export async function getOwnerUser(db: D1Database | undefined): Promise<AuthUser
 	};
 }
 
+/** What an API token may do: everything its owner can, or only run jobs (the rig runner). */
+export const FULL_SCOPES = 'drive,notes,device';
+export const RUNNER_SCOPE = 'runner';
+
+/** Runners use their token every few seconds; last_used_at is kept to the minute, to save writes. */
+function touchToken(db: D1Database, id: string, now: number) {
+	db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND last_used_at < ?')
+		.bind(now, id, now - 60_000)
+		.run()
+		.catch(() => {});
+}
+
+/**
+ * Is this the rig runner? Its token counts as nobody everywhere else (resolveAuth returns null), so
+ * a route opens to it only by asking this. The job calls in runnerApi.ts are all it gets.
+ */
+export async function isRunner(request: Request, platform: App.Platform | undefined): Promise<boolean> {
+	const db = getAuthDb(platform);
+	const key = extractBearerOrHeaderKey(request);
+	if (!db || !key.startsWith('pk_')) return false;
+	const row = await db
+		.prepare('SELECT id FROM api_tokens WHERE token_hash = ? AND scopes = ?')
+		.bind(await sha256Hex(key), RUNNER_SCOPE)
+		.first<{ id: string }>();
+	if (row) touchToken(db, row.id, Date.now());
+	return !!row;
+}
+
 export async function resolveAuth(
 	request: Request,
 	platform: App.Platform | undefined
@@ -251,7 +279,7 @@ export async function resolveAuth(
 		const tokenHash = await sha256Hex(headerKey);
 		const row = await db
 			.prepare(
-				`SELECT t.id AS token_id, u.*
+				`SELECT t.id AS token_id, t.scopes AS token_scopes, u.*
 				 FROM api_tokens t
 				 JOIN users u ON u.id = t.user_id
 				 WHERE t.token_hash = ?`
@@ -259,12 +287,9 @@ export async function resolveAuth(
 			.bind(tokenHash)
 			.first<Record<string, unknown>>();
 		if (row) {
-			// The rig runner uses its token every ~9 s; keep last_used_at to the minute so each
-			// call isn't a row written.
-			db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND last_used_at < ?')
-				.bind(now, String(row.token_id), now - 60_000)
-				.run()
-				.catch(() => {});
+			// Anything less than full access isn't a sign-in: see isRunner.
+			if (row.token_scopes !== FULL_SCOPES) return null;
+			touchToken(db, String(row.token_id), now);
 			const user = rowToAuthUser(row, 'api_token');
 			return {
 				user,
@@ -759,8 +784,9 @@ export async function createApiToken(
 	db: D1Database,
 	userId: string,
 	name: string,
-	scopes = 'drive,notes,device'
+	scopes: string = FULL_SCOPES
 ): Promise<{ id: string; token: string; prefix: string; name: string }> {
+	if (scopes !== FULL_SCOPES && scopes !== RUNNER_SCOPE) throw new Error('Unknown token scope');
 	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const id = `tok_${now.toString(36)}_${randomHex(4)}`;

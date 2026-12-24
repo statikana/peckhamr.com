@@ -342,7 +342,7 @@
 								<div class="item-main">
 									<strong>{t.name}</strong>
 									<code class="muted">{t.prefix}…</code>
-									<span class="muted">used {fmtDate(t.last_used_at)}</span>
+									<span class="muted">{t.scopes === 'runner' ? 'only runs jobs, ' : ''}used {fmtDate(t.last_used_at)}</span>
 								</div>
 								<button type="button" class="btn-danger-sm" onclick={() => deleteApiToken(t.id)}>
 									Revoke

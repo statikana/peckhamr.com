@@ -1,6 +1,6 @@
 /**
  * The site's half of the rig runner protocol (runner: ~/statikana/rig-runner). The runner signs
- * in with the owner's API token and calls, through POST /cosmo/api:
+ * in with a token that can only make these calls (runnerApi.ts, isRunner in auth.ts). It calls, through POST /cosmo/api:
  *   runner_claim    {runner, types:[...]}           -> the oldest queued job it can run, or null
  *   runner_output   PUT ?action=runner_output&id=&runner=   the output file as the raw body
  *   runner_complete {id, runner, output_name, output_mime, summary}

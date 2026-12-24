@@ -71,7 +71,7 @@ test('API tokens never open the rig, and strangers learn nothing', async () => {
 	await rigAccess(req('tailnet', KEY, 'x-auth-key'), platform);
 	const { token } = await createSession(db, OWNER_USER_ID);
 	await setOutsideAccess(req('tailnet', token), platform, true);
-	await db.prepare("INSERT INTO api_tokens (id, user_id, name, token_hash, prefix, scopes, created_at, last_used_at) VALUES ('t', ?, 'runner', ?, 'pk_', '*', 1, 1)").bind(OWNER_USER_ID, await sha256Hex('pk_runner')).run();
+	await db.prepare("INSERT INTO api_tokens (id, user_id, name, token_hash, prefix, scopes, created_at, last_used_at) VALUES ('t', ?, 'runner', ?, 'pk_', 'drive,notes,device', 1, 1)").bind(OWNER_USER_ID, await sha256Hex('pk_runner')).run();
 	process.env.RIG_TAILNET_URL = 'https://rig.example.ts.net:8443';
 	const a = await rigAccess(req('tailnet', 'pk_runner', 'x-auth-key'), platform);
 	assert.deepEqual([a.allowed, a.openUntil, a.tailnetUrl], [false, 0, '']);

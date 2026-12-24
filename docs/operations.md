@@ -178,7 +178,7 @@ Never in the repo, including examples.
 | Secret | Lives in |
 |---|---|
 | The site's: OAuth clients, `NOTES_SYNC_KEY`, `RIG_RUNNER_SECRET`, `ORIGIN_SECRET` | sops: `peckhamr-env` in `~/nixos/secrets/rig.yaml` |
-| The runner's token and signing secret (same value as `RIG_RUNNER_SECRET`) | sops: `~/nixos/secrets/secrets.yaml` |
+| The runner's token and signing secret (same value as `RIG_RUNNER_SECRET`) | sops: `~/nixos/secrets/secrets.yaml`. The token has the scope `runner`: it can only claim jobs, read the file of one that's running, and hand in results ([`runnerApi.ts`](../src/lib/server/runnerApi.ts)). Make a new one with `create_token` and `"scopes": "runner"` on `/api/auth` |
 | The edge Worker's `ORIGIN_SECRET` (same value as the site's) | `wrangler secret` |
 
 To change `ORIGIN_SECRET`, edit it with `sops ~/nixos/secrets/rig.yaml`, run `reb-rig`, then straight away:

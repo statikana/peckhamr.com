@@ -5,11 +5,13 @@ import {
 	approveDevicePair,
 	createApiToken,
 	ensureOwnerSeed,
+	isRunner,
 	OWNER_USER_ID,
 	pollDevicePair,
 	requireOwner,
 	resolveAuth,
 	revokeApiToken,
+	RUNNER_SCOPE,
 	startDevicePair,
 	upsertOAuthIdentity
 } from './auth.ts';
@@ -155,6 +157,36 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		await revokeApiToken(db, OWNER_USER_ID, tok.id);
 		const revokedAuth = await resolveAuth(apiReq, platform);
 		assert.equal(revokedAuth, null);
+	});
+
+	it('gives the rig runner a token that is nobody everywhere but in its job calls', async () => {
+		const runner = await createApiToken(db, OWNER_USER_ID, 'Rig runner', RUNNER_SCOPE);
+		const full = await createApiToken(db, OWNER_USER_ID, 'Phone');
+		const asks = [
+			(t: string) => ({ Authorization: `Bearer ${t}` }),
+			(t: string) => ({ 'X-Auth-Key': t }),
+			(t: string) => ({ 'X-Notes-Sync-Key': t }),
+			(t: string) => ({ 'X-Magic-Session': t }),
+			(t: string) => ({ Cookie: `peckhamr_session=${t}` })
+		];
+		for (const headers of asks) {
+			const req = new Request('https://peckhamr.com/cosmo/api', { headers: headers(runner.token) });
+			assert.equal(await resolveAuth(req, platform), null);
+			const guard = await requireOwner(req, platform);
+			assert.equal(guard.ok ? 200 : guard.response.status, 401);
+		}
+		const bearer = (t: string) => new Request('https://peckhamr.com/cosmo/api', { headers: { Authorization: `Bearer ${t}` } });
+		assert.equal(await isRunner(bearer(runner.token), platform), true);
+		assert.equal(await isRunner(bearer(full.token), platform), false);
+		assert.equal(await isRunner(bearer('pk_made_up'), platform), false);
+		assert.equal(await isRunner(new Request('https://peckhamr.com/'), platform), false);
+
+		await assert.rejects(createApiToken(db, OWNER_USER_ID, 'x', 'notes'), /scope/, 'no scope that would only look limited');
+		await db.prepare("UPDATE api_tokens SET scopes = 'notes' WHERE id = ?").bind(full.id).run();
+		assert.equal(await resolveAuth(bearer(full.token), platform), null, 'an unknown scope opens nothing');
+
+		await revokeApiToken(db, OWNER_USER_ID, runner.id);
+		assert.equal(await isRunner(bearer(runner.token), platform), false);
 	});
 
 	it('generates clean path-based /api/auth/callback/<provider> OAuth redirect URIs', () => {
