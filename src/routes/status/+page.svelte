@@ -35,6 +35,14 @@
 		const m = Math.floor((sec % 3600) / 60);
 		return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 	}
+	const UPDATE = {
+		waiting: 'is waiting for its tests',
+		ci_failed: 'failed its tests, so it stays off the site',
+		building: 'is being built',
+		held: 'is waiting for your OK',
+		failed: "didn't work, so the version before is running",
+		rolled_back: 'was taken back by hand'
+	} as const;
 	let note = $state('');
 	const pct = (a: number, b: number) => (b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0);
 </script>
@@ -54,6 +62,7 @@
 			<p class="muted">
 				Site {st.site.version}, up {duration((st.now - st.site.started_at) / 1000)}.
 				{#if rig}Rig data {ago(rig.updated_at, st.now)}.{:else}No rig data.{/if}
+				{#if rig?.site_update && rig.site_update.status !== 'live'}Newer version {rig.site_update.sha.slice(0, 7)} {UPDATE[rig.site_update.status]}.{/if}
 			</p>
 		</header>
 

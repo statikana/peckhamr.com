@@ -30,6 +30,8 @@ export interface RigStatus {
 	temps?: { cpu: number | null; nvme: number | null; hdd: number | null };
 	/** systemd units in the failed state. */
 	failed_units?: string[];
+	/** What the site's updater did last (~/nixos/modules/rig/peckhamr_deploy.py). `sha` is the newest version it knows. */
+	site_update?: { status: 'live' | 'waiting' | 'ci_failed' | 'building' | 'held' | 'failed' | 'rolled_back'; sha: string; live: string; message: string; at: number } | null;
 	/** The drives' own health data and btrfs's error counters. */
 	disk_health?: Array<{ name: string; ok: boolean; detail: string }>;
 }

@@ -4,8 +4,8 @@ SvelteKit site and apps, self-hosted on the rig under Node. Production (deploys,
 
 @README.md
 
-## "commit" means commit + push + deploy
-Commit, `git push`, then `npm run deploy`, without stopping to ask in between. Exception: stop and flag it first if the change adds a migration that drops or rewrites data.
+## "commit" means commit + push + live
+Every push to `master` goes live by itself once CI passes, so unfinished work belongs on a branch. Commit, `git push`, then `npm run deploy` to watch it go live, without stopping to ask in between. Exception: stop and flag it first if the change adds a migration that drops or rewrites data, or touches what `server/files/main.ts` is built from. The rig holds such versions; only use `DEPLOY_APPROVE=1` after Ryan said yes to that change.
 
 ## Before every commit
 - `npm run check` and `npm run test:core`

@@ -14,18 +14,25 @@ Running peckhamr.com in production. For what the site is and how to develop it, 
 
 ## Deploy
 
-```bash
-git push && npm run deploy
-```
+Push to `master`. Every two minutes the rig asks GitHub for the newest commit, and once its tests have passed it builds that version and switches to it. Pending migrations run as it starts. `npm run deploy` does the same without the wait and shows what happens.
 
-[`scripts/deploy-rig.sh`](../scripts/deploy-rig.sh) waits for GitHub Actions to pass on the pushed commit, pins that commit in `~/nixos`, then builds and restarts the site on the rig. Pending migrations run as it starts.
+The updater is `peckhamr-deploy` on the rig ([`modules/rig/deploy.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/deploy.nix)). GitHub has no access to the rig.
+
+- **It doesn't start:** the rig goes back to the version before and leaves the new one alone until the next push.
+- **Held until someone says OK:** migrations that delete or rewrite data, and changes to the program that reads the rig's disks (`server/files/`).
+- **A game is streaming:** it waits for the end.
+
+A version that failed or is held shows on `/status` and in the [alerts](#alerts).
 
 | Need | Do |
 |---|---|
-| Deploy without waiting for CI | `DEPLOY_SKIP_CI=1 npm run deploy` |
-| Only check CI | `DEPLOY_CHECK_ONLY=1 npm run deploy` |
-| Undo a deploy | `git revert` the commit, push, deploy again |
+| Watch a push go live | `npm run deploy` |
+| Say OK to a held version | `DEPLOY_APPROVE=1 npm run deploy` |
+| Deploy without waiting for the tests | `DEPLOY_SKIP_CI=1 npm run deploy` |
+| Undo a deploy | `git revert` and push. In a hurry: `ssh root@rig peckhamr-deploy rollback`, which lasts until the next push |
 | See which version is live | `/status` |
+| See what the updater did | `journalctl -u peckhamr-deploy` on the rig |
+| The databases from before a version with migrations | `/var/lib/peckhamr-deploy/databases` on the rig (the last three) |
 
 ## When something's wrong
 
@@ -51,6 +58,7 @@ The site checks the rig every minute ([`alerts.ts`](../src/lib/server/alerts.ts)
 | A service isn't running, or any systemd unit failed | After 5 minutes. Ollama may be off while a game streams |
 | A drive may be failing | Its own health data (SMART) or btrfs error counters, read every half hour |
 | Nightly maintenance | A step failed, or it hasn't run for 3 days |
+| A new version of the site | It didn't build or start, or it's held |
 | The rig's health report is old | After 10 minutes |
 
 The numbers come from `rig-status` on the rig (`~/nixos/modules/rig/status.nix`). To try it: `systemd-run --unit=alert-test false` on the rig, wait 8 minutes, then `systemctl reset-failed alert-test`.

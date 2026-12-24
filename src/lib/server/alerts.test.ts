@@ -59,6 +59,14 @@ test('each kind of problem is found', () => {
 	assert.deepEqual(keys(healthy(T0 - 20 * MIN)), ['report'], 'an old report says nothing about now');
 });
 
+test('an update that failed or needs an OK is reported; one on its way is not', () => {
+	const titles = (status: NonNullable<RigStatus['site_update']>['status']) =>
+		findProblems(healthy(T0, { site_update: { status, sha: 'abcdef1234', live: '', message: 'why', at: T0 } }), goodNight(T0), T0).map((p) => p.title);
+	assert.deepEqual(titles('failed'), ["The site's new version abcdef1 isn't live"]);
+	assert.deepEqual(titles('held'), ["The site's new version abcdef1 waits for you"]);
+	for (const s of ['live', 'waiting', 'building', 'ci_failed', 'rolled_back'] as const) assert.deepEqual(titles(s), []);
+});
+
 test('a game stream stops local AI on purpose', () => {
 	const off = { services: { ollama: 'inactive' }, failed_units: ['ollama-aliases'] };
 	assert.deepEqual(keys(healthy(T0, { ...off, streaming: true })), []);

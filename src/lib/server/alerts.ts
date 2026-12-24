@@ -70,6 +70,10 @@ export function findProblems(rig: RigStatus | null, maintenance: StatusReport['m
 			if (!onPurpose(name)) add(`unit:${name}`, `${name} failed`, `On the rig: journalctl -u ${name} -e`, 5);
 		}
 
+		const up = rig.site_update;
+		if (up?.status === 'failed') add('update', `The site's new version ${up.sha.slice(0, 7)} isn't live`, up.message, 0);
+		if (up?.status === 'held') add('update', `The site's new version ${up.sha.slice(0, 7)} waits for you`, up.message, 0);
+
 		for (const d of rig.disk_health || []) {
 			if (!d.ok) add(`health:${d.name}`, `${d.name} may be failing`, `${d.detail}. Copy what matters off it soon.`, 0);
 		}
