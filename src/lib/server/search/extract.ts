@@ -30,7 +30,7 @@ export function fileKind(name: string, mime: string): FileKind | null {
 }
 
 /** Goes into each file's stamp (documents.ts): raise it when reading changes, and every file is read again. */
-export const READ_VERSION = 3;
+export const READ_VERSION = 4;
 
 /**
  * Text people don't see: LaTeXiT stores each equation's source in the PDF as text

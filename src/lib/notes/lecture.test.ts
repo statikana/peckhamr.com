@@ -9,4 +9,10 @@ test('a recording’s course and day, from its name and folders', () => {
 	assert.deepEqual(guessLecture('Uploads/STATS412 week 3.m4a', courses), { course: 'stats', date: '' });
 	assert.deepEqual(guessLecture('math_217/20261301.mp4', courses), { course: 'math_217', date: '' });
 	assert.deepEqual(guessLecture('GX010042.MP4', courses), { course: '', date: '' });
+	const more = { ...courses, physics: 'PHYSICS 240 Electricity & Magnetism', eecs370: 'EECS370 Eecs370' };
+	const course = (path: string) => guessLecture(path, more).course;
+	assert.equal(course('Lectures/PHYSICS 240/Canvas.md'), 'physics');
+	assert.equal(course('Uploads/physics exam 100 pages.pdf'), 'physics');
+	assert.equal(course('Lectures/PHYSICS 241/Canvas.md'), '', 'the lab is a course of its own');
+	assert.equal(course('Lectures/EECS 370/2027-01-08 lecture.mp4'), 'eecs370');
 });
