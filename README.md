@@ -67,7 +67,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Studio: the page / its state / converting in the browser / on the rig / each tab's controls | `src/routes/studio/+page.svelte` / `src/lib/studio/studio.svelte.ts` / `convertHere.ts` / `rigConvert.ts` / `PhotoPanel.svelte`, `VideoPanel.svelte`, `AudioPanel.svelte` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rigFiles.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |
 | Phone alerts about the rig / sending notifications | `src/lib/server/alerts.ts` / `src/lib/server/webPush.ts` |
-| Schemas: `auth`, `drive`, `notes`, `magic` | `migrations/<database>/NNNN_name.sql` |
+| Schemas: `auth`, `drive`, `notes` | `migrations/<database>/NNNN_name.sql` |
 
 Database columns called `r2_key` and the `_backups/d1` folder are named after Cloudflare storage, where this ran until 2026-12-23. They hold file store keys and nightly dumps.
 

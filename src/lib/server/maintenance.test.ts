@@ -205,8 +205,6 @@ test('runMaintenance runs every step and records the outcome', async () => {
 	applyMigrations(auth, 'auth');
 	const notes = openSqlite(':memory:');
 	applyMigrations(notes, 'notes');
-	const magic = openSqlite(':memory:');
-	applyMigrations(magic, 'magic');
 	const now = Date.parse('2026-12-13T09:17:00Z');
 	await drive
 		.prepare(
@@ -217,7 +215,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 		.run();
 
 	const results = await runMaintenance(
-		{ auth, drive, notes, magic, files: bucket },
+		{ auth, drive, notes, files: bucket },
 		now
 	);
 	assert.deepEqual(
@@ -233,7 +231,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 			['expired_auth', true]
 		]
 	);
-	for (const name of ['peckhamr_auth', 'peckhamr_drive', 'peckhamr_notes', 'peckhamr_magic'])
+	for (const name of ['peckhamr_auth', 'peckhamr_drive', 'peckhamr_notes'])
 		assert.ok(objects.has(`${BACKUP_PREFIX}2026-12-13/${name}.sql.gz`), name);
 	assert.deepEqual(aborted, ['up-stale']);
 	assert.ok(String(objects.get(LAST_RUN_KEY)).includes('"ran_at"'));
@@ -277,13 +275,11 @@ test('old backups are kept when today\'s don\'t verify', async () => {
 	applyMigrations(auth, 'auth');
 	const notes = openSqlite(':memory:');
 	applyMigrations(notes, 'notes');
-	const magic = openSqlite(':memory:');
-	applyMigrations(magic, 'magic');
 	const now = Date.parse('2026-12-13T09:17:00Z');
 	await bucket.put(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`, 'old');
 	// A stray broken file in today's folder makes verification fail.
 	await bucket.put(`${BACKUP_PREFIX}2026-12-13/zz_broken.sql.gz`, await gzip('not sql at all'));
-	const results = await runMaintenance({ auth, drive, notes, magic, files: bucket }, now);
+	const results = await runMaintenance({ auth, drive, notes, files: bucket }, now);
 	assert.equal(results.find((r) => r.step === 'verify_backup')?.ok, false);
 	assert.ok(!results.some((r) => r.step === 'prune_backups'));
 	assert.ok(objects.has(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`));

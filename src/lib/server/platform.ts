@@ -1,9 +1,9 @@
 /**
- * The site's runtime resources: the four SQLite databases (migrated when first opened), the
+ * The site's runtime resources: the three SQLite databases (migrated when first opened), the
  * file bucket, the static files and background tasks.
  *
  * Data lives in $PECKHAMR_DATA (/var/lib/peckhamr on the rig), else ./.data for local dev:
- *   db/{auth,drive,notes,magic}.sqlite   the databases
+ *   db/{auth,drive,notes}.sqlite         the databases
  *   files/                               note images, uploads, Studio jobs, nightly dumps
  *   cosmo/                               Cosmo Drive's files, a real folder ($COSMO_ROOT; /srv/cosmo on the rig)
  *

@@ -10,7 +10,6 @@ export interface Services {
 	auth: Database;
 	drive: Database;
 	notes: Database;
-	magic: Database;
 	/** Uploads, Studio jobs and nightly dumps, and Cosmo's files by their key. */
 	files: FileStore;
 	/** Cosmo's folder. */
@@ -23,7 +22,6 @@ const real: Services = {
 	get auth() { return getDb('auth'); },
 	get drive() { return getDb('drive'); },
 	get notes() { return getDb('notes'); },
-	get magic() { return getDb('magic'); },
 	get files() { return getBucket(); },
 	get cosmo() { return getTree(); },
 	env: {}

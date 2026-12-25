@@ -40,7 +40,6 @@ export interface MaintenanceNeeds {
 	auth?: Database;
 	drive?: Database;
 	notes?: Database;
-	magic?: Database;
 	files?: unknown;
 	cosmo?: Pick<CosmoTree, 'sync' | 'change' | 'forgetMissing'>;
 }
@@ -317,7 +316,7 @@ export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): P
 	await step('backup', () =>
 		backupDatabases(
 			need(bucket, 'files'),
-			{ peckhamr_auth: env.auth, peckhamr_drive: env.drive, peckhamr_notes: env.notes, peckhamr_magic: env.magic },
+			{ peckhamr_auth: env.auth, peckhamr_drive: env.drive, peckhamr_notes: env.notes },
 			now
 		)
 	);

@@ -86,7 +86,7 @@ On the rig:
 |---|---|---|
 | `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
 | `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `notes.sqlite` is an index of it and can be rebuilt |
-| `/var/lib/peckhamr/db/{auth,drive,notes,magic}.sqlite` | NVMe | The four databases |
+| `/var/lib/peckhamr/db/{auth,drive,notes}.sqlite` | NVMe | The three databases. Also there: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/magic.nix)), and `magic.sqlite`, the old TypeScript engine's database, kept but no longer opened |
 | `/var/lib/peckhamr/files/` | The same hard disk | Note images, Studio jobs, uploads in progress, database dumps. Stored under hashed names: read them with `scripts/file-store-get.mjs` |
 
 The mounts are declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without them, so a missing disk can't look like an empty drive.
