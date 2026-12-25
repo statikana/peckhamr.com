@@ -23,34 +23,22 @@ import { STALE_PENDING_MS } from '../cosmo/keys.ts';
 
 function fakeStore() {
 	const objects = new Map<string, Uint8Array | string>();
-	const meta = new Map<string, Record<string, string>>();
 	const aborted: string[] = [];
 	const bucket: MaintenanceStore = {
-		async put(key, value, options) {
+		async put(key, value) {
 			objects.set(key, typeof value === 'string' ? value : new Uint8Array(value as ArrayBuffer));
-			meta.set(key, options?.customMetadata ?? {});
 		},
 		async get(key) {
 			const v = objects.get(key);
 			if (v === undefined) return null;
 			const bytes = typeof v === 'string' ? new TextEncoder().encode(v) : v;
-			return { arrayBuffer: async () => bytes.slice().buffer as ArrayBuffer, customMetadata: meta.get(key) };
+			return { arrayBuffer: async () => bytes.slice().buffer as ArrayBuffer };
 		},
 		async delete(keys) {
 			for (const k of Array.isArray(keys) ? keys : [keys]) objects.delete(k);
 		},
-		async list({ prefix = '', delimiter }) {
-			const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
-			if (!delimiter) return { objects: keys.map((key) => ({ key })), delimitedPrefixes: [], truncated: false };
-			const direct: string[] = [];
-			const prefixes = new Set<string>();
-			for (const k of keys) {
-				const rest = k.slice(prefix.length);
-				const i = rest.indexOf(delimiter);
-				if (i >= 0) prefixes.add(prefix + rest.slice(0, i + 1));
-				else direct.push(k);
-			}
-			return { objects: direct.map((key) => ({ key })), delimitedPrefixes: [...prefixes], truncated: false };
+		async list(prefix) {
+			return [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
 		},
 		async createMultipartUpload() {
 			return { uploadId: 'x' };
@@ -261,7 +249,7 @@ test('verify_backup restores the day\'s dumps and catches broken ones', async ()
 	await assert.rejects(verifyBackups(bucket, Date.parse('2026-12-14T09:17:00Z')), /no backups/);
 
 	const key = `${BACKUP_PREFIX}2026-12-13/peckhamr_drive.sql.gz`;
-	await bucket.put(key, await gzip('CREATE TABLE t (a);\nINSERT INTO t VALUES (1);'), { customMetadata: { rows: '5' } });
+	await bucket.put(key, await gzip('-- peckhamr backup: rows=5 tables=1\nCREATE TABLE t (a);\nINSERT INTO t VALUES (1);'));
 	await assert.rejects(verifyBackups(bucket, now), /restored 1 rows, the backup recorded 5/);
 
 	await bucket.put(key, await gzip('CREATE TABLE t (a;'));

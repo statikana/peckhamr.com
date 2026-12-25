@@ -15,7 +15,7 @@ async function setup(t: { after(fn: () => void): void }) {
 	const root = mkdtempSync(join(tmpdir(), 'owner-uploads-'));
 	const db = openSqlite(':memory:', { migrate: ['drive'] });
 	const bucket = new FileStore(root);
-	t.after(() => (bucket.close(), db.close(), rmSync(root, { recursive: true, force: true })));
+	t.after(() => (db.close(), rmSync(root, { recursive: true, force: true })));
 	const mp = bucket as unknown as PartStore;
 	const send = async (id: string) => [
 		await uploadPart(db, mp, OWNER_UPLOAD, id, 2, 5, new Uint8Array([1, 2, 3, 4, 5]).buffer),
@@ -35,7 +35,7 @@ test('a big file arrives in parts and lands in its folder, and completing twice 
 	assert.deepEqual(file, { id: up.file_id, name: 'lecture.mp4', mime_type: 'video/mp4', size_bytes: SIZE, folder_id: 'fld_a' });
 	assert.deepEqual(await completeOwnerUpload(db, mp, 'me', up.file_id, 'fld_a', parts, NOW), { ...file });
 	assert.equal(await pending(), 0);
-	assert.deepEqual(readdirSync(join(root, 'multipart')), []);
+	assert.deepEqual(readdirSync(join(root, '.parts')), []);
 	const tail = await bucket.get(`drive/me/${up.file_id}`, { range: { offset: UPLOAD_PART_BYTES } });
 	assert.deepEqual([...(await tail!.bytes())], [1, 2, 3, 4, 5]);
 });
@@ -61,5 +61,5 @@ test('wrong sizes, missing parts and strangers are refused; cancelled and stale 
 	assert.equal(await pending(), 0);
 	await startOwnerUpload(db, mp, 'me', { name: 'b', mime: '', size: SIZE }, NOW);
 	assert.equal(await releaseAllStale(db, mp, NOW + STALE_PENDING_MS + 1), 1);
-	assert.deepEqual(readdirSync(join(root, 'multipart')), []);
+	assert.deepEqual(readdirSync(join(root, '.parts')), []);
 });

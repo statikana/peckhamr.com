@@ -54,7 +54,6 @@ test('copies a folder tree, keeps both of two files with one name, and skips wha
 		for await (const l of copyToCosmo(db, bucket, 'me', rig, ['/saves'], '')) full.push(l);
 		assert.deepEqual(full, [{ error: 'Cosmo’s disk doesn’t have room for that' }]);
 	} finally {
-		bucket.close();
 		await rm(dir, { recursive: true });
 	}
 });

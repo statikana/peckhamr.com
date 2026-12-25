@@ -27,7 +27,7 @@ test('status combines the rig file, check-ins, jobs and the last maintenance run
 	process.env.RIG_STATUS_FILE = rigFile;
 
 	const db = withFiles({
-		'_backups/last-run.json': JSON.stringify({
+		'backups/last-run.json': JSON.stringify({
 			ran_at: new Date(NOW - 3_600_000).toISOString(),
 			results: [
 				{ step: 'backup_d1', ok: true, detail: {} },

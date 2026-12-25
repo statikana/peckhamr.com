@@ -116,7 +116,7 @@ export async function* copyToCosmo(
 		const mime = mimeOf(node.name);
 		let size: number;
 		try {
-			size = (await bucket.put(key, await rig.open(node.path), { httpMetadata: { contentType: mime } })).size;
+			size = (await bucket.put(key, await rig.open(node.path))).size;
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code === 'ENOSPC') throw err;
 			skipped.push(node.path);

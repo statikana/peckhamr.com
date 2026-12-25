@@ -93,7 +93,7 @@ export async function addPhoto(
 	if (!input.mime.startsWith('image/') && !/\.(jpe?g|png|heic|heif|webp)$/i.test(input.name)) throw new KeyError('Send a photo of the page', 415);
 	const id = `nup_${now.toString(36)}_${randomHex(4)}`;
 	const key = `note-uploads/${id}/file`;
-	await bucket.put(key, input.bytes, { httpMetadata: { contentType: input.mime } });
+	await bucket.put(key, input.bytes);
 	await dbs.notes
 		.prepare(
 			`INSERT INTO note_uploads (id, filename, mime_type, r2_key, course_hint, note_text, size_bytes, status, created_at)
@@ -169,7 +169,7 @@ export async function noteJobDone(dbs: { drive: Database; notes: Database }, buc
 	if (!out) return void (await set('error', { summary: JSON.stringify({ error: summary.error || 'The photo couldn’t be read' }) }));
 	const page = summary.note as ReadPage;
 	page.taken ||= options.taken || ''; // no camera data in it: the file's own date
-	await bucket.put(`note-uploads/${id}/scan`, await out.arrayBuffer(), { httpMetadata: { contentType: 'image/jpeg' } });
+	await bucket.put(`note-uploads/${id}/scan`, await out.arrayBuffer());
 	await set(page.kind === 'personal' ? 'personal' : 'waiting', { summary: JSON.stringify(page) });
 	if (page.kind !== 'personal' && page.course && page.sure !== 'low' && pageDay(page, job.created_at)) await fileUpload(dbs.notes, bucket, id, {}, now, place).catch(() => {}); // it stays waiting, with the reason
 }

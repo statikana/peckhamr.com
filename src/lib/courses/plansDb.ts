@@ -170,9 +170,6 @@ export async function deleteUserCloudPlan(
 	db: Database,
 	userId: string
 ): Promise<boolean> {
-	const res = await db
-		.prepare('DELETE FROM course_user_plans WHERE user_id = ?')
-		.bind(userId)
-		.run();
-	return Boolean(res.success);
+	await db.prepare('DELETE FROM course_user_plans WHERE user_id = ?').bind(userId).run();
+	return true;
 }

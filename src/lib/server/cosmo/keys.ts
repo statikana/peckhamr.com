@@ -639,7 +639,7 @@ export async function startUpload(db: Database, bucket: PartStore, key: KeyRow, 
 	const name = cleanName(String(input.name || ''), `upload_${now}`);
 	const uploader = String(input.uploader || '').replace(/\s+/g, ' ').trim().slice(0, 80);
 	try {
-		const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime }, partBytes: UPLOAD_PART_BYTES });
+		const mp = await bucket.createMultipartUpload(r2Key, { partBytes: UPLOAD_PART_BYTES });
 		await db
 			.prepare(
 				`INSERT INTO drive_upload_pending
@@ -678,7 +678,7 @@ export async function startReplace(
 	const r2Key = `drive/${key.owner_id}/${file.id}.${now.toString(36)}${randomHex(2)}`;
 	const mime = String(input.mime || '').slice(0, 120) || file.mime_type || 'application/octet-stream';
 	const name = input.name ? cleanName(String(input.name), file.name) : file.name;
-	const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime }, partBytes: UPLOAD_PART_BYTES });
+	const mp = await bucket.createMultipartUpload(r2Key, { partBytes: UPLOAD_PART_BYTES });
 	await db
 		.prepare(
 			`INSERT INTO drive_upload_pending

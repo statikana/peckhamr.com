@@ -87,7 +87,7 @@ On the rig:
 | `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
 | `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `notes.sqlite` is an index of it and can be rebuilt |
 | `/var/lib/peckhamr/db/{auth,drive,notes}.sqlite` | NVMe | The three databases. Also there: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/magic.nix)), and `magic.sqlite`, the old TypeScript engine's database, kept but no longer opened |
-| `/var/lib/peckhamr/files/` | The same hard disk | Note images, Studio jobs, uploads in progress, database dumps. Stored under hashed names: read them with `scripts/file-store-get.mjs` |
+| `/var/lib/peckhamr/files/` | The same hard disk | Ordinary files in ordinary folders ([`fileStore.ts`](../src/lib/server/platform/fileStore.ts)): `backups/` (database dumps), `studio-jobs/`, `note-uploads/`. `.parts/` holds uploads in progress, `.incoming/` files being written. `.before-plain-folders/` is the index of the hashed layout used until 2026-12-24 |
 
 The mounts are declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without them, so a missing disk can't look like an empty drive.
 
@@ -125,7 +125,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 
 | Copy | When | Kept |
 |---|---|---|
-| SQL dump of every database, in `files/` under `_backups/d1/<date>/` | Nightly, 09:17 UTC | 30 days |
+| SQL dump of every database, in `files/backups/<date>/` | Nightly, 09:17 UTC | 30 days |
 | All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop, and `/srv/cosmo` to `~/backups/cosmo` | Daily, when both are on. Skipped if the rig's hard disk isn't mounted. Big files (over 100 MB, then 10 MB) are left out if they'd leave the laptop under 15 GB free | Latest only |
 
 The nightly run ([`maintenance.ts`](../src/lib/server/platform/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.
@@ -133,10 +133,9 @@ The nightly run ([`maintenance.ts`](../src/lib/server/platform/maintenance.ts)) 
 To restore a database, on the laptop:
 
 ```bash
-cd ~/statikana/peckhamr.com
-node scripts/file-store-get.mjs ~/backups/peckhamr/files          # list the dumps
-node scripts/file-store-get.mjs ~/backups/peckhamr/files _backups/d1/<date>/peckhamr_drive.sql.gz drive.sql.gz
-gunzip drive.sql.gz && nix run nixpkgs#sqlite -- drive.sqlite < drive.sql
+ls ~/backups/peckhamr/files/backups/                              # one folder a day
+gunzip -c ~/backups/peckhamr/files/backups/<date>/peckhamr_drive.sql.gz > drive.sql
+nix run nixpkgs#sqlite -- drive.sqlite < drive.sql
 scp drive.sqlite root@rig:/tmp/
 ```
 

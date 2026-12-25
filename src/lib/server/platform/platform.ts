@@ -106,7 +106,6 @@ export async function shutdown(timeoutMs = 10_000): Promise<number> {
 		new Promise((r) => setTimeout(r, timeoutMs))
 	]);
 	for (const db of Object.values(rt.dbs)) db?.close();
-	rt.bucket?.close();
 	rt.dbs = {};
 	rt.bucket = undefined;
 	rt.tree = undefined;

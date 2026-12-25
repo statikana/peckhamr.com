@@ -69,7 +69,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Phone alerts about the rig / sending notifications | `src/lib/server/status/alerts.ts` / `src/lib/server/platform/webPush.ts` |
 | Schemas: `auth`, `drive`, `notes` | `migrations/<database>/NNNN_name.sql` |
 
-Database columns called `r2_key` and the `_backups/d1` folder are named after Cloudflare storage, where this ran until 2026-12-23. They hold file store keys and nightly dumps.
+Database columns called `r2_key` are named after Cloudflare storage, where this ran until 2026-12-23. They hold file store keys: a path under `files/`, or `cosmo:<path>` for a file in Cosmo's folder.
 
 ## License
 

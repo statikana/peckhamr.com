@@ -45,11 +45,11 @@ export async function streamFile(
 	const disp = asAttachment ? 'attachment' : 'inline';
 	const encoded = encodeURIComponent(filename);
 	const headers = new Headers({
-		'Content-Type': mimeType || obj.httpMetadata?.contentType || 'application/octet-stream',
+		'Content-Type': mimeType || 'application/octet-stream',
 		'Content-Disposition': `${disp}; filename="${filename.replace(/"/g, '')}"; filename*=UTF-8''${encoded}`,
 		'Accept-Ranges': 'bytes',
 		'Cache-Control': 'private, max-age=300',
-		ETag: obj.httpEtag,
+		ETag: `"${obj.etag}"`,
 		'X-Content-Type-Options': 'nosniff',
 		...API_CORS_HEADERS
 	});

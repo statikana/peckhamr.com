@@ -21,7 +21,6 @@ async function cosmo(t: { after(fn: () => void): void }) {
 	await ensureOwnerSeed(users);
 	replaceServices({ drive, auth: users, notes, files, cosmo: tree, env: { NOTES_SYNC_KEY: KEY } });
 	t.after(() => {
-		files.close();
 		for (const db of [drive, users, notes]) db.close();
 		rmSync(dir, { recursive: true });
 	});

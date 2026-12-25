@@ -173,10 +173,9 @@ export async function queueJob(db: Database, bucket: FileStore, input: QueueInpu
 	const id = `sjob_${now.toString(36)}_${randomHex(8)}`;
 	const r2Key = `studio-jobs/${id}/in`;
 	if (!input.runnerSecret) throw new KeyError('The rig isn’t set up for this yet', 503);
-	const meta = { httpMetadata: { contentType: input.mime || 'application/octet-stream' } };
 	// Always a copy, so the job doesn't notice if the original changes and cleaning up can't touch it.
-	if (from instanceof ArrayBuffer) await bucket.put(r2Key, from, meta);
-	else await bucket.putFile(r2Key, from.path, meta);
+	if (from instanceof ArrayBuffer) await bucket.put(r2Key, from);
+	else await bucket.putFile(r2Key, from.path);
 	const sum = from instanceof ArrayBuffer ? { sha256: await sha256Hex(from), bytes: from.byteLength } : await sha256Stream((await bucket.get(r2Key))!.body);
 	const ref = input.key ? (await sha256Hex(new TextEncoder().encode(input.key.token).buffer as ArrayBuffer)).slice(0, 8) : 'owner';
 	const signed = await signTicket(
@@ -327,8 +326,8 @@ export async function saveJobResult(
 
 	const fileId = `fil_${now.toString(36)}_${randomHex(5)}`;
 	const r2Key = `drive/${ownerId}/${fileId}`;
-	if (data) await bucket.put(r2Key, data, { httpMetadata: { contentType: mime } });
-	else await bucket.putFile(r2Key, bucket.blobPath(output.key), { httpMetadata: { contentType: mime } });
+	if (data) await bucket.put(r2Key, data);
+	else await bucket.putFile(r2Key, bucket.pathOf(output.key));
 	const via = key ? ` via link${key.label ? ` "${key.label}"` : ''}` : '';
 	await db.batch([
 		db

@@ -148,7 +148,7 @@ export async function storeOutput(db: Database, bucket: FileStore, id: string, r
 	const limits = RUNNER_TYPES[job.op];
 	if (!(size > 0)) throw new Error('Output is empty');
 	if (limits && size > limits.max_output_bytes) throw new Error('Output is over the job type’s size limit');
-	const stored = await bucket.put(outKeyOf(id), body, { httpMetadata: { contentType: mime || 'application/octet-stream' } });
+	const stored = await bucket.put(outKeyOf(id), body);
 	if (stored.size !== size) {
 		await bucket.delete(outKeyOf(id));
 		throw new Error('The upload stopped partway');

@@ -21,16 +21,8 @@ function toSqlInput(value: unknown): SQLInputValue {
 	return String(value);
 }
 
-function makeMeta(changes = 0, lastRowId = 0): QueryMeta & Record<string, unknown> {
-	return {
-		duration: 0,
-		size_after: 0,
-		rows_read: 0,
-		rows_written: changes,
-		last_row_id: lastRowId,
-		changed_db: changes > 0,
-		changes
-	};
+function makeMeta(changes = 0, lastRowId = 0): QueryMeta {
+	return { changes, last_row_id: lastRowId };
 }
 
 class SqliteStatement {
@@ -77,7 +69,6 @@ class SqliteStatement {
 		const rows = stmt.all(...this.params) as Record<string, unknown>[];
 		const results = rows.map((row) => ({ ...row }) as T);
 		return {
-			success: true,
 			meta: makeMeta(0, 0),
 			results
 		};
@@ -87,7 +78,6 @@ class SqliteStatement {
 		const stmt = this.db.prepare(this.sql);
 		const info = stmt.run(...this.params);
 		return {
-			success: true,
 			meta: makeMeta(Number(info.changes), Number(info.lastInsertRowid)),
 			results: []
 		};
@@ -98,14 +88,12 @@ class SqliteStatement {
 		if (stmt.columns().length > 0) {
 			const rows = stmt.all(...this.params) as Record<string, unknown>[];
 			return {
-				success: true,
 				meta: makeMeta(0, 0),
 				results: rows.map((row) => ({ ...row }) as T)
 			};
 		}
 		const info = stmt.run(...this.params);
 		return {
-			success: true,
 			meta: makeMeta(Number(info.changes), Number(info.lastInsertRowid)),
 			results: []
 		};

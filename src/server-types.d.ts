@@ -5,19 +5,13 @@ type FileStoreModule = typeof import('./lib/server/platform/fileStore.ts');
 
 declare global {
 	interface QueryMeta {
-		duration: number;
-		size_after: number;
-		rows_read: number;
-		rows_written: number;
-		last_row_id: number;
-		changed_db: boolean;
+		/** Rows an INSERT, UPDATE or DELETE changed. */
 		changes: number;
-		[key: string]: unknown;
+		last_row_id: number;
 	}
 
 	interface QueryResult<T = Record<string, unknown>> {
 		results: T[];
-		success: true;
 		meta: QueryMeta;
 	}
 

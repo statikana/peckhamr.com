@@ -71,7 +71,6 @@ function setup() {
 			assert.deepEqual(readdirSync(join(root, '.incoming')), []);
 		},
 		end() {
-			bucket.close();
 			rmSync(dir, { recursive: true });
 		}
 	};

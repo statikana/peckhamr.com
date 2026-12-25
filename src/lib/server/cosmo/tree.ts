@@ -487,7 +487,7 @@ export class CosmoTree {
 	async #adopt(f: FileRow, dir: string, want: string): Promise<string | null> {
 		const tmp = this.abs(`${INCOMING}/${randomUUID()}`);
 		try {
-			await copyFile(this.#bucket.blobPath(f.r2_key), tmp, constants.COPYFILE_FICLONE);
+			await copyFile(this.#bucket.pathOf(f.r2_key), tmp, constants.COPYFILE_FICLONE);
 		} catch (err) {
 			if (has(err, 'ENOENT')) return null;
 			throw err;
@@ -571,34 +571,31 @@ export class CosmoStore extends FileStore {
 		this.cosmoRoot = cosmoRoot;
 	}
 
-	async #stat(key: string): Promise<{ row: ConstructorParameters<typeof StoredFile>[0]; path: string } | null> {
-		const path = safeJoin(this.cosmoRoot, pathOfKey(key));
-		const st = await lstat(path).catch(() => null);
-		if (!st?.isFile()) return null;
-		const etag = `${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}`;
-		return { row: { key, size: st.size, etag, uploaded: st.mtimeMs, http_metadata: null, custom_metadata: null }, path };
+	override pathOf(key: string): string {
+		return key.startsWith(COSMO_KEY) ? safeJoin(this.cosmoRoot, pathOfKey(key)) : super.pathOf(key);
 	}
 	override async head(key: string) {
 		if (!key.startsWith(COSMO_KEY)) return super.head(key);
-		const f = await this.#stat(key);
-		return f && new StoredFile(f.row);
+		const st = await lstat(this.pathOf(key)).catch(() => null);
+		return st?.isFile() ? new StoredFile(key, st.size, st.mtimeMs) : null;
 	}
 	override async get(key: string, options?: { range?: Range | Headers }) {
 		if (!key.startsWith(COSMO_KEY)) return super.get(key, options);
-		const f = await this.#stat(key);
-		return f && new StoredFileBody(f.row, f.path, FileStore.rangeOf(options?.range));
+		const path = this.pathOf(key);
+		const st = await lstat(path).catch(() => null);
+		return st?.isFile() ? new StoredFileBody(key, st.size, st.mtimeMs, path, FileStore.rangeOf(options?.range)) : null;
 	}
 	/** New contents for a file that's already there: written aside, then swapped in. */
-	override async put(key: string, value: PutValue, options?: Parameters<FileStore['put']>[2]) {
-		if (!key.startsWith(COSMO_KEY)) return super.put(key, value, options);
+	override async put(key: string, value: PutValue) {
+		if (!key.startsWith(COSMO_KEY)) return super.put(key, value);
 		const tmp = join(this.cosmoRoot, INCOMING, randomUUID());
 		await writeValue(tmp, value);
-		await rename(tmp, safeJoin(this.cosmoRoot, pathOfKey(key)));
-		return new StoredFile((await this.#stat(key))!.row);
+		await rename(tmp, this.pathOf(key));
+		return (await this.head(key))!;
 	}
 	override async delete(keys: string | string[]) {
 		const all = Array.isArray(keys) ? keys : [keys];
-		for (const k of all) if (k.startsWith(COSMO_KEY)) await unlink(safeJoin(this.cosmoRoot, pathOfKey(k))).catch(() => {});
+		for (const k of all) if (k.startsWith(COSMO_KEY)) await unlink(this.pathOf(k)).catch(() => {});
 		await super.delete(all.filter((k) => !k.startsWith(COSMO_KEY)));
 	}
 }

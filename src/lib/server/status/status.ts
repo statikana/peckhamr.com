@@ -121,7 +121,7 @@ async function readJobs(db: Database, now: number): Promise<StatusReport['jobs']
 
 export async function readMaintenance(): Promise<StatusReport['maintenance']> {
 	try {
-		const obj = await services().files?.get('_backups/last-run.json');
+		const obj = await services().files?.get('backups/last-run.json');
 		if (!obj) return null;
 		// maintenance.ts: { ran_at: ISO date, results: [{ step, ok, detail }] }
 		const run = JSON.parse(await obj.text()) as { ran_at?: string; results?: Array<{ step: string; ok: boolean; detail?: unknown }> };

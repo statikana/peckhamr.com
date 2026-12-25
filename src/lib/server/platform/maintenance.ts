@@ -1,13 +1,13 @@
 /**
  * Nightly maintenance, run at 09:17 UTC by server/site/main.ts:
- *   1. Back up every database as gzipped SQL to the file bucket at _backups/d1/<YYYY-MM-DD>/<db>.sql.gz,
+ *   1. Back up every database as gzipped SQL to the file store at backups/<YYYY-MM-DD>/<db>.sql.gz,
  *      keeping BACKUP_RETENTION_DAYS days of copies.
  *   1b. Restore each dump into an empty database to prove it loads (verify_backup); old days
  *       are pruned only after that passes.
  *   2. Permanently delete Drive files and folders that have been in the trash for TRASH_RETENTION_MS,
  *      and forget files that vanished from Cosmo's folder as long ago.
  *   3. Release abandoned upload-link uploads, and drop expired sessions, pairing codes and metrics grants.
- * Each step runs even if an earlier one fails; the outcome is written to _backups/last-run.json.
+ * Each step runs even if an earlier one fails; the outcome is written to backups/last-run.json.
  *
  * Restoring a backup: docs/operations.md.
  */
@@ -20,27 +20,23 @@ import { purgeOldJobs } from '../studio/api.ts';
 export const DAY_MS = 24 * 3600 * 1000;
 export const TRASH_RETENTION_MS = 30 * DAY_MS;
 export const BACKUP_RETENTION_DAYS = 30;
-export const BACKUP_PREFIX = '_backups/d1/';
-export const LAST_RUN_KEY = '_backups/last-run.json';
+export const BACKUP_PREFIX = 'backups/';
+export const LAST_RUN_KEY = 'backups/last-run.json';
 
 /** What the backups and the trash purge need from the file store. */
 export interface MaintenanceStore extends PartStore {
-	put(key: string, value: ArrayBuffer | Uint8Array | string, options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
+	put(key: string, value: ArrayBuffer | Uint8Array | string): Promise<unknown>;
 	delete(keys: string | string[]): Promise<void>;
-	get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; customMetadata?: Record<string, string> } | null>;
-	list(options: { prefix?: string; delimiter?: string; cursor?: string; limit?: number }): Promise<{
-		objects: Array<{ key: string }>;
-		delimitedPrefixes: string[];
-		truncated: boolean;
-		cursor?: string;
-	}>;
+	get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+	/** Every key starting with the prefix. */
+	list(prefix: string): Promise<string[]>;
 }
 
 export interface MaintenanceNeeds {
 	auth?: Database;
 	drive?: Database;
 	notes?: Database;
-	files?: unknown;
+	files?: MaintenanceStore;
 	cosmo?: Pick<CosmoTree, 'sync' | 'change' | 'forgetMissing'>;
 }
 
@@ -148,12 +144,10 @@ export async function backupDatabases(
 	for (const [name, db] of Object.entries(dbs)) {
 		if (!db) throw new Error(`${name} is not bound`);
 		const { sql, rows } = await dumpDatabase(db);
-		const body = await gzip(sql);
 		const total = Object.values(rows).reduce((a, b) => a + b, 0);
-		await bucket.put(`${BACKUP_PREFIX}${date}/${name}.sql.gz`, body, {
-			httpMetadata: { contentType: 'application/gzip' },
-			customMetadata: { rows: String(total), tables: String(Object.keys(rows).length) }
-		});
+		// The first line says how many rows there should be, for verifyBackups.
+		const body = await gzip(`-- peckhamr backup: rows=${total} tables=${Object.keys(rows).length}\n${sql}`);
+		await bucket.put(`${BACKUP_PREFIX}${date}/${name}.sql.gz`, body);
 		done[name] = { bytes: body.byteLength, rows: total };
 	}
 	return done;
@@ -166,8 +160,7 @@ export async function backupDatabases(
  */
 export async function verifyBackups(bucket: MaintenanceStore, now: number): Promise<Record<string, { rows: number; tables: number }>> {
 	const date = backupDate(now);
-	const { objects } = await listAll(bucket, `${BACKUP_PREFIX}${date}/`);
-	const dumps = objects.filter((k) => k.endsWith('.sql.gz'));
+	const dumps = (await bucket.list(`${BACKUP_PREFIX}${date}/`)).filter((k) => k.endsWith('.sql.gz'));
 	if (!dumps.length) throw new Error(`no backups for ${date}`);
 	const out: Record<string, { rows: number; tables: number }> = {};
 	for (const key of dumps) {
@@ -186,8 +179,9 @@ export async function verifyBackups(bucket: MaintenanceStore, now: number): Prom
 			const virtual = searchIndexes(tables);
 			let rows = 0;
 			for (const t of tables.filter((t) => !virtual.some((v) => t.name === v || t.name.startsWith(`${v}_`)))) rows += Number((db.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(t.name)}`).get() as { n: number }).n);
-			const expected = Number(obj.customMetadata?.rows);
-			if (Number.isFinite(expected) && obj.customMetadata?.rows !== undefined && expected !== rows) {
+			const recorded = /^-- peckhamr backup: rows=(\d+)/.exec(sql)?.[1];
+			const expected = Number(recorded);
+			if (recorded !== undefined && expected !== rows) {
 				throw new Error(`${name}: restored ${rows} rows, the backup recorded ${expected}`);
 			}
 			out[name] = { rows, tables: tables.length };
@@ -198,32 +192,16 @@ export async function verifyBackups(bucket: MaintenanceStore, now: number): Prom
 	return out;
 }
 
-async function listAll(bucket: MaintenanceStore, prefix: string, delimiter?: string) {
-	const objects: string[] = [];
-	const prefixes: string[] = [];
-	let cursor: string | undefined;
-	do {
-		const page = await bucket.list({ prefix, delimiter, cursor });
-		objects.push(...page.objects.map((o) => o.key));
-		prefixes.push(...(page.delimitedPrefixes || []));
-		cursor = page.truncated ? page.cursor : undefined;
-	} while (cursor);
-	return { objects, prefixes };
-}
-
 /** Deletes backup days older than keepDays. Only call after today's backup succeeded. */
 export async function pruneBackups(bucket: MaintenanceStore, now: number, keepDays = BACKUP_RETENTION_DAYS): Promise<string[]> {
 	const cutoff = backupDate(now - keepDays * DAY_MS);
-	const { prefixes } = await listAll(bucket, BACKUP_PREFIX, '/');
-	const removed: string[] = [];
-	for (const p of prefixes) {
-		const day = p.slice(BACKUP_PREFIX.length).replace(/\/$/, '');
-		if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day >= cutoff) continue;
-		const { objects } = await listAll(bucket, p);
-		for (let i = 0; i < objects.length; i += 1000) await bucket.delete(objects.slice(i, i + 1000));
-		removed.push(day);
+	const byDay = new Map<string, string[]>();
+	for (const key of await bucket.list(BACKUP_PREFIX)) {
+		const day = key.slice(BACKUP_PREFIX.length).split('/')[0];
+		if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day < cutoff && key.includes('/', BACKUP_PREFIX.length)) byDay.set(day, [...(byDay.get(day) ?? []), key]);
 	}
-	return removed;
+	for (const keys of byDay.values()) await bucket.delete(keys);
+	return [...byDay.keys()].sort();
 }
 
 // ---- Trash ----
@@ -298,7 +276,7 @@ export interface StepResult {
 }
 
 export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): Promise<StepResult[]> {
-	const bucket = env.files as MaintenanceStore | undefined;
+	const bucket = env.files;
 	const results: StepResult[] = [];
 	const step = async (name: string, fn: () => Promise<unknown>) => {
 		try {
@@ -336,6 +314,6 @@ export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): P
 
 	const summary = JSON.stringify({ ran_at: new Date(now).toISOString(), results }, null, 2);
 	console.log(`maintenance: ${summary}`);
-	await bucket?.put(LAST_RUN_KEY, summary, { httpMetadata: { contentType: 'application/json' } }).catch(() => {});
+	await bucket?.put(LAST_RUN_KEY, summary).catch(() => {});
 	return results;
 }

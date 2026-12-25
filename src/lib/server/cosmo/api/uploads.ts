@@ -21,7 +21,7 @@ interface Incoming {
 async function addFile({ db, files, ownerId, now }: Call, f: Incoming) {
 	const id = `fil_${now.toString(36)}_${randomHex(5)}`;
 	const key = `drive/${ownerId}/${id}`;
-	await files.put(key, f.bytes, { httpMetadata: { contentType: f.mime } });
+	await files.put(key, f.bytes);
 	await db
 		.prepare(
 			`INSERT INTO drive_files
@@ -66,7 +66,7 @@ export const uploadRaw: Action = async (call) => {
 		const old = await db.prepare('SELECT id, name, folder_id, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(replaceId, ownerId).first<{ id: string; name: string; folder_id: string; r2_key: string }>();
 		if (!old) return no('File to replace not found', 404);
 		const bytes = await request.arrayBuffer();
-		await files.put(old.r2_key, bytes, { httpMetadata: { contentType: mime } });
+		await files.put(old.r2_key, bytes);
 		await db.batch([
 			db.prepare('UPDATE drive_files SET mime_type = ?, size_bytes = ?, sha256 = ?, source_device = ?, updated_at = ? WHERE id = ? AND owner_id = ?').bind(mime, bytes.byteLength, await hashOf(bytes), device, now, old.id, ownerId),
 			// The text read out of the old contents no longer fits; the browser reads it again.

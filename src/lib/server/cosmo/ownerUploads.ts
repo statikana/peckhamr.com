@@ -19,7 +19,7 @@ export async function startOwnerUpload(db: Database, bucket: PartStore, ownerId:
 	const fileId = `fil_${now.toString(36)}_${randomHex(5)}`;
 	const r2Key = `drive/${ownerId}/${fileId}`;
 	const mime = mimeFor(String(input.mime || '').slice(0, 120), input.name);
-	const mp = await bucket.createMultipartUpload(r2Key, { httpMetadata: { contentType: mime }, partBytes: UPLOAD_PART_BYTES });
+	const mp = await bucket.createMultipartUpload(r2Key, { partBytes: UPLOAD_PART_BYTES });
 	await db
 		.prepare(
 			`INSERT INTO drive_upload_pending
