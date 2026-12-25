@@ -36,33 +36,3 @@ export const zip: Action = async ({ db, tree, ownerId, url }) => {
 		headers: { 'Content-Type': 'application/zip', 'Content-Disposition': disposition('attachment', `${only?.name ?? 'Cosmo files'}.zip`), 'Cache-Control': 'private, no-store' }
 	});
 };
-
-/** Files whose text hasn't been read yet; the browser decides which ones it can. */
-export const unindexed: Action = async ({ db, ownerId }) => {
-	const res = await db
-		.prepare(
-			`SELECT f.id, f.name, f.mime_type, f.size_bytes, f.folder_id
-			 FROM drive_files f LEFT JOIN drive_file_text t ON t.file_id = f.id
-			 WHERE f.owner_id = ? AND f.trashed_at = 0 AND t.file_id IS NULL
-			 ORDER BY f.updated_at DESC LIMIT 2000`
-		)
-		.bind(ownerId)
-		.all();
-	return ok({ files: res.results });
-};
-
-export const setFileText: Action = async ({ db, ownerId, now, body }) => {
-	const id = String(body.id || '').trim();
-	const source = ['ocr', 'pdf', 'transcript'].includes(body.source) ? String(body.source) : 'none';
-	// A long lecture's transcript is about 100,000 characters.
-	const text = String(body.text ?? '').slice(0, 400_000);
-	if (!(await db.prepare('SELECT id FROM drive_files WHERE id = ? AND owner_id = ?').bind(id, ownerId).first())) return no('File not found', 404);
-	await db
-		.prepare(
-			`INSERT INTO drive_file_text (file_id, owner_id, source, text, updated_at) VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(file_id) DO UPDATE SET source = excluded.source, text = excluded.text, updated_at = excluded.updated_at`
-		)
-		.bind(id, ownerId, text.trim() ? source : 'none', text, now)
-		.run();
-	return ok({ id, chars: text.length });
-};

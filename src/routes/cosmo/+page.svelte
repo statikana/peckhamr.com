@@ -19,7 +19,7 @@
 	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type SharedClipboard, type DriveFile, type DriveFolder, type Storage, type Twin } from '../../lib/cosmo/drive/api';
 	import { RigJobs, rigOpFor, type RigOp } from '../../lib/cosmo/drive/rigJobs.svelte';
 	import { uploads, type Batch } from '../../lib/cosmo/drive/uploads.svelte';
-	import { TextIndex, toIndexItem } from '../../lib/cosmo/drive/textIndex.svelte';
+	import { asker } from '../../lib/search/asker.svelte';
 	import { summarize } from '../../lib/cosmo/folderSummary';
 	import { PRESETS, isToolKey, type KeyRow, type KeyTarget, type Preset } from '../../lib/cosmo/keys';
 	import FileIcon from '../../lib/cosmo/rig/FileIcon.svelte';
@@ -179,6 +179,11 @@
 		const d = await fetch('/cosmo/api?action=keys', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
 		if (d?.ok) keys = d.keys ?? [];
 	}
+	/** The search as a question for the rig's model, over the notes too. */
+	function askIt() {
+		if (!asker.busy) void asker.ask(query.trim(), '');
+		go({ at: 'ask' });
+	}
 	let typing: ReturnType<typeof setTimeout>;
 	function onSearch() {
 		clearTimeout(typing);
@@ -209,12 +214,12 @@
 		...files.map((f) => ({
 			key: f.id,
 			entry: { name: f.name, type: 'file' as const, size: f.size_bytes, mtime: f.updated_at, mode: 0 },
-			sub: searching || place.at === 'recent' || place.at === 'starred' ? (f.match_snippet ? ' ' : `in ${pathOf(f.folder_id)}`) : undefined,
+			sub: searching || place.at === 'recent' || place.at === 'starred' ? `in ${pathOf(f.folder_id)}` : undefined,
 			starred: !!f.starred,
 			shared: !!f.share_token
 		}))
 	]);
-	const snippetOf = (id: string) => (byId.get(id) as DriveFile | undefined)?.match_snippet ?? '';
+	const matchOf = (id: string) => byId.get(id) as DriveFile | undefined;
 	const gridItems = $derived(grid ? [...items].sort((a, b) => Number(b.entry.type === 'dir') - Number(a.entry.type === 'dir') || b.entry.mtime - a.entry.mtime) : []);
 	const summary = $derived([folders.length && count(folders.length, 'folder'), files.length && `${count(files.length, 'file')} (${bytes(files.reduce((n, f) => n + f.size_bytes, 0))})`].filter(Boolean).join(', '));
 
@@ -231,12 +236,13 @@
 		const f = byId.get(item.key) as DriveFile;
 		if (preview) {
 			// Stepping through files: Back should leave the folder, not replay each one.
-			history.replaceState(history.state, '', toHash({ at: 'file', id: f.id }));
-			spot = 0;
+			history.replaceState(history.state, '', toHash({ at: 'file', id: f.id, spot: f.match_at }));
+			spot = f.match_at ?? 0;
 			preview = f;
 		} else {
 			stepped = true;
-			go({ at: 'file', id: f.id });
+			// A search result opens where the words are.
+			go({ at: 'file', id: f.id, spot: f.match_at });
 		}
 	}
 	/** The open preview has its own step in the history, so closing it is going back. */
@@ -361,7 +367,6 @@
 		if (failed.length) toast(`Couldn’t upload ${failed.length === 1 ? failed[0].name : `${failed.length} files, such as ${failed[0].name}`}: ${failed[0].error}`, 'err');
 		else if (sent.length) toast(`Uploaded ${count(sent.length, 'file')}`, 'ok');
 		else if (cancelled) toast('Upload cancelled', 'info');
-		if (sent.length) index.uploaded(sent, phone);
 		await load(true);
 	}
 	const timeLeft = (sec: number) => (sec < 60 ? 'less than a minute left' : sec < 5400 ? `${Math.round(sec / 60)} min left` : `${(sec / 3600).toFixed(1)} hours left`);
@@ -388,7 +393,6 @@
 
 	// ---------------------------------------------------------------- the rest
 	const jobs = new RigJobs();
-	const index = new TextIndex(toast, jobs, () => searching && void load(true));
 	let disks = $state.raw<RigPlace[]>([]);
 	let drawer = $state(false);
 	let phone = $state(false);
@@ -405,7 +409,6 @@
 		if (!jobs.online) toast('The rig isn’t taking jobs right now. This one waits until it does.', 'info');
 		try {
 			const { text } = await jobs.run(f, op, f.folder_id);
-			index.forget(f.id);
 			toast(text.trim() ? `The text of "${f.name}" is next to it` : `There were no words in "${f.name}"`, 'ok');
 		} catch (err) {
 			toast(`${f.name}: ${(err as Error).message}`, 'err');
@@ -457,7 +460,6 @@
 		await arrive();
 		await jobs.check();
 		for (const j of jobs.remembered()) void makingNotes(j.id, j.name);
-		void index.load();
 	}
 	$effect(() => {
 		if (access.allowed) loadPlaces().then((p) => (disks = p), (err) => toast(err.message, 'err'));
@@ -611,7 +613,7 @@
 						{/if}
 					</nav>
 					{#if place.at === 'rig' && (access.allowed || access.openUntil)}<OutsideSwitch openUntil={access.openUntil} via={access.via} />{/if}
-					<SideCards {storage} {clipboard} {index} {toast} />
+					<SideCards {storage} {clipboard} {toast} />
 				</div>
 			</aside>
 
@@ -682,7 +684,7 @@
 							<p class="cv-msg">
 								{#if failed}{failed}
 								{:else if loading}Loading…
-								{:else if searching}Nothing matches "{query.trim()}".
+								{:else if searching}Nothing says "{query.trim()}".
 								{:else if place.at === 'trash'}The trash is empty.
 								{:else if place.at === 'starred'}Nothing starred yet.
 								{:else if place.at === 'recent'}Nothing here yet.
@@ -718,6 +720,7 @@
 								bind:sortKey
 								bind:sortUp
 								{items}
+								ranked={searching}
 								{picked}
 								tall={searching || place.at !== 'trash'}
 								dim={loading}
@@ -730,8 +733,8 @@
 								empty={nothing}
 							>
 								{#snippet extra(item)}
-									{@const s = searching ? snippetOf(item.key) : ''}
-									{#if s}<span class="hit">{#each highlightParts(s, query) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>{/if}
+									{@const m = searching ? matchOf(item.key) : undefined}
+									{#if m?.match_snippet}<span class="hit">{#if m.match_place}<b>{m.match_place}</b> {/if}{#each highlightParts(m.match_snippet, query) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>{/if}
 								{/snippet}
 							</FileList>
 						{/if}
@@ -751,6 +754,7 @@
 								<button type="button" class="cv-btn" onclick={() => picked.clear()}>Clear</button>
 							{:else}
 								<span>{place.at === 'shared' ? count(keys.length, 'link') : summary}</span>
+								{#if searching}<button type="button" class="cv-aside" onclick={askIt}>Ask about this</button>{/if}
 								{#if copies.length && place.at !== 'shared'}<button type="button" class="cv-aside" onclick={() => (sorting = true)}>{copies.length === 1 ? '1 is a copy' : `${copies.length} are copies`}</button>{/if}
 							{/if}
 						</div>
@@ -826,7 +830,6 @@
 					<button type="button" role="menuitem" onclick={() => readOnRig(file, op)}>{op === 'ocr' ? 'Write out its text' : 'Transcribe'}</button>
 					{#if op === 'transcribe'}<button type="button" role="menuitem" onclick={() => (lecture = file)}>Make lecture notes</button>{/if}
 				{/if}
-				{#if file && toIndexItem(file)}<button type="button" role="menuitem" onclick={() => index.add([toIndexItem(file)!])}>Make its text searchable</button>{/if}
 				{#if file}<button type="button" role="menuitem" onclick={() => (versionsOf = file)}>Earlier versions</button>{/if}
 				<hr />
 				<button type="button" role="menuitem" onclick={() => star(ids, !one.starred)}>{one.starred ? 'Remove the star' : 'Star'}</button>
@@ -906,9 +909,7 @@
 		onSaved={async (name) => {
 			toast(`Saved "${name}"`, 'ok');
 			await load(true);
-			void index.load();
 		}}
-		onIndexed={(id) => index.forget(id)}
 		onrig={jobs.online ? (format, options) => void convertOnRig(c, format, options) : undefined}
 	/>
 {/if}

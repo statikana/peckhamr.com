@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { bytes } from '../rig/paths';
 	import { driveAction, type SharedClipboard, type Storage, type Toast } from './api';
-	import type { TextIndex } from './textIndex.svelte';
 
-	let { storage, clipboard, index, toast }: { storage: Storage; clipboard: SharedClipboard; index: TextIndex; toast: Toast } = $props();
+	let { storage, clipboard, toast }: { storage: Storage; clipboard: SharedClipboard; toast: Toast } = $props();
 
 	let text = $state('');
 	let dirty = $state(false);
@@ -25,22 +24,6 @@
 	const pct = $derived(storage.used_bytes ? Math.max(1, Math.min(100, (storage.used_bytes / (storage.quota_bytes || 1)) * 100)) : 0);
 </script>
 
-{#if index.running || index.waiting.length}
-	<section>
-		<h2>Search inside files</h2>
-		{#if index.running}
-			<p>{index.label || 'Starting…'}</p>
-			<button type="button" onclick={() => (index.stopping = true)} disabled={index.stopping}>{index.stopping ? 'Stopping…' : 'Stop after this file'}</button>
-		{:else}
-			<p>The text in {index.summary} can't be searched yet. {index.slowHere && !index.fast.length ? 'This browser can read it, at about the speed it plays.' : ''}</p>
-			{#if index.slowHere && index.fast.length}
-				<label><input type="checkbox" bind:checked={index.withSlow} /> Recordings too (slow)</label>
-			{/if}
-			<button type="button" onclick={() => index.add(index.batch)}>{index.button}</button>
-		{/if}
-	</section>
-{/if}
-
 <section>
 	<h2>Clipboard</h2>
 	<textarea rows="3" aria-label="Text shared between your devices" placeholder="Text for your other devices" bind:value={text} oninput={() => (dirty = true)}></textarea>
@@ -60,7 +43,6 @@
 	.room { padding: 0.2rem 0.5rem; border: 0; gap: 0.3rem; }
 	h2 { display: flex; justify-content: space-between; gap: 0.5rem; margin: 0; font: 600 0.8rem var(--ui-font); color: var(--mp-text); }
 	p { margin: 0; overflow-wrap: anywhere; }
-	label { display: flex; gap: 0.4rem; align-items: center; }
 	textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 0.5rem 0.6rem; border: 1px solid var(--mp-border-strong); border-radius: 8px; background: var(--mp-bg); color: var(--mp-text); font: 0.8rem/1.4 var(--ui-font); }
 	.two { display: flex; gap: 0.5rem; }
 	button { justify-self: start; padding: 0.4rem 0.75rem; border: 1px solid var(--mp-border-strong); border-radius: 8px; background: none; color: var(--mp-text); font: 600 0.76rem var(--ui-font); cursor: pointer; }

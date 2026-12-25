@@ -24,7 +24,10 @@ export interface DriveFile {
 	updated_at: number;
 	share_token?: string;
 	/** Search results only: text around the hit inside OCR / PDF / transcript text. */
+	/** In a search: the words around the match, and where it is ("p. 12"; a page, slide or second). */
 	match_snippet?: string;
+	match_place?: string;
+	match_at?: number;
 	text_source?: string;
 }
 /** The same file somewhere else in Cosmo (server/cosmo/duplicates.ts). */

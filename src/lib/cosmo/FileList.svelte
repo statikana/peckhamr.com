@@ -29,6 +29,7 @@
 		picked,
 		sortKey = $bindable('name'),
 		sortUp = $bindable(true),
+		ranked = false,
 		openKey = '',
 		sizes,
 		bars = false,
@@ -46,6 +47,8 @@
 		picked: SvelteSet<string>;
 		sortKey?: SortKey;
 		sortUp?: boolean;
+		/** From a search: the items come best first, and that order stays until a column is clicked. Rows have room for a third line. */
+		ranked?: boolean;
 		/** The item in the preview pane. Arrow keys step through files while there is one. */
 		openKey?: string;
 		/** Measured folder sizes, by key. */
@@ -66,7 +69,8 @@
 	} = $props();
 
 	const sizeOf = (i: Item) => sizes?.get(i.key)?.bytes ?? i.entry.size;
-	const rows = $derived(sortItems(items, sortKey, sortUp, sizeOf, extOf));
+	let clicked = $state(false);
+	const rows = $derived(ranked && !clicked ? items : sortItems(items, sortKey, sortUp, sizeOf, extOf));
 	const biggest = $derived(bars ? Math.max(1, ...rows.slice(0, 5000).map(sizeOf)) : 1);
 	const pickable = $derived(rows.filter((r) => !r.entry.locked));
 	const allPicked = $derived(pickable.length > 0 && picked.size >= pickable.length);
@@ -87,11 +91,13 @@
 		if (was === now) return;
 		was = now;
 		cursor = anchor = -1;
+		clicked = false;
 		const y = scrolls.get(now) ?? 0;
 		requestAnimationFrame(() => scroller && (scroller.scrollTop = y));
 	});
 
 	function sortBy(key: SortKey) {
+		clicked = true;
 		if (sortKey === key) sortUp = !sortUp;
 		else {
 			sortKey = key;
@@ -193,7 +199,7 @@
 	{#if !rows.length}
 		{@render empty()}
 	{:else}
-		<ul style:height="{rows.length * rowH}px" class:dim class:tall>
+		<ul style:height="{rows.length * rowH}px" class:dim class:tall class:ranked>
 			{#each shown as r, k (r.key)}
 				{@const i = first + k}
 				{@const e = r.entry}
@@ -274,6 +280,7 @@
 	ul.dim { opacity: 0.5; }
 	.row { position: absolute; inset: 0 0 auto; height: 38px; box-sizing: border-box; display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) 2.4rem; align-items: center; border-bottom: 1px solid var(--mp-border-subtle); }
 	.tall .row { height: 54px; }
+	.ranked .row { height: 72px; }
 	.row:hover { background: var(--mp-bg-hover); }
 	.row.open, .row.picked { background: var(--mp-bg-subtle); }
 	.row.cursor { box-shadow: inset 3px 0 0 var(--mp-accent); }
@@ -307,6 +314,7 @@
 		.h.size { padding-right: 0; }
 		.h.mtime { display: block; }
 		.row, .tall .row { height: 58px; grid-template-columns: 2.9rem minmax(0, 1fr) 2.9rem; }
+		.ranked .row { height: 78px; }
 		.cells { grid-template-columns: auto minmax(0, 1fr); font-size: 0.92rem; }
 		.cells .size, .cells .kind, .cells .mtime { display: none; }
 		.sub.phone { display: block; }

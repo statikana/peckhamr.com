@@ -51,7 +51,7 @@ export async function searchSections(db: Database, q: string, { course = '', lim
 }
 
 /** A cut-out of a note without its markup, some of which may be cut in half. */
-const unmarked = (s: string) =>
+export const unmarked = (s: string) =>
 	plain(s.replace(/\s+/g, ' '))
 		.replace(/!?\[\[(?:[^\]|]*\|)?|\]\]/g, '')
 		.replace(/\*+|(^|… )(?:[->#]+ )+/g, '$1')

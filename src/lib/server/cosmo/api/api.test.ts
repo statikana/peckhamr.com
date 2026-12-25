@@ -8,6 +8,7 @@ import { GET, POST, PUT } from '../../../../routes/cosmo/api/+server.ts';
 import { POST as STUDIO } from '../../../../routes/studio/api/+server.ts';
 import { sha256Hex } from '../../platform/crypto.ts';
 import { claimJob, completeJob } from '../../runner/queue.ts';
+import { fileSource, replacePassages } from '../../search/store.ts';
 import { readZip } from '../../search/zip.ts';
 import { ensureOwnerSeed, OWNER_USER_ID } from '../../auth/auth.ts';
 import { CosmoStore, CosmoTree } from '../tree.ts';
@@ -71,9 +72,15 @@ test('a file’s life: up, found, replaced, moved, trashed, back, gone', async (
 	assert.deepEqual([again.id, again.name, again.replaced], [file.id, 'week 1.txt', true]);
 	assert.equal(await (await c.get(`?action=download&id=${file.id}`)).text(), 'second');
 
-	await c.do('set_file_text', { id: file.id, source: 'ocr', text: 'the word photon appears' });
-	assert.match((await c.list('&q=PHOTON')).files[0].match_snippet, /photon/);
+	// What the rig has read in it (search/documents.ts).
+	const index = services().index;
+	await index.batch(await replacePassages(index, fileSource(file.id), [{ kind: 'pdf', title: 'week 1.txt', course: '', place: 'p. 3', at: 3, body: 'Here the word photon appears, and squeezing' }]));
+	const hit = (await c.list('&q=PHOTONS sque')).files[0];
+	assert.deepEqual([hit.id, hit.match_place, hit.match_at], [file.id, 'p. 3', 3]);
+	assert.match(hit.match_snippet, /photon appears/);
+	assert.equal((await c.list('&q=txt week')).files[0].name, 'week 1.txt', 'words of a name in any order');
 	assert.deepEqual((await c.list('&q=nowhere')).files, []);
+	assert.deepEqual((await c.list('&q=100%25')).files, [], 'a % is a %');
 
 	await c.do('rename', { target_type: 'file', id: file.id, name: 'one.txt' });
 	await c.do('move', { target_type: 'file', id: file.id, target_folder_id: '' });
@@ -143,7 +150,7 @@ test('a form upload, and a big file in parts', async (t) => {
 test('strangers get nothing but what a job’s id opens', async (t) => {
 	const c = await cosmo(t);
 	const file = await c.upload('secret.txt', 's');
-	for (const q of ['', '?action=list', `?action=download&id=${file.id}`, `?action=zip&id=${file.id}`, '?action=keys', '?action=clipboard', '?action=unindexed', '?action=nonsense']) {
+	for (const q of ['', '?action=list', `?action=download&id=${file.id}`, `?action=zip&id=${file.id}`, '?action=keys', '?action=clipboard', '?action=nonsense']) {
 		assert.equal((await c.get(q, {})).status, 401, q);
 	}
 	const json = { 'content-type': 'application/json' };

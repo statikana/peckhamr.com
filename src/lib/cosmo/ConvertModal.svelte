@@ -27,13 +27,11 @@
 		siblingNames: string[];
 		onClose: () => void;
 		onSaved: (name: string) => void | Promise<void>;
-		/** Called after extracted text was stored for search. */
-		onIndexed?: (fileId: string) => void;
 		/** Set when the rig is taking jobs: video and audio go there, straight from its own disk. */
 		onrig?: (format: string, options: Record<string, string>) => void;
 	}
 
-	let { file, siblingNames, onClose, onSaved, onIndexed, onrig }: Props = $props();
+	let { file, siblingNames, onClose, onSaved, onrig }: Props = $props();
 
 	const kind = $derived(mediaKindOf(file.mime_type, file.name));
 	const targets = $derived(convertTargetsFor(file.mime_type, file.name));
@@ -224,8 +222,6 @@
 			const name = convertedName(file.name, target, siblingNames);
 			const text = isText ? await blob.text() : undefined;
 			result = { blob, name, url: URL.createObjectURL(blob), text };
-			// Plain OCR / transcript text doubles as the file's search index (subtitle formats carry timestamps).
-			if (text && target === 'txt') void indexText(text);
 		} catch (e: any) {
 			error = e?.message || 'Conversion failed';
 		} finally {
@@ -254,23 +250,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	async function indexText(text: string) {
-		try {
-			const res = await fetch('/cosmo/api', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					action: 'set_file_text',
-					id: file.id,
-					source: kind === 'image' ? 'ocr' : 'transcript',
-					text
-				})
-			});
-			const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
-			if (data.ok) onIndexed?.(file.id);
-		} catch {}
 	}
 
 	async function copyText() {

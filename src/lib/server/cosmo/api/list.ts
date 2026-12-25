@@ -5,6 +5,7 @@ import { viewKeysByTarget } from '../keys.ts';
 import { cosmoRoom } from '../room.ts';
 import { folderContents } from '../folderContents.ts';
 import { services } from '../../platform/services.ts';
+import { searchFiles } from '../../search/files.ts';
 import { ok, type Call } from './call.ts';
 
 type Row = Record<string, unknown>;
@@ -28,27 +29,27 @@ async function breadcrumbs(db: Database, ownerId: string, folderId: string) {
 	return crumbs;
 }
 
-/** Names, and the text read out of files (OCR, PDF, transcripts) with a snippet around the hit. */
+/** Names first, then what's in the files, best first: every file the rig has read, at its page or minute. */
 async function search({ db, ownerId }: Call, q: string, order: string): Promise<Listing> {
-	const term = q.toLowerCase();
-	const like = `%${term}%`;
-	const [folders, files] = await Promise.all([
-		db.prepare('SELECT * FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 AND LOWER(name) LIKE ? ORDER BY LOWER(name) ASC LIMIT 60').bind(ownerId, like).all<Row>(),
-		db
-			.prepare(
-				`SELECT f.*,
-				   CASE WHEN t.text IS NOT NULL AND instr(LOWER(t.text), ?) > 0
-				        THEN substr(t.text, max(1, instr(LOWER(t.text), ?) - 60), 180) ELSE '' END AS match_snippet,
-				   COALESCE(t.source, '') AS text_source
-				 FROM drive_files f LEFT JOIN drive_file_text t ON t.file_id = f.id
-				 WHERE f.owner_id = ? AND f.trashed_at = 0
-				   AND (LOWER(f.name) LIKE ? OR LOWER(f.description) LIKE ? OR LOWER(f.mime_type) LIKE ? OR LOWER(t.text) LIKE ?)
-				 ORDER BY ${order} LIMIT 120`
-			)
-			.bind(term, term, ownerId, like, like, like, like)
-			.all<Row>()
+	const words = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 12).map((w) => `%${w.replace(/[\\%_]/g, '\\$&')}%`);
+	const all = (column: string) => words.map(() => `LOWER(${column}) LIKE ? ESCAPE '\\'`).join(' AND ');
+	const [folders, named, said] = await Promise.all([
+		db.prepare(`SELECT * FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 AND ${all('name')} ORDER BY LOWER(name) ASC LIMIT 60`).bind(ownerId, ...words).all<Row>(),
+		db.prepare(`SELECT f.* FROM drive_files f WHERE f.owner_id = ? AND f.trashed_at = 0 AND ((${all('f.name')}) OR (${all('f.description')})) ORDER BY ${order} LIMIT 120`).bind(ownerId, ...words, ...words).all<Row>(),
+		searchFiles(services().index, q)
 	]);
-	return { folders: folders.results, files: files.results };
+	const at = new Map(said.map((h) => [h.id, h]));
+	const names = new Set(named.results.map((f) => String(f.id)));
+	const rest = said.filter((h) => !names.has(h.id)).map((h) => h.id);
+	const inThem = rest.length ? (await db.prepare(`SELECT * FROM drive_files WHERE owner_id = ? AND trashed_at = 0 AND id IN (${rest.map(() => '?').join(', ')})`).bind(ownerId, ...rest).all<Row>()).results : [];
+	const files = [...named.results, ...inThem.sort((a, b) => rest.indexOf(String(a.id)) - rest.indexOf(String(b.id)))];
+	return {
+		folders: folders.results,
+		files: files.map((f) => {
+			const hit = at.get(String(f.id));
+			return hit ? { ...f, match_snippet: hit.snippet, match_place: hit.place, match_at: hit.at } : f;
+		})
+	};
 }
 
 async function view({ db, ownerId }: Call, name: string, folderId: string, order: string): Promise<Listing> {
