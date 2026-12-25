@@ -90,6 +90,7 @@ Every minute the site writes the ones worth keeping into `readings` in `site.sql
 | Studio "Rig", and in Cosmo Convert (video and audio), Transcribe and Write out its text | The same, in a lane of their own | The rig, and [nobody else on the GPU](#who-gets-the-gpu) |
 | Photos of pages and lecture notes, from Cosmo | The same, with the rig's `vault` model. The finished note is handed to the vault service | The same |
 | Ask, in Cosmo | The rig's `vault` model, straight from the site | The same |
+| Exam dates in a new syllabus, for Cosmo's Notes | The same model, once per file, right after search has read it | The same |
 | Studio "Local" | The visitor's browser | Nothing |
 
 Jobs are signed by the site and checked by the runner. The limits in `src/lib/server/runner/ticket.ts` and the runner's `src/ticket.rs` have to match. An hour of speech takes a little over a minute.

@@ -260,6 +260,7 @@
 	let converting = $state.raw<DriveFile | null>(null);
 	let lecture = $state.raw<DriveFile | null>(null);
 	let lectureBatch = $state.raw<{ id: string; name: string } | null>(null);
+	const makeNotes = (id: string) => (lectureBatch = { id, name: pathOf(id).split('/').pop() || 'this folder' });
 	/** Files here that are somewhere else in Cosmo too, and where. */
 	let twins = $state.raw<Record<string, Twin[]>>({});
 	const copies = $derived(files.filter((f) => twins[f.id]));
@@ -617,7 +618,7 @@
 			{#if place.at === 'rig'}
 				{#if access.allowed}<RigView path={place.path} places={disks} {toast} />{:else}<RigGate needs={access.needs} tailnetUrl={access.tailnetUrl} />{/if}
 			{:else if place.at === 'notes'}
-				<NotesView path={place.note} heading={place.heading} href={noteHref} home="#notes" mine>
+				<NotesView path={place.note} heading={place.heading} href={noteHref} home="#notes" mine={{ fileHref: (id) => toHash({ at: 'file', id }), pagesHref: '#pages', onmake: makeNotes }}>
 					{#snippet more()}
 						<div class="note-tools"><a class="cv-btn" href="#ask">Ask</a><a class="cv-btn" href="#pages">Photos of pages</a></div>
 					{/snippet}

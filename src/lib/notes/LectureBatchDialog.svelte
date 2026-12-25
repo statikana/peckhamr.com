@@ -24,7 +24,7 @@
 	});
 	async function submit() {
 		const d = await api<{ queuing: string[]; skipped: Array<{ name: string; why: string }> }>({}, { action: 'recording_batch', folder: folder.id, op: 'lecture_notes', course });
-		const done = d.skipped.filter((s) => s.why === 'done already' || s.why === 'waiting already').length;
+		const done = d.skipped.filter((s) => ['done already', 'waiting already', 'has notes'].includes(s.why)).length;
 		ondone(
 			d.queuing.length
 				? `${d.queuing.length} recording${d.queuing.length === 1 ? '' : 's'} in line for notes${done ? `, ${done} done or waiting already` : ''}. They go after everything else on the rig.`

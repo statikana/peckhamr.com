@@ -1,0 +1,68 @@
+/**
+ * What's open in each course, for Ryan in Cosmo's Notes: recordings nobody made notes of, photos of
+ * pages that couldn't be filed, and exams coming up (dates.ts). Everything is worked out from what
+ * is there, so nothing has to be ticked off.
+ */
+import { guessLecture } from '../../notes/lecture.ts';
+import { folderPaths } from '../cosmo/folderPaths.ts';
+import { upcoming, type Upcoming } from './dates.ts';
+import { noteCourses, type ReadPage } from './jobs.ts';
+import { recordingNotes } from './recordings.ts';
+
+export interface CourseOverview {
+	recordings: number;
+	/** Those without notes. `waiting`: the rig has them in line already. */
+	without: Array<{ id: string; name: string; waiting: boolean }>;
+	/** The folder in Cosmo most of those are in. */
+	folder: string;
+	photos: number;
+	next: Upcoming[];
+}
+
+export async function courseOverview(dbs: { site: Database; index: Database }, now: number): Promise<{ courses: Record<string, CourseOverview>; /** Photos nobody could place. */ photos: number }> {
+	const { courses } = await noteCourses(dbs.index);
+	const out: Record<string, CourseOverview> = Object.fromEntries(Object.keys(courses).map((c) => [c, { recordings: 0, without: [], folder: '', photos: 0, next: [] }]));
+
+	const [files, folders, notesOf, pages, dates] = await Promise.all([
+		dbs.site
+			.prepare("SELECT id, name, folder_id FROM drive_files WHERE trashed_at = 0 AND (mime_type LIKE 'video/%' OR mime_type LIKE 'audio/%') ORDER BY name")
+			.all<{ id: string; name: string; folder_id: string }>()
+			.then((r) => r.results),
+		folderPaths(dbs.site),
+		recordingNotes(dbs),
+		dbs.site
+			.prepare("SELECT course_hint, summary FROM note_uploads WHERE status IN ('waiting', 'error')")
+			.all<{ course_hint: string; summary: string }>()
+			.then((r) => r.results),
+		// The day it is in Ann Arbor, not in Greenwich.
+		upcoming(dbs.site, dbs.index, new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/Detroit' }))
+	]);
+
+	const inFolder = new Map<string, Map<string, number>>();
+	for (const f of files) {
+		const { course, date } = guessLecture(`${folders.get(f.folder_id) ?? ''}/${f.name}`, courses);
+		const c = out[course];
+		if (!c) continue;
+		c.recordings++;
+		const state = notesOf(f, course, date);
+		if (state === 'done') continue;
+		c.without.push({ id: f.id, name: f.name, waiting: state === 'waiting' });
+		const seen = inFolder.get(course) ?? new Map<string, number>();
+		inFolder.set(course, seen.set(f.folder_id, (seen.get(f.folder_id) ?? 0) + 1));
+	}
+	for (const [course, seen] of inFolder) out[course].folder = [...seen].sort((a, b) => b[1] - a[1])[0][0];
+
+	let photos = 0;
+	for (const p of pages) {
+		let course = p.course_hint;
+		try {
+			course ||= (JSON.parse(p.summary) as ReadPage).course;
+		} catch {
+			// it couldn't be read
+		}
+		if (out[course]) out[course].photos++;
+		else photos++;
+	}
+	for (const [course, next] of dates) if (out[course]) out[course].next = next;
+	return { courses: out, photos };
+}

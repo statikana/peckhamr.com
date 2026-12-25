@@ -3,7 +3,10 @@
 	import MarkdownView from '../cosmo/MarkdownView.svelte';
 	import { when } from '../cosmo/rig/paths';
 	import { scrollToward } from '../cosmo/scroll';
-	import { findNotes, linksFor, loadNote, loadNotes, markWords, publicHref, type Note, type NoteHit, type NoteHref } from './client';
+	import { findNotes, linksFor, loadNote, loadNotes, loadOverview, markWords, publicHref, type Note, type NoteHit, type NoteHref } from './client';
+	import CourseOpen from './CourseOpen.svelte';
+	import { openLine, whenIs } from './soon';
+	import type { CourseOverview } from '../server/notes/overview';
 	import { groupNotes, neighbours, type NoteSummaryItem } from './organization';
 
 	/** The class notes, to read: a list by course, search, and the open note. Used by /notes and by Cosmo. */
@@ -12,7 +15,7 @@
 		heading = '',
 		href,
 		home,
-		mine = false,
+		mine,
 		more
 	}: {
 		/** The open note. */
@@ -22,8 +25,8 @@
 		href: NoteHref;
 		/** The address with no note open. */
 		home: string;
-		/** Ryan is looking: offer to open it in Obsidian. */
-		mine?: boolean;
+		/** Ryan is looking: open a note in Obsidian, and see what's open in each course. */
+		mine?: { fileHref: (id: string) => string; pagesHref: string; /** Make the notes of a folder's recordings. */ onmake: (folder: string) => void };
 		/** Extra controls over the list. */
 		more?: Snippet;
 	} = $props();
@@ -35,6 +38,8 @@
 	const recent = $derived([...notes].sort((a, b) => b.updated_at - a.updated_at).slice(0, 8));
 
 	async function refresh() {
+		// Only extra: without it the notes are still here.
+		if (mine) void loadOverview().then((o) => (overview = o.courses), () => {});
 		try {
 			const next = (await loadNotes()).notes;
 			// The same list again: leave the page alone.
@@ -45,6 +50,9 @@
 			if (!loaded) failed = (err as Error).message;
 		}
 	}
+	let overview = $state.raw<Record<string, CourseOverview>>({});
+	/** Exams in every course, soonest first. */
+	const coming = $derived(groups.flatMap((c) => (overview[c.meta.key]?.next ?? []).map((d) => ({ ...d, code: c.meta.code }))).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1)));
 	onMount(() => {
 		void refresh();
 		// Edits in Obsidian show up by themselves.
@@ -165,8 +173,10 @@
 				<p class="cv-msg">Loading…</p>
 			{:else}
 				{#each groups as c (c.meta.key)}
+					{@const o = overview[c.meta.key]}
 					<details open={open[c.meta.key] || course?.meta.key === c.meta.key} ontoggle={(e) => toggled(c.meta.key, e.currentTarget.open)}>
-						<summary><strong>{c.meta.code}</strong> <span>{c.meta.name}</span><small>{c.count}</small></summary>
+						<summary><strong>{c.meta.code}</strong> <span>{c.meta.name}</span><small>{c.count}</small>{#if openLine(o)}<em>{openLine(o)}</em>{/if}</summary>
+						{#if o && mine}<CourseOpen {...mine} open={o} />{/if}
 						{#each c.groups as g (g.label)}
 							<h3>{g.label}</h3>
 							<ul>{#each g.notes as n (n.path)}{@render row(n)}{/each}</ul>
@@ -202,6 +212,14 @@
 			</div>
 		{:else}
 			<div class="scroll">
+				{#if coming.length}
+					<h2>Coming up</h2>
+					<ul class="recent">
+						{#each coming.slice(0, 8) as d (`${d.code}${d.day}${d.title}`)}
+							<li><a class="item" href={mine!.fileHref(d.file)}><span>{d.title}</span><small>{d.code}, {whenIs(d)}</small></a></li>
+						{/each}
+					</ul>
+				{/if}
 				<h2>Changed lately</h2>
 				<ul class="recent">
 					{#each recent as n (n.path)}
@@ -219,10 +237,11 @@
 	.side .cv-search { flex: none; padding: 0 0.8rem; }
 	.list { flex: 1; min-height: 0; overflow: auto; padding: 0 0.4rem 2rem; }
 	ul { list-style: none; margin: 0; padding: 0; }
-	.list summary { display: flex; align-items: baseline; gap: 0.4rem; padding: 0.55rem 0.5rem; border-radius: 8px; font-size: 0.82rem; color: var(--mp-text-muted); cursor: pointer; }
+	.list summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.4rem; padding: 0.55rem 0.5rem; border-radius: 8px; font-size: 0.82rem; color: var(--mp-text-muted); cursor: pointer; }
 	.list summary:hover { background: var(--mp-bg-hover); }
 	.list summary strong { flex: none; color: var(--mp-text); }
 	.list summary span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.list summary em { flex-basis: 100%; padding-top: 0.15rem; font-style: normal; font-size: 0.78rem; color: var(--mp-accent); }
 	small { font-size: 0.72rem; color: var(--mp-text-muted); }
 	h3 { margin: 0.5rem 0 0.15rem; padding: 0 0.7rem; font: 600 0.72rem var(--ui-font); color: var(--mp-text-muted); }
 	.item { display: flex; align-items: baseline; justify-content: space-between; gap: 0.6rem; padding: 0.4rem 0.7rem; border-radius: 8px; color: var(--mp-text); font-size: 0.84rem; line-height: 1.35; text-decoration: none; }
@@ -239,7 +258,7 @@
 	.where { flex: 1; min-width: 0; font-size: 0.8rem; color: var(--mp-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.scroll { flex: 1; min-height: 0; overflow: auto; padding: 1.4rem 1.4rem 4rem; }
 	.scroll h2 { margin: 0 0 0.6rem; font: 600 1.05rem var(--ui-font); color: var(--mp-text); }
-	.recent { max-width: 40rem; }
+	.recent { max-width: 40rem; margin-bottom: 1.8rem; }
 	.toc { max-width: 46rem; margin: 0 auto 1.2rem; font-size: 0.84rem; color: var(--mp-text-muted); }
 	.toc summary { cursor: pointer; }
 	.toc ol { margin: 0.4rem 0 0; padding-left: 1.6rem; }

@@ -5,7 +5,8 @@
  *   GET ?action=note&path=            one note
  *   GET ?action=search&q=[&course=]   the best sections
  *   GET ?action=asset&path=           an image a note shows
- * Owner only: ?action=uploads (photos of pages, and the courses) and ?action=upload&id=[&part=scan].
+ * Owner only: ?action=uploads (photos of pages, and the courses), ?action=upload&id=[&part=scan], and
+ * ?action=overview (what's open in each course: recordings without notes, photos, exams).
  */
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -20,6 +21,7 @@ import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/notes/jobs.ts';
 import { ask, passagesFor } from '../../../lib/server/search/ask.ts';
 import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
+import { courseOverview } from '../../../lib/server/notes/overview.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
 import { getNotesIndex, waitUntil } from '../../../lib/server/platform/platform.ts';
 import { disposition } from '../../../lib/server/rig/files.ts';
@@ -97,6 +99,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	if (action === 'uploads') {
 		return jsonResponse({ ok: true, uploads: await listUploads(services().site), courses: (await noteCourses(db)).courses });
 	}
+	if (action === 'overview') return jsonResponse({ ok: true, ...(await courseOverview({ site: services().site, index: db }, Date.now())) });
 	if (action === 'upload') {
 		const id = (url.searchParams.get('id') || '').trim();
 		const row = await services().site.prepare('SELECT filename, mime_type FROM note_uploads WHERE id = ?').bind(id).first<{ filename: string; mime_type: string }>();

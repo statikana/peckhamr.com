@@ -23,6 +23,8 @@ const IMAGE_TYPES: Record<string, string> = {
 	png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', svg: 'image/svg+xml', pdf: 'application/pdf'
 };
 
+const metaOf = (path: string, text: string) => extractFrontmatterMeta(text, path.split('/').pop()!.replace(/\.md$/i, ''));
+
 interface Seen {
 	stamp: string;
 	embeds: string[];
@@ -61,7 +63,7 @@ export class NotesIndex {
 
 	async #sync(): Promise<number> {
 		const disk = await this.#walk();
-		const rows = (await this.#db.prepare('SELECT path, sha256 FROM notes').all<{ path: string; sha256: string }>()).results;
+		const rows = (await this.#db.prepare('SELECT path, sha256, title, doc_date FROM notes').all<{ path: string; sha256: string; title: string; doc_date: string }>()).results;
 		if (!disk.size && rows.length) throw new Error('The vault has no notes. Keeping the index as it is');
 		// A restored backup has the notes but an empty search index: those are read again.
 		// (Its words, not only its passages: a copy restored from a dump has passages but no word index.)
@@ -69,6 +71,7 @@ export class NotesIndex {
 			? null
 			: new Set((await this.#db.prepare("SELECT DISTINCT substr(p.source, 6) AS path FROM passage_words w JOIN passages p ON p.id = w.rowid WHERE p.kind = 'note'").all<{ path: string }>()).results.map((r) => r.path));
 		const known = new Map(rows.map((r) => [r.path, searchable?.has(r.path) === false ? '' : r.sha256]));
+		const said = new Map(rows.map((r) => [r.path, r]));
 		let changed = 0;
 
 		for (const [path, stamp] of disk) {
@@ -85,7 +88,13 @@ export class NotesIndex {
 			}
 			const sha = await sha256Hex(text);
 			this.#seen.set(path, { stamp, embeds: embedsOf(text) });
-			if (known.get(path) === sha) continue;
+			if (known.get(path) === sha) {
+				// The same text, but this version of the site may read its title or day differently.
+				const { title, date } = metaOf(path, text);
+				const old = said.get(path)!;
+				if (title !== old.title || date !== old.doc_date) await this.#db.prepare('UPDATE notes SET title = ?, doc_date = ? WHERE path = ?').bind(title, date, path).run();
+				continue;
+			}
 			await this.#store(path, text, sha, Number(stamp.split(':')[1]));
 			changed++;
 		}
@@ -100,8 +109,7 @@ export class NotesIndex {
 	}
 
 	async #store(path: string, text: string, sha: string, mtime: number) {
-		const stem = path.split('/').pop()!.replace(/\.md$/i, '');
-		const meta = extractFrontmatterMeta(text, stem);
+		const meta = metaOf(path, text);
 		const course = inferCourseFromPath(path);
 		await this.#db.batch([
 			this.#db

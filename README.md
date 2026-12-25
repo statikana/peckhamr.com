@@ -63,6 +63,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | The same search for the rig's chat, as a tool (`chat_tools.py` in nixos) | `passages` in `src/routes/notes/api/+server.ts`, `passagesFor` in `src/lib/server/search/ask.ts` |
 | How good Ask's search is, on real questions (in Cosmo: `Homelab/ask-eval.json`; what gets asked is kept in `questions` in `site.sqlite`) | `node scripts/search-eval.ts index.sqlite questions.json` with `OLLAMA_URL` at the rig |
 | Class notes: the view `/notes` and Cosmo share / their index of the vault / photos and lectures / what the site may ask the vault's writer (filing, fixing links) | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/jobs.ts` / `src/lib/server/notes/vault.ts` |
+| What's open in each course, in Cosmo's Notes: recordings without notes, photos that wait, exams / the exam dates the rig's model reads in syllabi and in `Canvas.md` (`cosmo lectures get` writes those) | `src/lib/server/notes/overview.ts` (`recordings.ts`) / `src/lib/server/notes/dates.ts` |
 | Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/api/` |
 | Cosmo's folder, and keeping the database in step with it / the same file twice / earlier versions of a file | `src/lib/server/cosmo/tree.ts` / `duplicates.ts` / `versions.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/cosmo/ownerUploads.ts` / `src/lib/server/cosmo/keys.ts` |

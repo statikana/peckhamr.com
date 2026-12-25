@@ -1,14 +1,15 @@
 /**
  * Every recording in a Cosmo folder at once: lecture notes (`lecture_notes`, the course chosen once
  * and each lecture's day taken from its file name, like "2026-11-09 lecture.mp4"), or only the
- * transcript, for search and Ask (`transcribe`). Recordings that have one already, or have one
- * waiting, are skipped. The jobs wait behind everyone else's (studio_jobs.batch), so a semester of
+ * transcript, for search and Ask (`transcribe`). Recordings that have one already (or notes in the
+ * vault from elsewhere: recordings.ts), or have one waiting, are skipped. The jobs wait behind everyone else's (studio_jobs.batch), so a semester of
  * lectures never holds up Studio.
  */
 import { buildJobOptions, queueJob } from '../studio/api.ts';
 import { COSMO_KEY, type CosmoTree } from '../cosmo/tree.ts';
 import { KeyError } from '../cosmo/keys.ts';
 import { queueLecture } from './jobs.ts';
+import { recordingNotes } from './recordings.ts';
 
 export type BatchOp = 'lecture_notes' | 'transcribe';
 
@@ -42,6 +43,7 @@ export async function queueRecordingBatch(
 		)
 		.bind(input.folderId, input.ownerId)
 		.all<{ id: string; name: string; mime_type: string; r2_key: string; text_source: string | null }>();
+	const notesOf = await recordingNotes(dbs);
 	const out: BatchResult = { queued: [], skipped: [] };
 	for (const f of files) {
 		if (!f.r2_key.startsWith(COSMO_KEY)) {
@@ -55,6 +57,10 @@ export async function queueRecordingBatch(
 			.first<{ status: string }>();
 		if (job) {
 			out.skipped.push({ name: f.name, why: job.status === 'converted' ? 'done already' : 'waiting already' });
+			continue;
+		}
+		if (input.op === 'lecture_notes' && notesOf(f, input.course!, dayInName(f.name)) === 'done') {
+			out.skipped.push({ name: f.name, why: 'has notes' });
 			continue;
 		}
 		if (input.op === 'transcribe' && f.text_source === 'transcript') {

@@ -221,6 +221,8 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 		const pathDate = fallbackStem.match(/(\d{4})[_-](\d{2})[_-](\d{2})/);
 		if (pathDate) date = `${pathDate[1]}-${pathDate[2]}-${pathDate[3]}`;
 	}
+	// Lecture notes say it under their title: *EECS 498 · 2026-10-26 · 01:20:00*
+	date ||= /^\*[^*\n]*?\b(20\d{2}-\d{2}-\d{2})\b[^*\n]*\*[ \t]*$/m.exec(body.slice(0, 400))?.[1] ?? '';
 
 	const uniqueTags = Array.from(new Set(tags.map((t) => t.toLowerCase()))).slice(0, 12);
 
