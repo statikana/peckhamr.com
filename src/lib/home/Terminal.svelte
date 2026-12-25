@@ -3,12 +3,10 @@
 
 import DOMPurify from "dompurify";
 import { onMount, tick } from "svelte";
-import { appUrl, getAppFromHost } from "../apps";
 
 function isFullscreenTerminal(url) {
     if (!url) return false;
     return (
-        getAppFromHost(url.host) === "terminal" ||
         url.pathname === "/terminal" ||
         url.pathname === "/terminal/"
     );
@@ -172,8 +170,8 @@ let commands = {
         "Get Ryan's resume",
         "resume [--pdf]",
         (args) => {
-            const resumeUrl = appUrl("home", "/resume");
-            const pdfUrl = appUrl("home", "/ryan_peckham_resume.pdf");
+            const resumeUrl = "/resume";
+            const pdfUrl = "/ryan_peckham_resume.pdf";
             if (args.includes("--pdf") || args.includes("-p") || args.includes("-d") || args.includes("--download")) {
                 if (typeof document !== "undefined") {
                     const link = document.createElement("a");
@@ -219,10 +217,10 @@ let commands = {
         (args) => {
             let url = URL.parse(window.location.href);
             if (isFullscreenTerminal(url)) {
-                window.location.href = appUrl("home", "/");
+                window.location.href = "/";
                 return "Bye!";
             } else {
-                return "You're not full-screened right now (try " + makeLink(appUrl("terminal", "/")) + "?)";
+                return "You're not full-screened right now (try " + makeLink("/terminal/") + "?)";
             }
         }
     ),
@@ -233,10 +231,10 @@ let commands = {
         (args) => {
             let url = URL.parse(window.location.href);
             if (!isFullscreenTerminal(url)) {
-                window.location.href = appUrl("terminal", "/");
+                window.location.href = "/terminal/";
                 return "Bye!";
             } else {
-                return "You're already full-screened right now (try " + makeLink(appUrl("home", "/"), "back to root") + "?)";
+                return "You're already full-screened right now (try " + makeLink("/", "back to root") + "?)";
             }
         }
     ),
@@ -246,11 +244,11 @@ let commands = {
         "tools [courses|notes|studio|magic|cosmo]",
         (args) => {
             const toolMap = {
-                courses: { url: appUrl("courses", "/"), desc: "UMich Course & Degree Planner" },
-                notes: { url: appUrl("notes", "/"), desc: "Class Notes & AI Search" },
-                studio: { url: appUrl("studio", "/"), desc: "Studio: media converter, OCR & transcription" },
-                magic: { url: appUrl("magic", "/"), desc: "MTG Commander Arena" },
-                cosmo: { url: appUrl("cosmo", "/"), desc: "Cosmo Bridge & Clipboard" }
+                courses: { url: "/courses/", desc: "UMich Course & Degree Planner" },
+                notes: { url: "/notes/", desc: "Class Notes & AI Search" },
+                studio: { url: "/studio/", desc: "Studio: media converter, OCR & transcription" },
+                magic: { url: "/magic/", desc: "MTG Commander Arena" },
+                cosmo: { url: "/cosmo/", desc: "Cosmo Bridge & Clipboard" }
             };
             if (args.length > 0) {
                 const key = args[0].toLowerCase();

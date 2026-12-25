@@ -1,6 +1,5 @@
 /** Signing in for Magic: Google and GitHub through the site's own OAuth, or a name as a guest. */
 import type { RequestHandler } from '@sveltejs/kit';
-import { isLocalDevHost } from '../../../../lib/apps.ts';
 import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies } from '../../../../lib/server/platform/http.ts';
 import { env } from '../../../../lib/server/platform/services.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../../lib/server/auth/oauth.ts';
@@ -42,14 +41,6 @@ export const POST: RequestHandler = async ({ request, url }) => {
 		const username = s('username').slice(0, 32);
 		if (!username) return answer({ ok: false, error: 'Please enter a display name to continue as a guest.' }, 400);
 		return signIn({ provider: 'guest', providerId: '', email: '', username, avatarUrl: '' });
-	}
-	if (body.action === 'dev_login') {
-		// Mints real sessions for any id and email, the owner's too. Local dev hosts only.
-		if (!isLocalDevHost(url.host)) return answer({ ok: false, error: 'Dev login is only available on localhost.' }, 403);
-		const provider = body.provider === 'google' || body.provider === 'github' ? body.provider : 'dev';
-		const username = (s('username') || 'Jace Beleren').slice(0, 32);
-		const slug = (gap: string) => username.toLowerCase().replace(/[^a-z0-9]/g, gap);
-		return signIn({ provider, username, email: s('email') || `${slug('.')}@planeswalker.mtg`, providerId: s('providerId') || slug('_'), avatarUrl: s('avatarUrl') });
 	}
 	if (body.action === 'logout') {
 		await signOut(request);

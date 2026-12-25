@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { handle } from './hooks.server.ts';
-import { APPS } from './lib/apps.ts';
 
 interface MakeEventOpts {
 	method?: string;
@@ -47,6 +46,7 @@ describe('renamed app paths', () => {
 			['https://peckhamr.com/media/', 'GET', '/studio/', 301],
 			['https://peckhamr.com/media/?cosmo=fil_1&folder=fld_2', 'GET', '/studio/?cosmo=fil_1&folder=fld_2', 301],
 			['https://peckhamr.com/media/x/y', 'POST', '/studio/x/y', 308],
+			['https://peckhamr.com/convert/?cosmo=fil_1', 'GET', '/studio/?cosmo=fil_1', 301],
 			['https://peckhamr.com/keys/', 'GET', '/cosmo/#shared', 301],
 			['https://peckhamr.com/stats-ff2c94980836/?range=30d', 'GET', '/status/visitors/?range=30d', 301]
 		];
@@ -68,88 +68,6 @@ describe('renamed app paths', () => {
 			});
 			assert.equal(await res.text(), 'resolved', url);
 		}
-	});
-});
-
-describe('legacy subdomain -> path redirects', () => {
-	it('redirects legacy <app>.peckhamr.com GET/HEAD to https://peckhamr.com/<app> with 301', async () => {
-		for (const app of APPS) {
-			const res = await handle({
-				event: makeEvent(`https://${app}.peckhamr.com/?foo=bar&baz=1`, 'GET'),
-				resolve: async () => new Response('should not resolve')
-			});
-			assert.equal(res.status, 301);
-			assert.equal(res.headers.get('location'), `https://peckhamr.com/${app}/?foo=bar&baz=1`);
-		}
-
-		const bareRes = await handle({
-			event: makeEvent('https://terminal.peckhamr.com/', 'HEAD'),
-			resolve: async () => new Response('should not resolve')
-		});
-		assert.equal(bareRes.status, 301);
-		assert.equal(bareRes.headers.get('location'), 'https://peckhamr.com/terminal');
-
-		const subPathRes = await handle({
-			event: makeEvent('https://notes.peckhamr.com/api?action=note&path=Quantum.md', 'GET'),
-			resolve: async () => new Response('should not resolve')
-		});
-		assert.equal(subPathRes.status, 301);
-		assert.equal(
-			subPathRes.headers.get('location'),
-			'https://peckhamr.com/notes/api?action=note&path=Quantum.md'
-		);
-	});
-
-	it('redirects legacy subdomain POST/PUT/DELETE with 308 to preserve method and body', async () => {
-		for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS']) {
-			const res = await handle({
-				event: makeEvent('https://magic.peckhamr.com/api/lobby?code=ABC123', method),
-				resolve: async () => new Response('should not resolve')
-			});
-			assert.equal(res.status, 308);
-			assert.equal(
-				res.headers.get('location'),
-				'https://peckhamr.com/magic/api/lobby?code=ABC123'
-			);
-		}
-	});
-
-	it('redirects legacy <app>.localhost:<port> to localhost:<port>/<app> in dev', async () => {
-		const getRes = await handle({
-			event: makeEvent('http://cosmo.localhost:5173/?tab=drops', 'GET'),
-			resolve: async () => new Response('should not resolve')
-		});
-		assert.equal(getRes.status, 301);
-		assert.equal(getRes.headers.get('location'), 'http://localhost:5173/cosmo/?tab=drops');
-
-		const postRes = await handle({
-			event: makeEvent('http://cosmo.localhost:4173/api', 'POST'),
-			resolve: async () => new Response('should not resolve')
-		});
-		assert.equal(postRes.status, 308);
-		assert.equal(postRes.headers.get('location'), 'http://localhost:4173/cosmo/api');
-	});
-
-	it('serves apex and localhost path-based routes directly without redirecting', async () => {
-		let resolvedCount = 0;
-		const resolve = async () => {
-			resolvedCount++;
-			return new Response('ok', { status: 200 });
-		};
-
-		for (const url of [
-			'https://peckhamr.com/',
-			'https://www.peckhamr.com/',
-			'https://peckhamr.com/ryan_peckham_resume.pdf',
-			'https://peckhamr.com/courses',
-			'https://peckhamr.com/magic/api/lobby',
-			'https://peckhamr.com/notes',
-			'http://localhost:5173/courses'
-		]) {
-			const res = await handle({ event: makeEvent(url, 'GET'), resolve });
-			assert.equal(res.status, 200);
-		}
-		assert.equal(resolvedCount, 7);
 	});
 });
 

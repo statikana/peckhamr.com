@@ -11,14 +11,14 @@ Personal site and app platform: SvelteKit 3, Svelte 5 and TypeScript, self-hoste
 
 ## Apps
 
-Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<app>`, logic in `src/lib/<app>`, server code in `src/lib/server/<area>` (`platform`, `auth`, `cosmo`, `notes`, `runner`, `studio`, `status`, `rig`).
+Routes are in `src/routes/<app>`, logic in `src/lib/<app>`, server code in `src/lib/server/<area>` (`platform`, `auth`, `cosmo`, `notes`, `runner`, `studio`, `status`, `rig`).
 
 | Path | What |
 |---|---|
 | `/`, `/resume` | Portfolio home with an embedded terminal, and the resume |
 | `/cosmo` | File drive over a real folder: share and upload links, API keys for Studio and TeX, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
 | `/notes` | Class notes from the Obsidian vault on the rig, public and read-only. In Cosmo they're under Notes, with photos of pages and lecture notes, and Ask, which answers from the notes and everything in Cosmo (the rig's model) |
-| `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
+| `/studio` | Convert, trim, OCR and transcribe media (`/convert` and `/media` lead here) |
 | `/tex` | LaTeX editor: live preview, PDF builds on the server. A `.tex` in Cosmo opens there from its menu (`?file=`), saves itself back, and gets its PDF next to it |
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
 | `/magic` | Multiplayer Commander. Its own service on the rig (magic-web, in Rust): this site only passes `/magic` on to it (`server/site/magic.ts`) and signs players in (`src/routes/magic/api/auth`) |

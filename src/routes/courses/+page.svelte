@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
-	import { appUrl } from '../../lib/apps.ts';
 	import '../../lib/courses/courses.css';
 	import CourseDetailDrawer from '../../lib/courses/components/CourseDetailDrawer.svelte';
 	import CourseSidebar from '../../lib/courses/components/CourseSidebar.svelte';
@@ -841,7 +840,7 @@
 	});
 
 	function apiPath(path: string): string {
-		return appUrl('courses', path);
+		return `/courses${path}`;
 	}
 
 	function applyTheme(next: 'light' | 'dark') {

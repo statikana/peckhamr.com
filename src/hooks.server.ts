@@ -1,6 +1,8 @@
 import type { Handle } from '@sveltejs/kit/hooks';
-import { MOVED, getAppFromHost, stripPort } from './lib/apps.ts';
 import { currentRequest } from './lib/server/platform/current.ts';
+
+/** Pages that moved: first part of the old path -> where it is now. Old links get a permanent redirect. */
+const MOVED: Readonly<Record<string, string>> = { convert: 'studio', media: 'studio', keys: 'cosmo#shared', 'stats-ff2c94980836': 'status/visitors' };
 
 /**
  * Permanent redirect for pages that moved (e.g. `/media/...` -> `/studio/...`),
@@ -15,42 +17,6 @@ export function buildRenamedAppRedirect(url: URL, method: string): Response | nu
 	return new Response(null, {
 		status: upper === 'GET' || upper === 'HEAD' ? 301 : 308,
 		headers: { Location: `/${target}${tail}${url.search}${hash ? `#${hash}` : ''}` }
-	});
-}
-
-/**
- * Redirects any legacy `<app>.peckhamr.com/...` or `<app>.localhost/...` request
- * to path-based `peckhamr.com/<app>...` / `localhost/<app>...`, while allowing
- * path-based routes on the apex/localhost to resolve natively.
- */
-export function buildAppSubdomainRedirect(url: URL, method: string): Response | null {
-	const app = getAppFromHost(url.host);
-	if (!app) {
-		return null;
-	}
-
-	const hostname = stripPort(url.host);
-	const isLocal = hostname.endsWith('.localhost');
-	const targetOrigin = isLocal
-		? `${url.protocol || 'http:'}//localhost${url.port ? `:${url.port}` : ''}`
-		: 'https://peckhamr.com';
-
-	const pathname = url.pathname || '/';
-	let targetPath: string;
-	if (pathname === `/${app}` || pathname.startsWith(`/${app}/`)) {
-		targetPath = pathname;
-	} else if (pathname === '/') {
-		targetPath = url.search ? `/${app}/` : `/${app}`;
-	} else {
-		targetPath = `/${app}${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
-	}
-
-	const location = `${targetOrigin}${targetPath}${url.search}`;
-	const upper = method.toUpperCase();
-	const status = upper === 'GET' || upper === 'HEAD' ? 301 : 308;
-	return new Response(null, {
-		status,
-		headers: { Location: location }
 	});
 }
 
@@ -108,11 +74,6 @@ export function createHandle(): Handle {
 		const httpsRedirect = buildHttpsRedirect(event.url, event.request);
 		if (httpsRedirect) {
 			return httpsRedirect;
-		}
-
-		const redirectResponse = buildAppSubdomainRedirect(event.url, event.request.method);
-		if (redirectResponse) {
-			return redirectResponse;
 		}
 
 		const renamedRedirect = buildRenamedAppRedirect(event.url, event.request.method);

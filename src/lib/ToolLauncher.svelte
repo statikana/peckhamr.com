@@ -6,7 +6,6 @@
 	 */
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
-	import { appUrl } from './apps';
 	import ToolIcon, { type ToolIconName } from './bloom/ToolIcon.svelte';
 
 	interface Tool {
@@ -41,17 +40,17 @@
 	} = $props();
 
 	const TOOLS: Tool[] = [
-		{ id: 'cosmo', label: 'Cosmo', hint: 'Files, share links, clipboard', keywords: 'drive cloud folders storage upload sync', href: appUrl('cosmo'), tint: 't2' },
-		{ id: 'notes', label: 'Notes', hint: 'Class notes to read and search', keywords: 'markdown latex study lectures obsidian vault', href: appUrl('notes'), tint: 't5' },
-		{ id: 'studio', label: 'Studio', hint: 'Convert, trim, transcribe', keywords: 'media ffmpeg pdf audio video ocr transcribe', href: appUrl('studio'), tint: 't1' },
-		{ id: 'courses', label: 'Courses', hint: 'UMich degree planner', keywords: 'degree audit flowchart roadmap minors eecs schedule', href: appUrl('courses'), tint: 't4' },
-		{ id: 'tex', label: 'TeX', hint: 'LaTeX editor and PDFs', keywords: 'compile katex math paper overleaf', href: appUrl('tex'), tint: 't3' },
-		{ id: 'magic', label: 'Magic', hint: 'Commander with friends', keywords: 'mtg edh arena deck game multiplayer', href: appUrl('magic'), tint: 't1' },
-		{ id: 'terminal', label: 'Terminal', hint: 'The site as a shell', keywords: 'cli bash command', href: appUrl('terminal'), tint: 't4' },
+		{ id: 'cosmo', label: 'Cosmo', hint: 'Files, share links, clipboard', keywords: 'drive cloud folders storage upload sync', href: '/cosmo', tint: 't2' },
+		{ id: 'notes', label: 'Notes', hint: 'Class notes to read and search', keywords: 'markdown latex study lectures obsidian vault', href: '/notes', tint: 't5' },
+		{ id: 'studio', label: 'Studio', hint: 'Convert, trim, transcribe', keywords: 'media ffmpeg pdf audio video ocr transcribe', href: '/studio', tint: 't1' },
+		{ id: 'courses', label: 'Courses', hint: 'UMich degree planner', keywords: 'degree audit flowchart roadmap minors eecs schedule', href: '/courses', tint: 't4' },
+		{ id: 'tex', label: 'TeX', hint: 'LaTeX editor and PDFs', keywords: 'compile katex math paper overleaf', href: '/tex', tint: 't3' },
+		{ id: 'magic', label: 'Magic', hint: 'Commander with friends', keywords: 'mtg edh arena deck game multiplayer', href: '/magic', tint: 't1' },
+		{ id: 'terminal', label: 'Terminal', hint: 'The site as a shell', keywords: 'cli bash command', href: '/terminal', tint: 't4' },
 		{ id: 'keys', label: 'Links and keys', hint: 'What you share, and API keys', keywords: 'token access permissions', href: '/cosmo/#shared', tint: 't5' },
-		{ id: 'home', label: 'Home', hint: 'About Ryan', keywords: 'main index portfolio peckham about', href: appUrl('home'), tint: 't2' }
+		{ id: 'home', label: 'Home', hint: 'About Ryan', keywords: 'main index portfolio peckham about', href: '/', tint: 't2' }
 	];
-	const RESUME: Tool = { id: 'resume', label: 'Résumé', hint: 'View or download the PDF', keywords: 'resume cv', href: appUrl('home', '/resume'), tint: 't3' };
+	const RESUME: Tool = { id: 'resume', label: 'Résumé', hint: 'View or download the PDF', keywords: 'resume cv', href: '/resume', tint: 't3' };
 	const STATUS: Tool = { id: 'status', label: 'Status', hint: "The rig's health and alerts", keywords: 'gpu disk services temperature notifications', href: '/status', tint: 't3' };
 
 	let query = $state('');
@@ -143,7 +142,7 @@
 				hint: 'Folder in Cosmo',
 				icon: 'cosmo',
 				group: 'In Cosmo',
-				href: `${appUrl('cosmo', '/')}?folder=${encodeURIComponent(f.id)}`
+				href: `/cosmo/?folder=${encodeURIComponent(f.id)}`
 			}));
 			const files = (data.files || []).slice(0, 6).map<Result>((f) => ({
 				id: `file:${f.id}`,
@@ -152,7 +151,7 @@
 				hint: oneLine(f.match_snippet || f.description || '') || 'File in Cosmo',
 				icon: 'file',
 				group: 'In Cosmo',
-				href: `${appUrl('cosmo', '/')}?folder=${encodeURIComponent(f.folder_id || '')}&file=${encodeURIComponent(f.id)}`
+				href: `/cosmo/?folder=${encodeURIComponent(f.folder_id || '')}&file=${encodeURIComponent(f.id)}`
 			}));
 			return [...folders, ...files];
 		} catch {
@@ -172,7 +171,7 @@
 				hint: oneLine(h.snippet),
 				icon: 'notes',
 				group: 'In Notes',
-				href: `${appUrl('notes', '/')}?note=${encodeURIComponent(h.path)}`
+				href: `/notes/?note=${encodeURIComponent(h.path)}`
 			}));
 		} catch {
 			return [];

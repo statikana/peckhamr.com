@@ -242,27 +242,14 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		});
 	});
 
-	it('refuses Magic dev_login outside localhost so nobody can mint an owner session', async () => {
+	it('has no login that takes your word for who you are, not even on localhost', async () => {
 		const { POST } = await import('../../../routes/magic/api/auth/+server.ts');
-		const devLogin = (origin: string) => {
+		for (const origin of ['https://peckhamr.com', 'http://localhost:5173']) {
 			const url = new URL(`${origin}/magic/api/auth`);
-			const request = new Request(url, {
-				method: 'POST',
-				body: JSON.stringify({
-					action: 'dev_login',
-					provider: 'google',
-					providerId: 'google-dev-test-1',
-					email: 'owner@example.com'
-				})
-			});
-			return (POST as unknown as (e: unknown) => Promise<Response>)({ request, url });
-		};
-
-		const prod = await devLogin('https://peckhamr.com');
-		assert.equal(prod.status, 403);
-		assert.equal(prod.headers.get('set-cookie'), null);
-
-		const local = await devLogin('http://localhost:5173');
-		assert.equal(local.status, 200);
+			const request = new Request(url, { method: 'POST', body: JSON.stringify({ action: 'dev_login', provider: 'google', providerId: 'google-dev-test-1', email: 'owner@example.com' }) });
+			const res = await (POST as unknown as (e: unknown) => Promise<Response>)({ request, url });
+			assert.equal(res.status, 400);
+			assert.equal(res.headers.get('set-cookie'), null);
+		}
 	});
 });
