@@ -53,10 +53,29 @@ export interface StatusReport {
 	databases: Array<{ name: string; bytes: number }>;
 	/** Problems the owner has been told about, or would be with a device signed up. */
 	alerts: OpenProblem[];
+	/** API tokens and Cosmo links nobody has used for UNUSED_MS: candidates to revoke (Cosmo, Account). */
+	unusedKeys: Array<{ kind: 'token' | 'link'; name: string; last_used_at: number; created_at: number }>;
 	site: { version: string; started_at: number; node: string };
 }
 
 const RUNNER_ONLINE_MS = 60_000;
+export const UNUSED_MS = 30 * 24 * 3600 * 1000;
+
+/** Keys nobody has used for a month (or ever, a month after they were made). Expired links don't count. */
+export async function readUnusedKeys(db: Database, now: number): Promise<StatusReport['unusedKeys']> {
+	const before = now - UNUSED_MS;
+	const [tokens, links] = await Promise.all([
+		db
+			.prepare('SELECT name, last_used_at, created_at FROM api_tokens WHERE MAX(last_used_at, created_at) < ? ORDER BY created_at')
+			.bind(before)
+			.all<{ name: string; last_used_at: number; created_at: number }>(),
+		db
+			.prepare('SELECT label AS name, last_used_at, created_at FROM drive_keys WHERE MAX(last_used_at, created_at) < ? AND (expires_at = 0 OR expires_at > ?) ORDER BY created_at')
+			.bind(before, now)
+			.all<{ name: string; last_used_at: number; created_at: number }>()
+	]);
+	return [...tokens.results.map((r) => ({ kind: 'token' as const, ...r })), ...links.results.map((r) => ({ kind: 'link' as const, ...r, name: r.name || 'A link without a name' }))];
+}
 const RIG_STALE_MS = 2 * 60_000;
 
 export async function readRig(now: number): Promise<StatusReport['rig']> {
@@ -150,14 +169,15 @@ async function readDatabases(): Promise<StatusReport['databases']> {
 
 export async function getStatus(now = Date.now()): Promise<StatusReport> {
 	const db = services().site;
-	const [rig, ollama, runner, jobs, maintenance, databases, alerts] = await Promise.all([
+	const [rig, ollama, runner, jobs, maintenance, databases, alerts, unusedKeys] = await Promise.all([
 		readRig(now),
 		readOllama(),
 		readRunner(db, now),
 		readJobs(db, now),
 		readMaintenance(),
 		readDatabases(),
-		readAlerts(db).catch(() => [])
+		readAlerts(db).catch(() => []),
+		readUnusedKeys(db, now).catch(() => [])
 	]);
 	return {
 		now,
@@ -168,6 +188,7 @@ export async function getStatus(now = Date.now()): Promise<StatusReport> {
 		maintenance,
 		databases,
 		alerts,
+		unusedKeys,
 		site: {
 			version: process.env.PECKHAMR_VERSION || 'dev',
 			started_at: Math.round(now - process.uptime() * 1000),

@@ -22,7 +22,7 @@ export const trailingSlash = 'ignore';
 const PUBLIC_GET = new Map(Object.entries({ device_status: jobs.deviceStatus, studio_job: jobs.studioJob, studio_download: jobs.studioDownload }));
 
 const GET_ACTIONS = new Map<string, Action>(
-	Object.entries({ list, download: files.download, locate: files.locate, zip: files.zip, unindexed: files.unindexed, keys: links.keys, clipboard: devices.clipboard })
+	Object.entries({ list, download: files.download, locate: files.locate, zip: files.zip, unindexed: files.unindexed, keys: links.keys, clipboard: devices.clipboard, push_devices: devices.pushDevices })
 );
 
 /** These rename, move or remove things: nothing else may touch the folder meanwhile. */
@@ -52,7 +52,8 @@ const POST_ACTIONS = new Map<string, Action>(
 		clipboard: devices.setClipboard,
 		push_status: devices.pushStatus,
 		push_subscribe: devices.pushSubscribe,
-		push_unsubscribe: devices.pushUnsubscribe
+		push_unsubscribe: devices.pushUnsubscribe,
+		push_remove: devices.pushRemove
 	})
 );
 

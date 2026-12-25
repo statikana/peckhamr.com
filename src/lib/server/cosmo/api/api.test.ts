@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { addOwnerToken } from '../../auth/testToken.ts';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { CosmoStore, CosmoTree } from '../tree.ts';
 import { replaceServices } from '../../platform/services.ts';
 import { openSqlite } from '../../platform/sqlite.ts';
 
-const KEY = 'owner_key_for_tests';
+const KEY = 'pk_owner_key_for_tests';
 const auth = { 'X-Auth-Key': KEY };
 
 async function cosmo(t: { after(fn: () => void): void }) {
@@ -22,7 +23,8 @@ async function cosmo(t: { after(fn: () => void): void }) {
 	const files = new CosmoStore(join(dir, 'files'), root);
 	const tree = new CosmoTree(root, drive, files, OWNER_USER_ID);
 	await ensureOwnerSeed(users);
-	replaceServices({ site, notes, files, cosmo: tree, env: { NOTES_SYNC_KEY: KEY } });
+	replaceServices({ site, notes, files, cosmo: tree });
+	await addOwnerToken(site, KEY);
 	t.after(() => {
 		for (const db of [site, notes]) db.close();
 		rmSync(dir, { recursive: true });

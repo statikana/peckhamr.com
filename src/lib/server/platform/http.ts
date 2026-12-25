@@ -29,7 +29,11 @@ export function isHttpsRequest(request: Request): boolean {
 	return (request.headers.get('x-forwarded-proto') || '').toLowerCase() === 'https';
 }
 
-export function buildSessionCookies(token: string, request: Request, maxAgeSec = 90 * 24 * 3600): string[] {
+/**
+ * The cookies outlive any sign-in (400 days, the most browsers keep one): whether a sign-in is still
+ * good is the server's call (it ends after a month unused, see SESSION_TTL_MS in auth.ts).
+ */
+export function buildSessionCookies(token: string, request: Request, maxAgeSec = 400 * 24 * 3600): string[] {
 	const secure = isHttpsRequest(request) ? '; Secure' : '';
 	const enc = encodeURIComponent(token);
 	return [

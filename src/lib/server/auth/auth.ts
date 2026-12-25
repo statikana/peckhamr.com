@@ -4,8 +4,12 @@ import { env, services } from '../platform/services.ts';
 import { OWNER_USER_ID } from './owner.ts';
 
 export { OWNER_USER_ID };
-export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days sliding
-const SESSION_RENEW_THRESHOLD_MS = 60 * 24 * 60 * 60 * 1000; // renew if <60d left
+/** A sign-in ends after this long unused; every use starts the count again. */
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Magic's guests: a week unused (nightly maintenance then removes the guest too). */
+export const GUEST_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** How often a sign-in in use writes down that it was seen (and starts its count again). */
+const SEEN_EVERY_MS = 10 * 60 * 1000;
 const PAIR_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 export interface AuthUser {
@@ -23,7 +27,7 @@ export interface AuthUser {
 export interface AuthContext {
 	user: AuthUser;
 	isOwner: boolean;
-	authMethod: 'session' | 'api_token' | 'master_key';
+	authMethod: 'session' | 'api_token';
 	sessionToken?: string;
 }
 
@@ -248,19 +252,9 @@ export async function resolveAuth(
 	request: Request
 ): Promise<AuthContext | null> {
 	const db = services().site;
-	const masterKey = env('NOTES_SYNC_KEY').trim();
 	const headerKey = extractBearerOrHeaderKey(request);
-
-	// 1. Master sync / daemon key (NOTES_SYNC_KEY)
-	if (headerKey && masterKey && timingSafeEqualStr(headerKey, masterKey)) {
-		const owner = await getOwnerUser(db);
-		return {
-			user: owner,
-			isOwner: true,
-			authMethod: 'master_key'
-		};
-	}
-
+	// (A master key, NOTES_SYNC_KEY, also signed in as the owner until 2026-12-25. Every way in is
+	// now a row someone can see and revoke: an API token or a sign-in.)
 	if (!db) return null;
 	await ensureOwnerSeed(db);
 	const now = Date.now();
@@ -296,7 +290,7 @@ export async function resolveAuth(
 
 	const row = await db
 		.prepare(
-			`SELECT s.token AS sess_token, s.expires_at, u.*
+			`SELECT s.token AS sess_token, s.expires_at, s.last_seen_at AS sess_seen, u.*
 			 FROM sessions s
 			 JOIN users u ON u.id = s.user_id
 			 WHERE s.token = ? AND s.expires_at > ?`
@@ -306,11 +300,11 @@ export async function resolveAuth(
 
 	if (!row) return null;
 
-	const expiresAt = Number(row.expires_at || 0);
-	// Sliding renewal for active devices
-	if (expiresAt - now < SESSION_RENEW_THRESHOLD_MS) {
+	// Seen now: the sign-in lasts another SESSION_TTL_MS from here (a week for guests), and the
+	// list of sign-ins can tell the ones in use from the forgotten ones.
+	if (now - Number(row.sess_seen || 0) >= SEEN_EVERY_MS) {
 		db.prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token = ?')
-			.bind(now, now + SESSION_TTL_MS, sessionToken)
+			.bind(now, now + (row.role === 'guest' ? GUEST_SESSION_TTL_MS : SESSION_TTL_MS), sessionToken)
 			.run()
 			.catch(() => {});
 	}
@@ -355,12 +349,13 @@ export async function createSession(
 	deviceLabel = '',
 	userAgent = '',
 	/** `provider:id` for a Google or GitHub sign-in; '' for everything else. */
-	signedInWith = ''
+	signedInWith = '',
+	ttl = SESSION_TTL_MS
 ): Promise<{ token: string; expiresAt: number }> {
 	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const token = `pks_${randomHex(24)}`;
-	const expiresAt = now + SESSION_TTL_MS;
+	const expiresAt = now + ttl;
 	const label = (deviceLabel || inferDeviceLabel(userAgent)).slice(0, 64);
 
 	await db
@@ -486,7 +481,7 @@ export async function upsertOAuthIdentity(
 
 /**
  * When this session signed in with one of the owner's built-in Google or GitHub accounts, or 0 if
- * it began another way (pairing code, sync key) or with an account linked later: anyone holding an
+ * it began another way (pairing code, API token) or with an account linked later: anyone holding an
  * old session could start one of those.
  */
 export async function ownerSignInTime(db: Database | undefined, sessionToken: string | undefined): Promise<number> {
@@ -519,7 +514,7 @@ export async function createGuestUserAndSession(
 		.bind(id, cleanName, now, now)
 		.run();
 
-	const { token, expiresAt } = await createSession(db, id, 'Guest Session', userAgent);
+	const { token, expiresAt } = await createSession(db, id, 'Guest Session', userAgent, '', GUEST_SESSION_TTL_MS);
 	return {
 		user: {
 			id,

@@ -55,6 +55,8 @@ export interface KeyRow {
 	download_count: number;
 	created_at: number;
 	updated_at: number;
+	/** When it was last used to open, add or run something; 0 never. */
+	last_used_at: number;
 }
 
 export interface PendingRow {
@@ -375,6 +377,10 @@ export async function getKey(db: Database, token: string): Promise<KeyRow> {
 	if (!/^[0-9a-f]{16,64}$/.test(token)) throw new KeyError('Link not found', 404);
 	const key = await db.prepare('SELECT * FROM drive_keys WHERE token = ?').bind(token).first<KeyRow>();
 	if (!key) throw new KeyError('Link not found', 404);
+	const now = Date.now();
+	if (now - (key.last_used_at || 0) > 10 * 60_000) {
+		db.prepare('UPDATE drive_keys SET last_used_at = ? WHERE token = ?').bind(now, token).run().catch(() => {});
+	}
 	return key;
 }
 

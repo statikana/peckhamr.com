@@ -24,6 +24,32 @@
 		last_used_at: number;
 	}
 
+	interface LinkRow {
+		token: string;
+		label: string;
+		target_name: string;
+		can_view: string;
+		can_add: number;
+		can_edit: string;
+		can_delete: string;
+		can_convert: number;
+		can_tex: number;
+		created_at: number;
+		last_used_at: number;
+		expires_at: number;
+		status: string;
+	}
+	interface PushDevice {
+		id: string;
+		label: string;
+		created_at: number;
+		last_sent_at: number;
+	}
+
+	/** Nobody has used it for this long (or ever, this long after it was made): it's flagged. */
+	const UNUSED_MS = 30 * 24 * 3600 * 1000;
+	const unused = (lastUsed: number, created: number) => Date.now() - Math.max(lastUsed || 0, created || 0) > UNUSED_MS;
+
 	interface Props {
 		open: boolean;
 		initialTab?: 'pair' | 'accounts' | 'devices';
@@ -45,6 +71,8 @@
 	let identities = $state<IdentityRow[]>([]);
 	let sessions = $state<SessionRow[]>([]);
 	let apiTokens = $state<TokenRow[]>([]);
+	let links = $state<LinkRow[]>([]);
+	let pushDevices = $state<PushDevice[]>([]);
 	let msg = $state('');
 	let err = $state('');
 
@@ -70,6 +98,12 @@
 				sessions = data.sessions || [];
 				apiTokens = data.apiTokens || [];
 			}
+			const [k, d] = await Promise.all([
+				fetch('/cosmo/api?action=keys', { cache: 'no-store' }).then((r) => r.json()) as Promise<{ ok?: boolean; keys?: LinkRow[] }>,
+				fetch('/cosmo/api?action=push_devices', { cache: 'no-store' }).then((r) => r.json()) as Promise<{ ok?: boolean; devices?: PushDevice[] }>
+			]);
+			links = k.ok ? k.keys || [] : [];
+			pushDevices = d.ok ? d.devices || [] : [];
 		} catch (e: any) {
 			err = e?.message || 'Failed to load account info';
 		} finally {
@@ -107,7 +141,7 @@
 			return;
 		}
 		pairInput = '';
-		msg = `Approved ${data.device_label || 'device'}! It is now signed in for 90 days.`;
+		msg = `Approved ${data.device_label || 'device'}. It stays signed in until it goes a month unused.`;
 		await loadAccountData();
 	}
 
@@ -194,6 +228,34 @@
 		if (data.ok) apiTokens = data.apiTokens || [];
 	}
 
+	async function cosmoPost(body: Record<string, unknown>): Promise<boolean> {
+		const res = await fetch('/cosmo/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+		const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+		if (!data.ok) err = data.error || 'That didn’t work';
+		return !!data.ok;
+	}
+
+	async function revokeLink(l: LinkRow) {
+		if (await cosmoPost({ action: 'revoke_key', token: l.token })) links = links.filter((x) => x.token !== l.token);
+	}
+
+	async function removePushDevice(d: PushDevice) {
+		if (await cosmoPost({ action: 'push_remove', id: d.id })) pushDevices = pushDevices.filter((x) => x.id !== d.id);
+	}
+
+	/** What a link can do, in a few words. */
+	function linkCan(l: LinkRow): string {
+		const can = [
+			l.can_view !== 'none' && 'view',
+			l.can_add && 'add files',
+			l.can_edit !== 'none' && 'change',
+			l.can_delete !== 'none' && 'delete',
+			l.can_convert && 'convert',
+			l.can_tex && 'build TeX'
+		].filter(Boolean);
+		return `${can.join(', ') || 'nothing'} in ${l.target_name || 'a deleted folder'}`;
+	}
+
 	async function signOut() {
 		await fetch('/api/auth', {
 			method: 'POST',
@@ -216,7 +278,7 @@
 	<div class="backdrop" onclick={onClose}>
 		<div class="modal" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" tabindex="-1">
 			<div class="mhead">
-				<h2>Accounts & Devices</h2>
+				<h2>Account and access</h2>
 				<button type="button" class="xbtn" onclick={onClose}>×</button>
 			</div>
 
@@ -225,10 +287,10 @@
 					Pair Device
 				</button>
 				<button type="button" class:active={tab === 'accounts'} onclick={() => (tab = 'accounts')}>
-					Linked Google Accounts
+					Linked accounts
 				</button>
 				<button type="button" class:active={tab === 'devices'} onclick={() => (tab = 'devices')}>
-					Sessions & Tokens
+					Access
 				</button>
 			</div>
 
@@ -301,7 +363,8 @@
 						{/if}
 					</div>
 				{:else}
-					<h3>Active Signed-In Devices</h3>
+					<p class="desc">Everything that can get into your account or your files. Sign-ins end after a month unused; anything else nobody has used for a month is marked.</p>
+					<h3>Signed-in devices</h3>
 					<div class="list">
 						{#each sessions as s}
 							<div class="item">
@@ -319,7 +382,7 @@
 						{/each}
 					</div>
 
-					<h3 style="margin-top: 1rem;">Device API Tokens (CLI / Shortcuts)</h3>
+					<h3 style="margin-top: 1rem;">API tokens (scripts, the cosmo command)</h3>
 					<div class="row">
 						<input
 							type="text"
@@ -343,11 +406,43 @@
 									<strong>{t.name}</strong>
 									<code class="muted">{t.prefix}…</code>
 									<span class="muted">{t.scopes === 'runner' ? 'only runs jobs, ' : ''}used {fmtDate(t.last_used_at)}</span>
+									{#if unused(t.last_used_at, t.created_at)}<span class="pill warn">unused for a month</span>{/if}
 								</div>
 								<button type="button" class="btn-danger-sm" onclick={() => deleteApiToken(t.id)}>
 									Revoke
 								</button>
 							</div>
+						{/each}
+					</div>
+
+					<h3 style="margin-top: 1rem;">Links</h3>
+					<div class="list">
+						{#each links as l (l.token)}
+							<div class="item">
+								<div class="item-main">
+									<strong>{l.label || 'A link'}</strong>
+									<span class="muted">{linkCan(l)}; used {fmtDate(l.last_used_at)}{l.expires_at ? `; ends ${fmtDate(l.expires_at)}` : ''}</span>
+									{#if l.status === 'expired'}<span class="pill">ended</span>{:else if unused(l.last_used_at, l.created_at)}<span class="pill warn">unused for a month</span>{/if}
+								</div>
+								<button type="button" class="btn-danger-sm" onclick={() => revokeLink(l)}>Revoke</button>
+							</div>
+						{:else}
+							<div class="empty">No links. Make one from a file or folder's menu.</div>
+						{/each}
+					</div>
+
+					<h3 style="margin-top: 1rem;">Devices that get notifications</h3>
+					<div class="list">
+						{#each pushDevices as d (d.id)}
+							<div class="item">
+								<div class="item-main">
+									<strong>{d.label}</strong>
+									<span class="muted">since {fmtDate(d.created_at)}; last notified {fmtDate(d.last_sent_at)}</span>
+								</div>
+								<button type="button" class="btn-danger-sm" onclick={() => removePushDevice(d)}>Remove</button>
+							</div>
+						{:else}
+							<div class="empty">None. Turn them on from Status or Links and keys.</div>
 						{/each}
 					</div>
 				{/if}
@@ -556,6 +651,10 @@
 	.pill.ok {
 		color: var(--mp-green);
 		border-color: color-mix(in srgb, var(--mp-green) 50%, transparent);
+	}
+	.pill.warn {
+		color: var(--mp-yellow);
+		border-color: color-mix(in srgb, var(--mp-yellow) 50%, transparent);
 	}
 	.muted {
 		color: var(--mp-text-faint);

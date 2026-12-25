@@ -131,14 +131,12 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 		assert.equal(replay.status, 'expired');
 	});
 
-	it('authenticates owner via personal pk_ API tokens and master NOTES_SYNC_KEY', async () => {
-		// Master sync key
+	it('authenticates the owner by API token, and no longer by a master key', async () => {
+		// The old master key (NOTES_SYNC_KEY) is nobody now, even while it's still set.
 		const masterReq = new Request('https://peckhamr.com/notes/api', {
 			headers: { 'X-Notes-Sync-Key': 'test_master_sync_key_123456' }
 		});
-		const masterAuth = await resolveAuth(masterReq);
-		assert.equal(masterAuth?.isOwner, true);
-		assert.equal(masterAuth?.authMethod, 'master_key');
+		assert.equal(await resolveAuth(masterReq), null);
 
 		// Personal API token
 		const tok = await createApiToken(db, OWNER_USER_ID, 'iPhone Shortcut');

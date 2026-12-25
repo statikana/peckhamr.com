@@ -165,7 +165,7 @@ ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr /srv/cosmo; systemctl
 | Coming from | Needs |
 |---|---|
 | Tailscale: `/cosmo/` on `RIG_TAILNET_URL` (set in `files.nix`) | A signed-in session. Google and GitHub can't send you back to that address, so pair each device once |
-| peckhamr.com, outside access on | A sign-in from the last 12 hours, with one of the two accounts built into `auth.ts`. Pairing codes, the sync key and accounts linked later don't count |
+| peckhamr.com, outside access on | A sign-in from the last 12 hours, with one of the two accounts built into `auth.ts`. Pairing codes, API tokens and accounts linked later don't count |
 | peckhamr.com, outside access off | Not possible |
 
 Outside access can only be turned on over Tailscale, and it turns itself off after 12 hours. API tokens never work here.
@@ -206,7 +206,7 @@ Never in the repo, including examples.
 
 | Secret | Lives in |
 |---|---|
-| The site's: OAuth clients, `NOTES_SYNC_KEY`, `RIG_RUNNER_SECRET`, `ORIGIN_SECRET` | sops: `peckhamr-env` in `~/nixos/secrets/rig.yaml` |
+| The site's: OAuth clients, `RIG_RUNNER_SECRET`, `ORIGIN_SECRET` | sops: `peckhamr-env` in `~/nixos/secrets/rig.yaml` |
 | The runner's token and signing secret (same value as `RIG_RUNNER_SECRET`) | sops: `~/nixos/secrets/secrets.yaml`. The token has the scope `runner`: it can only claim jobs, read the file of one that's running, and hand in results ([`runner/api.ts`](../src/lib/server/runner/api.ts)). Make a new one with `create_token` and `"scopes": "runner"` on `/api/auth` |
 | The edge Worker's `ORIGIN_SECRET` (same value as the site's) | `wrangler secret` |
 

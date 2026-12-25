@@ -186,6 +186,23 @@ test('expired auth rows are removed, live ones kept', async () => {
 	assert.deepEqual(left.results, [{ token: 'live' }]);
 });
 
+test('a guest goes once its last sign-in has, and no one else does', async () => {
+	const db = openSqlite(':memory:');
+	applyMigrations(db, 'auth');
+	const now = 30 * DAY_MS;
+	const user = (id: string, role: string, seen: number) =>
+		db.prepare('INSERT INTO users (id, role, username, created_at, last_login_at) VALUES (?, ?, ?, 1, ?)').bind(id, role, id, seen).run();
+	await user('old_guest', 'guest', now - 8 * DAY_MS);
+	await user('playing_guest', 'guest', now - 8 * DAY_MS);
+	await user('new_guest', 'guest', now - DAY_MS);
+	await user('friend', 'user', now - 20 * DAY_MS);
+	await db.prepare("INSERT INTO sessions (token, user_id, created_at, last_seen_at, expires_at) VALUES ('t', 'playing_guest', 1, 1, ?)").bind(now + DAY_MS).run();
+	const res = await cleanupAuth(db, now);
+	assert.equal(res.guests, 1);
+	const left = await db.prepare('SELECT id FROM users ORDER BY id').all<{ id: string }>();
+	assert.deepEqual(left.results.map((r) => r.id), ['friend', 'new_guest', 'playing_guest']);
+});
+
 test('runMaintenance runs every step and records the outcome', async () => {
 	const { bucket, objects, aborted } = fakeStore();
 	const drive = driveDb();

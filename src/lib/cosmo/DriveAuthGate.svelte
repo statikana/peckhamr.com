@@ -235,14 +235,14 @@
 		{:else}
 			<div class="key-box">
 				<p class="pair-inst">
-					Paste your <code>NOTES_SYNC_KEY</code> or a personal <code>pk_…</code> device token to
-					authenticate this browser for 90 days.
+					Paste one of your API tokens (<code>pk_…</code>, from Account, Access on a signed-in
+					device) to sign this browser in. It stays signed in until it goes a month unused.
 				</p>
 				<div class="key-row">
 					<input
 						type="password"
 						class="text-input"
-						placeholder="nsk_... or pk_..."
+						placeholder="pk_..."
 						bind:value={keyInput}
 						onkeydown={(e) => e.key === 'Enter' && unlockWithKey()}
 					/>

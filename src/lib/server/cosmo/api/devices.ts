@@ -1,6 +1,7 @@
 /** Between the owner's devices: the shared clipboard, and notifications on the phone. */
 import { readClipboard, waitForClipboard, writeClipboard } from '../clipboard.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../platform/webPush.ts';
+import { sha256Hex } from '../../platform/crypto.ts';
 import { no, ok, type Action } from './call.ts';
 
 /** With &since=<updated_at> the answer waits for news, up to 50 s. */
@@ -33,6 +34,28 @@ export const pushSubscribe: Action = async ({ db, ownerId, now, body }) => {
 		tag: 'push-test'
 	});
 	return ok({ ...sent });
+};
+
+/** The devices that get notifications, for the Access list. `id`: a hash of the endpoint, to remove one. */
+export const pushDevices: Action = async ({ db, ownerId }) => {
+	const { results } = await db
+		.prepare('SELECT endpoint, device_label, created_at, last_sent_at FROM push_subscriptions WHERE owner_id = ? ORDER BY created_at')
+		.bind(ownerId)
+		.all<{ endpoint: string; device_label: string; created_at: number; last_sent_at: number }>();
+	return ok({
+		devices: await Promise.all(results.map(async (r) => ({ id: (await sha256Hex(r.endpoint)).slice(0, 16), label: r.device_label || 'A browser', created_at: r.created_at, last_sent_at: r.last_sent_at })))
+	});
+};
+
+export const pushRemove: Action = async ({ db, ownerId, body }) => {
+	const { results } = await db.prepare('SELECT endpoint FROM push_subscriptions WHERE owner_id = ?').bind(ownerId).all<{ endpoint: string }>();
+	for (const r of results) {
+		if ((await sha256Hex(r.endpoint)).slice(0, 16) === String(body.id || '')) {
+			await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND owner_id = ?').bind(r.endpoint, ownerId).run();
+			return ok();
+		}
+	}
+	return no('That device isn’t in the list', 404);
 };
 
 export const pushUnsubscribe: Action = async ({ db, ownerId, body }) => {

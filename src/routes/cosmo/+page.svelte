@@ -45,7 +45,7 @@
 	let isOwner = $state(false);
 	let user = $state<{ username: string; email: string } | null>(null);
 	let oauth = $state({ google: true, github: true });
-	let accounts = $state<'' | 'pair' | 'accounts'>('');
+	let accounts = $state<'' | 'pair' | 'accounts' | 'devices'>('');
 	let pairCode = $state('');
 
 	async function checkAuth() {
@@ -451,6 +451,8 @@
 		}
 		const q = page.url.searchParams;
 		pairCode = (q.get('pair') ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+		// /cosmo?access (from /status): the list of everything that can get in.
+		if (q.has('access')) accounts = 'devices';
 		// Older addresses: ?folder=, ?file= (Ctrl+K, notifications) and ?rig.
 		if (!location.hash || location.hash === '#') {
 			const old: Place | null = q.get('file') ? { at: 'file', id: q.get('file')! } : q.get('folder') ? { at: 'drive', folder: q.get('folder')! } : q.has('rig') ? { at: 'rig', path: '' } : null;

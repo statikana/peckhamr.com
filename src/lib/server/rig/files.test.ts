@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { addOwnerToken } from '../auth/testToken.ts';
 import { test } from 'node:test';
 import { createSession, OWNER_USER_ID, upsertOAuthIdentity } from '../auth/auth.ts';
 import { sha256Hex } from '../platform/crypto.ts';
@@ -6,11 +7,12 @@ import { fileHeaders, OUTSIDE_MS, rigAccess, setOutsideAccess } from './files.ts
 import { replaceServices } from '../platform/services.ts';
 import { applyMigrations, openSqlite } from '../platform/sqlite.ts';
 
-const KEY = 'nsk_test';
+const KEY = 'pk_owner_test';
 async function setup() {
 	const db = openSqlite(':memory:');
 	applyMigrations(db, 'auth');
-	replaceServices({ site: db, env: { NOTES_SYNC_KEY: KEY } });
+	replaceServices({ site: db });
+	await addOwnerToken(db, KEY);
 	const oauth = (providerId: string, email = '') =>
 		upsertOAuthIdentity(db, { provider: 'github', providerId, email, username: 'x', avatarUrl: '' }).then((r) => r.token);
 	const req = (via: string, token = '', header = 'cookie') =>
@@ -30,15 +32,15 @@ test('who gets to the rig', async () => {
 	const paired = (await createSession(db, OWNER_USER_ID, 'Phone', 'Device Pair')).token;
 	const stranger = await oauth('999');
 
-	// Over Tailscale: any owner session, or the owner key. Being on the tailnet isn't enough by itself.
+	// Over Tailscale: any owner session. Not an API token, and being on the tailnet isn't enough by itself.
 	assert.equal(await ok(req('tailnet', paired)), true);
-	assert.equal(await ok(req('tailnet', KEY, 'x-auth-key')), true);
+	assert.equal(await needs(req('tailnet', KEY, 'x-auth-key')), 'owner');
 	assert.equal(await needs(req('tailnet')), 'sign-in');
 	assert.equal(await needs(req('tailnet', stranger)), 'owner');
 
 	// Outside with the switch off, and straight to the port: nobody.
 	assert.equal(await needs(req('edge', fresh)), 'tailscale');
-	assert.equal(await needs(req('edge', KEY, 'x-auth-key')), 'tailscale');
+	assert.equal(await needs(req('edge', KEY, 'x-auth-key')), 'owner');
 	assert.equal(await needs(req('', fresh)), 'tailscale');
 
 	// The switch only turns on over Tailscale.
@@ -46,10 +48,10 @@ test('who gets to the rig', async () => {
 	assert.equal((await setOutsideAccess(req('tailnet'), true, now)).status, 401);
 	assert.equal((await setOutsideAccess(req('tailnet', paired), true, now)).status, 200);
 
-	// Now a fresh sign-in gets in; a pairing code or the key doesn't, nor an account linked later.
+	// Now a fresh sign-in gets in; a pairing code or a token doesn't, nor an account linked later.
 	assert.equal(await ok(req('edge', fresh)), true);
 	assert.equal(await needs(req('edge', paired)), 'fresh-sign-in');
-	assert.equal(await needs(req('edge', KEY, 'x-auth-key')), 'fresh-sign-in');
+	assert.equal(await needs(req('edge', KEY, 'x-auth-key')), 'owner');
 	await db.prepare("INSERT INTO user_identities (provider, provider_id, email, user_id, display_name, avatar_url, linked_at) VALUES ('github', '666', 'evil@x.y', ?, '', '', 1)").bind(OWNER_USER_ID).run();
 	assert.equal(await needs(req('edge', await oauth('666'))), 'fresh-sign-in');
 	assert.equal(await needs(req('edge', stranger)), 'owner');

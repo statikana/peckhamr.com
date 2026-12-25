@@ -76,6 +76,14 @@
 			<section class="card warn"><strong>{a.title}</strong><br />{a.body} <span class="muted">Since {ago(a.since, st.now)}.</span></section>
 		{/each}
 
+		{#if st.unusedKeys?.length}
+			<section class="card warn">
+				<strong>{st.unusedKeys.length === 1 ? 'A key nobody has used for a month' : `${st.unusedKeys.length} keys nobody has used for a month`}</strong><br />
+				{st.unusedKeys.map((k) => `${k.kind === 'token' ? 'API token' : 'Link'} “${k.name}” (${k.last_used_at ? `last used ${ago(k.last_used_at, st.now)} ago` : 'never used'})`).join(', ')}.
+				Revoke what isn't needed in <a href="/cosmo?access">Cosmo, Account, Access</a>.
+			</section>
+		{/if}
+
 		<div>
 			<PushToggle toast={(m) => (note = m)} />
 			{#if note}<p class="muted small" role="status">{note}</p>{/if}

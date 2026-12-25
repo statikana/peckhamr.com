@@ -21,7 +21,6 @@ import {
 	revokeSessionByHash,
 	startDevicePair
 } from '../../../lib/server/auth/auth.ts';
-import { timingSafeEqualStr } from '../../../lib/server/platform/crypto.ts';
 import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, inferDeviceLabel, jsonResponse } from '../../../lib/server/platform/http.ts';
 import { env, services } from '../../../lib/server/platform/services.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../lib/server/auth/oauth.ts';
@@ -141,22 +140,16 @@ export const POST: RequestHandler = async ({ request, url }) => {
 		return jsonResponse({ ok: true, device_label: res.deviceLabel });
 	}
 
-	// 4. Unlock browser session directly using master NOTES_SYNC_KEY or a personal pk_ API token
+	// 4. Sign this browser in with one of the owner's API tokens (pk_...)
 	if (action === 'unlock_key') {
 		const candidate = String(body.key || '').trim();
-		const masterKey = env('NOTES_SYNC_KEY').trim();
 		let matchedUserId = '';
-
-		if (candidate && masterKey && timingSafeEqualStr(candidate, masterKey)) {
-			const ownerCheck = await resolveAuth(new Request(request.url, { headers: { 'X-Auth-Key': candidate } }));
-			matchedUserId = ownerCheck?.user.id || '';
-		} else if (candidate.startsWith('pk_')) {
+		if (candidate.startsWith('pk_')) {
 			const tokenCheck = await resolveAuth(new Request(request.url, { headers: { 'X-Auth-Key': candidate } }));
 			if (tokenCheck?.isOwner) matchedUserId = tokenCheck.user.id;
 		}
-
 		if (!matchedUserId) {
-			return jsonResponse({ ok: false, error: 'Invalid sync key or device token.' }, 403);
+			return jsonResponse({ ok: false, error: 'That isn’t one of your API tokens.' }, 403);
 		}
 
 		const deviceLabel = String(body.device_label || '').trim() || inferDeviceLabel(ua);

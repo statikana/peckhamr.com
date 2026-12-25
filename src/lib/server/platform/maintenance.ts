@@ -254,13 +254,18 @@ export async function purgeTrash(db: Database, bucket: MaintenanceStore, now: nu
 // ---- Expired auth rows ----
 
 export async function cleanupAuth(db: Database, now: number): Promise<Record<string, number>> {
-	const [sessions, pairs, grants] = await db.batch([
+	const [sessions, guests, pairs, grants] = await db.batch([
 		db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+		// Magic's guests go with their last sign-in (a week unused): nobody can be them again.
+		db
+			.prepare(`DELETE FROM users WHERE role = 'guest' AND last_login_at < ? AND id NOT IN (SELECT user_id FROM sessions)`)
+			.bind(now - 7 * DAY_MS),
 		db.prepare('DELETE FROM device_pair_codes WHERE expires_at < ?').bind(now - DAY_MS),
 		db.prepare('DELETE FROM metrics_grants WHERE expires_at < ?').bind(now)
 	]);
 	return {
 		sessions: sessions.meta.changes ?? 0,
+		guests: guests.meta.changes ?? 0,
 		pair_codes: pairs.meta.changes ?? 0,
 		metrics_grants: grants.meta.changes ?? 0
 	};
