@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { clock, cut, fileKind, stretches } from './extract.ts';
+import { clock, cut, fileKind, scrub, stretches } from './extract.ts';
 import { syncDocuments } from './documents.ts';
 import { readZip } from './zip.ts';
 import { zipStream } from '../platform/zipStream.ts';
@@ -25,6 +25,12 @@ test('pieces of about the right size, cut between sentences, overlapping a littl
 	assert.ok(parts.slice(0, -1).every((p) => /\.$/.test(p)), 'each piece ends a sentence');
 	assert.deepEqual(cut('short'), ['short']);
 	assert.deepEqual(cut('  \n '), []);
+});
+
+test('equations hidden in a PDF as base64 are left out', () => {
+	assert.equal(scrub('H = <latexit sha1_base64="ab">AAAB8HicbVBNS8NAEJ3</latexit> |0>').replace(/ +/g, ' '), 'H = |0>');
+	assert.equal(scrub(`before ${'A1b2'.repeat(30)} after`).replace(/ +/g, ' '), 'before after');
+	assert.equal(scrub('nothing hidden here'), 'nothing hidden here');
 });
 
 test('what kind of document a file is', () => {

@@ -40,7 +40,7 @@ Local secrets go in `.env` (gitignored). `PECKHAMR_DATA` points at a different d
 | Also | Command |
 |---|---|
 | Work on the rig's part of Cosmo | `RIG_FILES_SOCKET=.data/rig.sock node server/files/main.ts`, and `RIG_FILES_SOCKET=.data/rig.sock RIG_ACCESS_LOCAL=1 npm run dev` |
-| Look at the live databases (read-only, on the rig) | `scripts/rig-sql.sh site "SELECT ..."` (or `notes`) |
+| Look at the live databases (read-only, on the rig) | `scripts/rig-sql.sh site "SELECT ..."` (or `index`) |
 | Validate / refresh the course catalog | `npm run courses:validate` / `npm run courses:sync` |
 | Ship it | `git push` to `master` ([details](docs/operations.md#deploy)) |
 

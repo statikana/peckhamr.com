@@ -30,6 +30,7 @@ import { cosmoRoot, dataDir, getDb, getNotesIndex, getTree, openAll, shutdown as
 import { services } from '../../src/lib/server/platform/services.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
 import { syncDocuments } from '../../src/lib/server/search/documents.ts';
+import { embedPending } from '../../src/lib/server/search/vectors.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
@@ -55,6 +56,8 @@ const syncDocs = async () => {
 		const { courses } = await noteCourses(services().index);
 		const r = await syncDocuments(services().site, services().index, getTree(), courses);
 		if (r.indexed || r.removed || r.failed) log(`documents: ${r.indexed} read, ${r.removed} gone, ${r.failed} unreadable${r.left ? `, ${r.left} to go` : ''}`);
+		const v = await embedPending(services().index);
+		if (v.made) log(`vectors: ${v.made} made${v.left ? `, ${v.left} to go` : ''}`);
 	} catch (err) {
 		console.error('[peckhamr] document index failed:', err);
 	} finally {

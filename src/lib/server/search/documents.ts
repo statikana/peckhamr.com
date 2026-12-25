@@ -9,7 +9,7 @@
  */
 import { guessLecture } from '../../notes/lecture.ts';
 import { COSMO_KEY, type CosmoTree } from '../cosmo/tree.ts';
-import { fileKind, filePassages, MAX_FILE_BYTES, type FileKind } from './extract.ts';
+import { fileKind, filePassages, MAX_FILE_BYTES, READ_VERSION, type FileKind } from './extract.ts';
 import { deletePassages, fileSource, replacePassages } from './store.ts';
 
 interface FileRow {
@@ -50,7 +50,7 @@ async function folderPaths(db: Database): Promise<Map<string, string>> {
 	return out;
 }
 
-const stampOf = (f: FileRow) => `${f.size_bytes}:${f.updated_at}:${f.text_at ?? 0}`;
+const stampOf = (f: FileRow) => `v${READ_VERSION}:${f.size_bytes}:${f.updated_at}:${f.text_at ?? 0}`;
 
 /** Whether there is anything to read in it yet: recordings and pictures only once their text has been made. */
 function readable(f: FileRow, kind: FileKind): boolean {

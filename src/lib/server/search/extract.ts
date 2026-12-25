@@ -29,6 +29,21 @@ export function fileKind(name: string, mime: string): FileKind | null {
 	return null;
 }
 
+/** Goes into each file's stamp (documents.ts): raise it when reading changes, and every file is read again. */
+export const READ_VERSION = 2;
+
+/**
+ * Text people don't see: LaTeXiT stores each equation's source in the PDF as text
+ * (<latexit sha1_base64="...">AAAB8...</latexit>), a page of base64 per formula. Any other unbroken
+ * run that long isn't prose either.
+ */
+export function scrub(text: string): string {
+	return text
+		.replace(/<latexit[\s\S]*?(?:<\/latexit>|$)/g, ' ')
+		.replace(/^[^<]*<\/latexit>/g, ' ')
+		.replace(/[A-Za-z0-9+/=]{80,}/g, ' ');
+}
+
 /** One line per paragraph, no layout runs of spaces. */
 export function tidy(text: string): string {
 	return text
@@ -89,7 +104,7 @@ async function pdfPages(path: string): Promise<Piece[]> {
 			const page = await doc.getPage(i);
 			const content = await page.getTextContent();
 			const text = content.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? '\n' : ' ') : '')).join('');
-			out.push({ place: `p. ${i}`, at: i, text });
+			out.push({ place: `p. ${i}`, at: i, text: scrub(text) });
 			page.cleanup();
 		}
 		return out;
@@ -182,6 +197,8 @@ export async function filePassages(
 	}
 	const out: Passage[] = [];
 	for (const p of pieces) {
+		// A page of only a page number, or a picture's stray letters, answers nothing.
+		if ((p.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 8) continue;
 		const parts = cut(p.text);
 		parts.forEach((body, i) => out.push({ kind: as, title: file.name, course: file.course, place: parts.length > 1 && !p.place ? `part ${out.length + 1}` : p.place, at: p.at, body }));
 	}
