@@ -15,7 +15,7 @@ const KEPT_DAYS = 400;
 
 /** What can happen, by the filter on the page it belongs to. */
 export const KINDS = {
-	people: ['signin', 'signin_failed', 'keys', 'deleted', 'gpu'],
+	people: ['signin', 'signin_failed', 'keys', 'deleted', 'gpu', 'notes'],
 	links: ['link_open', 'link_get', 'link_put', 'link_change', 'token'],
 	rig: ['rig_open', 'rig_refused', 'rig_outside'],
 	problems: ['problem', 'fixed', 'version']

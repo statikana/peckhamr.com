@@ -5,12 +5,16 @@ import { cancelBatch, cancelJob } from '../../lib/server/runner/queue.ts';
 import { OWNER_NAME } from '../../lib/server/auth/owner.ts';
 import { note } from '../../lib/server/status/activity.ts';
 import { releaseGpu, reserveGpu } from '../../lib/server/status/gpu.ts';
+import { countDeadLinks } from '../../lib/server/notes/vault.ts';
 import { ownerOnly, ownerPage } from '../../lib/server/status/ownerPage.ts';
 import { getStatus } from '../../lib/server/status/status.ts';
 
 export const prerender = false;
 
-export const load: PageServerLoad = ({ request, setHeaders }) => ownerPage(request, setHeaders, '/status/', async () => ({ status: await getStatus() }));
+export const load: PageServerLoad = ({ request, setHeaders }) => ownerPage(request, setHeaders, '/status/', async () => {
+	const [status, links] = await Promise.all([getStatus(), countDeadLinks()]);
+	return { status, links };
+});
 
 /** The GPU: keep it free for a while, give it back, drop what waits for it. */
 export const actions: Actions = {

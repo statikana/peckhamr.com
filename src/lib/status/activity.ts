@@ -17,6 +17,7 @@ export function sentence(e: Entry): { who: string; did: string } {
 			return { who: '', did: `A sign-in didn't work${what ? ` (${what})` : ''}` };
 		case 'keys':
 		case 'gpu':
+		case 'notes':
 			return { who: e.subject, did: what };
 		case 'deleted':
 			return { who: e.subject, did: `deleted for good: ${what}` };

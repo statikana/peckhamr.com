@@ -94,6 +94,14 @@
 			</section>
 		{/if}
 
+		{#if data.links?.links}
+			<section class="card warn">
+				<strong>{data.links.links} links in {data.links.notes === 1 ? 'a note' : `${data.links.notes} notes`} lead nowhere</strong><br />
+				{data.links.clear ? `For ${data.links.clear === data.links.links ? 'all of them' : data.links.clear} it's clear which note they meant.` : 'What they meant is gone.'}
+				<a href="/status/links/">Look and fix</a>
+			</section>
+		{/if}
+
 		<div>
 			<PushToggle toast={(m) => (note = m)} />
 			{#if note}<p class="muted small" role="status">{note}</p>{/if}

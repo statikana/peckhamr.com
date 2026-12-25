@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, noteJobDone, pageDay, queueLecture, type Place, type ReadPage } from './jobs.ts';
+import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, noteJobDone, pageDay, queueLecture, type ReadPage } from './jobs.ts';
+import type { Place } from './vault.ts';
 import { claimJob, completeJob, failJob, storeOutput } from '../runner/queue.ts';
 import { openSqlite } from '../platform/sqlite.ts';
 import { tempStore } from '../platform/testStore.ts';

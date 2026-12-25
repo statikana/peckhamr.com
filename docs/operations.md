@@ -141,7 +141,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 | The phone | Obsidian's Remotely Save plugin, over WebDAV on Tailscale |
 | GitHub | A commit every 15 minutes, if something changed |
 | The site | Reads `classes/` and `Lecture Data/`, and looks for changes every 10 seconds. It can't write |
-| The chat models, and finished jobs from Cosmo | `vault-service`, the one program on the rig that writes notes |
+| The chat models, finished jobs from Cosmo, and links fixed on `/status/links` | `vault-service`, the one program on the rig that writes notes. It backs each note up first, in `/var/lib/vault/service/backups` |
 
 | Symptom | Check |
 |---|---|

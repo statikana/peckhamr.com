@@ -23,7 +23,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
 | `/magic` | Multiplayer Commander. Its own service on the rig (magic-web, in Rust): this site only passes `/magic` on to it (`server/site/magic.ts`) and signs players in (`src/routes/magic/api/auth`) |
 | `/terminal` | The terminal, full screen |
-| `/status` | Owner only: the rig now and over time (power and its cost, internet speed, each service's last 30 days, backups, open problems), and the GPU's queue, where the card can be reserved. `/status/storage` shows what fills the disks, `/status/log` who did what and what broke, `/status/visitors` who visited |
+| `/status` | Owner only: the rig now and over time (power and its cost, internet speed, each service's last 30 days, backups, open problems), and the GPU's queue, where the card can be reserved. `/status/storage` shows what fills the disks, `/status/log` who did what and what broke, `/status/visitors` who visited, `/status/links` fixes links in the notes that lead nowhere |
 
 ## Develop
 
@@ -62,7 +62,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Ask, over the notes and everything in Cosmo: the view / its steps (search by words and meaning, ranking, answering) / reading files into passages | `src/lib/search/AskView.svelte` / `src/lib/server/search/ask.ts` (`hybrid.ts`, `vectors.ts`, `rerank.ts`) / `documents.ts`, `extract.ts` (stored by `store.ts` in `index.sqlite`) |
 | The same search for the rig's chat, as a tool (`chat_tools.py` in nixos) | `passages` in `src/routes/notes/api/+server.ts`, `passagesFor` in `src/lib/server/search/ask.ts` |
 | How good Ask's search is, on real questions (in Cosmo: `Homelab/ask-eval.json`; what gets asked is kept in `questions` in `site.sqlite`) | `node scripts/search-eval.ts index.sqlite questions.json` with `OLLAMA_URL` at the rig |
-| Class notes: the view `/notes` and Cosmo share / their index of the vault / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/jobs.ts` |
+| Class notes: the view `/notes` and Cosmo share / their index of the vault / photos and lectures / what the site may ask the vault's writer (filing, fixing links) | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/jobs.ts` / `src/lib/server/notes/vault.ts` |
 | Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/api/` |
 | Cosmo's folder, and keeping the database in step with it / the same file twice / earlier versions of a file | `src/lib/server/cosmo/tree.ts` / `duplicates.ts` / `versions.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/cosmo/ownerUploads.ts` / `src/lib/server/cosmo/keys.ts` |

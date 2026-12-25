@@ -11,12 +11,12 @@
  *   error     couldn't be read
  * What was read is JSON in `summary` (ReadPage), and the cleaned scan is next to the photo.
  */
-import { request as httpRequest } from 'node:http';
 import { getCourseMeta } from '../../notes/organization.ts';
 import { randomHex } from '../platform/crypto.ts';
 import { KeyError } from '../cosmo/keys.ts';
 import { notifyOwner } from '../platform/webPush.ts';
 import { queueJob, type JobInput, type JobRow } from '../studio/api.ts';
+import { placeInVault, type Place } from './vault.ts';
 
 export interface ReadPage {
 	kind: 'notes' | 'homework' | 'slide_or_board' | 'document' | 'personal';
@@ -44,28 +44,6 @@ interface UploadRow {
 	summary: string;
 	created_at: number;
 }
-
-export type Place = (req: Record<string, string>, body: Uint8Array) => Promise<{ path: string }>;
-
-/** Asks the vault service to file something. Throws what it says when it won't. */
-export const placeInVault: Place = (req, body) =>
-	new Promise((resolve, reject) => {
-		const socketPath = process.env.VAULT_SOCKET;
-		if (!socketPath) return reject(new Error('The vault isn’t set up here'));
-		const r = httpRequest(
-			{ socketPath, path: '/place', method: 'POST', headers: { 'X-Note': encodeURIComponent(JSON.stringify(req)), 'Content-Type': 'application/octet-stream', 'Content-Length': body.byteLength }, timeout: 60_000 },
-			async (res) => {
-				let text = '';
-				for await (const c of res) text += c;
-				const d = JSON.parse(text || '{}') as { ok?: boolean; path?: string; error?: string };
-				if (d.ok && d.path) resolve({ path: d.path });
-				else reject(new Error(d.error || `The vault answered ${res.statusCode}`));
-			}
-		);
-		r.on('timeout', () => r.destroy(new Error('The vault didn’t answer')));
-		r.on('error', (err) => reject((err as NodeJS.ErrnoException).code ? new Error('The vault isn’t answering') : err));
-		r.end(body);
-	});
 
 const label = (slug: string) => {
 	const m = getCourseMeta(slug);
