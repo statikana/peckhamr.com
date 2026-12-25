@@ -19,4 +19,11 @@ export function inTime(days: number): string {
 	if (days < 730) return `in ${Math.round(days / 30.4)} months`;
 	return `in ${Math.round(days / 365)} years`;
 }
+/** How long something takes, as people say it: "under a minute", "about 12 min", "about 2 h 40 min". */
+export function takes(seconds: number): string {
+	const min = Math.round(seconds / 60);
+	if (min < 1) return 'under a minute';
+	if (min < 60) return `about ${min} min`;
+	return `about ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+}
 export const pct = (a: number, b: number) => (b > 0 ? Math.min(100, (a / b) * 100) : 0);

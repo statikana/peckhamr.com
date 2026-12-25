@@ -172,7 +172,7 @@ export const POST: RequestHandler = async ({ url, request }) => {
 				job: { id, status: 'queued', op, save_requested: saveFolderId !== null },
 				status_url: `${url.origin}/studio/api?job=${id}${keyParam}`,
 				rig_online: online,
-				note: online ? 'Queued on the rig. Poll status_url every few seconds.' : 'The rig isn’t taking these jobs right now (it’s off, or a game is streaming); the job runs when it’s back.'
+				note: online ? 'Queued on the rig. Poll status_url every few seconds.' : 'The rig isn’t taking these jobs right now (it’s off, or its GPU is taken); the job runs when it’s back.'
 			},
 			202,
 			NO_STORE

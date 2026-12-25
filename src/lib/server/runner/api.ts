@@ -4,7 +4,7 @@
  * in auth.ts. Nothing here may read or change anything but jobs.
  */
 import { jsonResponse } from '../platform/http.ts';
-import { claimJob, cleanRunnerName, completeJob, failJob, reportProgress } from './queue.ts';
+import { claimJob, cleanRunnerName, completeJob, failJob, releaseJob, reportProgress } from './queue.ts';
 
 const refused = (err: unknown, or: string) => jsonResponse({ ok: false, error: err instanceof Error ? err.message : or }, 409);
 
@@ -34,6 +34,13 @@ export async function runnerAction(
 		}
 		case 'runner_progress':
 			return jsonResponse({ ok: true, wanted: await reportProgress(db, id, runner, Number(body.pct), String(body.what || ''), now) });
+		case 'runner_release':
+			try {
+				await releaseJob(db, id, runner, now);
+				return jsonResponse({ ok: true });
+			} catch (err) {
+				return refused(err, 'release failed');
+			}
 		case 'runner_complete':
 			if (!bucket) return jsonResponse({ ok: false, error: 'DRIVE_BUCKET binding not available' }, 500);
 			try {

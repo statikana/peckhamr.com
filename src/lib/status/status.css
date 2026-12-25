@@ -1,0 +1,32 @@
+/* What the status pages share: the frame, cards, lists and meters. `:where` keeps these easy to
+   override from a page's or component's own styles. */
+:where(.status-page) { max-width: 1200px; margin: 0 auto; padding: 0.5rem var(--gutter) 4rem; display: flex; flex-direction: column; gap: 1rem; font-family: var(--ui-font); font-size: 0.85rem; color: var(--mp-text-body); }
+:where(.status-page) h1 { margin: 0; color: var(--mp-text); font-family: var(--serif); font-weight: 400; font-size: clamp(2.4rem, 5vw, 3.4rem); line-height: 1; letter-spacing: -0.02em; }
+:where(.status-page) h2 { margin: 0 0 0.85rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; color: var(--soft); }
+:where(.status-page) h3 { margin: 1rem 0 0.5rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--soft); }
+:where(.status-page) p { margin: 0 0 0.5rem; }
+:where(.status-page) header p { margin: 0.4rem 0 0; font-size: 0.8rem; }
+:where(.status-page) code { font-size: 0.78rem; }
+:where(.status-page) .muted { color: var(--mp-text-muted); }
+:where(.status-page) .small { font-size: 0.72rem; margin-top: 0.4rem; }
+:where(.status-page) .big { font-size: 1rem; color: var(--mp-text); }
+:where(.status-page) .big .muted { font-size: 0.78rem; }
+
+:where(.status-page) .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+:where(.status-page) .card { min-width: 0; padding: 1.25rem 1.35rem; border-radius: 24px; background: var(--card); }
+:where(.status-page) .card.warn { border: 1px solid var(--mp-accent); }
+:where(.status-page) .card.wide { grid-column: 1 / -1; }
+:where(.status-page) .card a { color: var(--mp-accent); }
+
+:where(.status-page) dl { display: grid; grid-template-columns: auto 1fr; gap: 0.45rem 1rem; margin: 0; font-size: 0.82rem; }
+:where(.status-page) dt { color: var(--mp-text-muted); }
+:where(.status-page) dd { margin: 0; min-width: 0; }
+:where(.status-page) .meter { height: 6px; border-radius: 999px; background: var(--mp-bg-subtle); margin-top: 0.3rem; overflow: hidden; }
+:where(.status-page) .meter div { height: 100%; background: var(--grad); border-radius: 999px; }
+:where(.status-page) .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.82rem; }
+:where(.status-page) .rows li { display: flex; justify-content: space-between; gap: 0.75rem; min-width: 0; }
+:where(.status-page) .rows li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.status-page) .rows li span:last-child { white-space: nowrap; }
+:where(.status-page) .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 0.5rem; background: var(--mp-text-muted); vertical-align: middle; }
+:where(.status-page) .dot.ok { background: var(--mp-green); }
+:where(.status-page) .dot.bad { background: var(--mp-red, #d33); }

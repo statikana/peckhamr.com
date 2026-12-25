@@ -34,7 +34,7 @@ export function readingsOf(rig: RigStatus, now: number): Array<{ metric: string;
 	add('gpu.util', rig.gpu?.util);
 	for (const [k, v] of Object.entries({ gpu: rig.gpu?.temp_c, ...rig.temps })) add(`temp.${k}`, v);
 	for (const d of rig.disks ?? []) add(`disk.${d.mount}.used`, d.used);
-	for (const [s, state] of Object.entries(rig.services ?? {})) add(`up.${s}`, state === 'active' || state === 'activating' || (rig.streaming && s === 'ollama') ? 1 : 0);
+	for (const [s, state] of Object.entries(rig.services ?? {})) add(`up.${s}`, state === 'active' || state === 'activating' || (rig.gpu_held && s === 'ollama') ? 1 : 0);
 	if (rig.speed) {
 		add('net.down', rig.speed.down_mbps, rig.speed.at);
 		add('net.up', rig.speed.up_mbps, rig.speed.at);

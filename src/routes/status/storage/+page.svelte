@@ -3,6 +3,7 @@
 	import StatusTabs from '../../../lib/StatusTabs.svelte';
 	import { ago, bytes, inTime, pct } from '../../../lib/status/format';
 	import type { StoragePart } from '../../../lib/server/status/storage';
+	import '../../../lib/status/status.css';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -32,7 +33,7 @@
 <svelte:head><title>Storage</title></svelte:head>
 <SiteBar title="Status" accent="private" />
 
-<main>
+<main class="status-page">
 	{#if !data.authorized}
 		<section class="card"><p>This page is for the site owner.</p></section>
 	{:else}
@@ -105,18 +106,11 @@
 </main>
 
 <style>
-	main { max-width: 1200px; margin: 0 auto; padding: 0.5rem var(--gutter) 4rem; display: flex; flex-direction: column; gap: 1rem; font-family: var(--ui-font); font-size: 0.85rem; color: var(--mp-text-body); }
-	h1 { margin: 0; color: var(--mp-text); font-family: var(--serif); font-weight: 400; font-size: clamp(2.4rem, 5vw, 3.4rem); line-height: 1; letter-spacing: -0.02em; }
-	header p { margin: 0.4rem 0 0; }
-	h2 { margin: 0 0 0.85rem; font-size: 0.95rem; color: var(--mp-text); }
+	h2 { font-size: 0.95rem; letter-spacing: 0; text-transform: none; color: var(--mp-text); }
 	h2 .muted { font-weight: 400; font-size: 0.8rem; }
-	h3 { display: flex; justify-content: space-between; gap: 0.8rem; margin: 0; font-size: 0.9rem; color: var(--mp-text); }
+	h3 { display: flex; justify-content: space-between; gap: 0.8rem; margin: 0; font-size: 0.9rem; letter-spacing: 0; text-transform: none; color: var(--mp-text); }
 	h3 span { font-weight: 400; white-space: nowrap; }
 	.tight { color: var(--mp-red, #d33); }
-	p { margin: 0 0 0.6rem; }
-	.muted { color: var(--mp-text-muted); }
-	.card { min-width: 0; padding: 1.25rem 1.35rem; border-radius: 24px; background: var(--card); }
-	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
 	.whole { display: flex; gap: 3px; height: 2.4rem; margin-bottom: 1.2rem; }
 	.whole div { position: relative; flex-basis: 0; min-width: 2.4rem; border-radius: 8px; background: var(--mp-bg-subtle); overflow: hidden; }
 	.whole i { position: absolute; inset: 0 auto 0 0; background: var(--grad); opacity: 0.35; }

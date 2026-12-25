@@ -47,7 +47,8 @@ test('status combines the rig file, check-ins, jobs and the last maintenance run
 	assert.equal(st.maintenance?.ok, false);
 	assert.equal(st.maintenance?.at, NOW - 3_600_000);
 	assert.deepEqual(st.maintenance?.steps[1], { step: 'purge_trash', ok: false, error: 'disk full' });
-	assert.deepEqual(st.jobs, { queued: 0, running: 0, last24h: [] });
+	assert.deepEqual(st.jobs, []);
+	assert.deepEqual(st.gpu, { hold: null, running: [], waiting: [], left_s: 0 });
 	db.close();
 });
 

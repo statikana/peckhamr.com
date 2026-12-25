@@ -72,8 +72,8 @@ export function findProblems(
 		hot('nvme', 'The main disk', rig.temps?.nvme, 80, 5);
 		hot('hdd', "Cosmo's disk", rig.temps?.hdd, 55, 10);
 
-		// Local AI is stopped on purpose while a game streams.
-		const onPurpose = (name: string) => !!rig.streaming && name.startsWith('ollama');
+		// Local AI is stopped on purpose while a game or a reservation has the GPU.
+		const onPurpose = (name: string) => !!rig.gpu_held && name.startsWith('ollama');
 		for (const [name, state] of Object.entries(rig.services || {})) {
 			if (state !== 'active' && !onPurpose(name)) add(`service:${name}`, `${name} isn't running`, `Its state on the rig is "${state}".`, 5);
 		}

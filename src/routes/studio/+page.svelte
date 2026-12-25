@@ -17,7 +17,7 @@
 	const s = new Studio();
 	let input = $state<HTMLInputElement>();
 	let dragging = $state(false);
-	const why = $derived(s.rig ? 'Ready for jobs' : 'Off, in Windows, or streaming a game');
+	const why = $derived(s.rig ? 'Ready for jobs' : 'Off, in Windows, or its GPU is taken');
 	const TABS = [
 		['photo', 'Photo & PDF'],
 		['video', 'Video'],

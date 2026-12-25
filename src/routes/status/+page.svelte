@@ -7,9 +7,11 @@
 	import { ago, bytes, pct } from '../../lib/status/format';
 	import Line from '../../lib/status/Line.svelte';
 	import UptimeStrip from '../../lib/status/UptimeStrip.svelte';
-	import type { PageData } from './$types';
+	import GpuCard from '../../lib/status/GpuCard.svelte';
+	import '../../lib/status/status.css';
+	import type { ActionData, PageData } from './$types';
 
-	let { data }: { data: PageData } = $props();
+	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	// Refresh every 30 s while the tab is visible (the rig's own numbers update that often).
 	onMount(() => {
@@ -60,7 +62,7 @@
 
 <SiteBar title="Status" accent="private" />
 
-<main class="status">
+<main class="status-page">
 	{#if !data.authorized}
 		<section class="card"><p>This page is for the site owner.</p></section>
 	{:else}
@@ -77,17 +79,17 @@
 		</header>
 
 		{#if rig?.stale}
-			<section class="card warn">The rig's status file hasn't updated for {ago(rig.updated_at, st.now)}. Is the <code>rig-status</code> timer running?</section>
+			<section class="card warn">The rig's status file last changed {ago(rig.updated_at, st.now)}. Is the <code>rig-status</code> timer running?</section>
 		{/if}
 
 		{#each st.alerts.filter((a) => a.notified || st.now - a.since > 5 * 60_000) as a (a.key)}
-			<section class="card warn"><strong>{a.title}</strong><br />{a.body} <span class="muted">Since {ago(a.since, st.now)}.</span></section>
+			<section class="card warn"><strong>{a.title}</strong><br />{a.body} <span class="muted">It started {ago(a.since, st.now)}.</span></section>
 		{/each}
 
 		{#if st.unusedKeys?.length}
 			<section class="card warn">
 				<strong>{st.unusedKeys.length === 1 ? 'A key nobody has used for a month' : `${st.unusedKeys.length} keys nobody has used for a month`}</strong><br />
-				{st.unusedKeys.map((k) => `${k.kind === 'token' ? 'API token' : 'Link'} “${k.name}” (${k.last_used_at ? `last used ${ago(k.last_used_at, st.now)} ago` : 'never used'})`).join(', ')}.
+				{st.unusedKeys.map((k) => `${k.kind === 'token' ? 'API token' : 'Link'} “${k.name}” (${k.last_used_at ? `last used ${ago(k.last_used_at, st.now)}` : 'never used'})`).join(', ')}.
 				Revoke what isn't needed in <a href="/cosmo?access">Cosmo, Account, Access</a>.
 			</section>
 		{/if}
@@ -115,44 +117,13 @@
 							<dt>Temperature</dt>
 							<dd>{[['Processor', rig.temps.cpu], ['main disk', rig.temps.nvme], ["Cosmo's disk", rig.temps.hdd]].filter(([, t]) => t).map(([n, t]) => `${n} ${t} °C`).join(', ')}</dd>
 						{/if}
-						<dt>Game stream</dt><dd>{rig.streaming ? 'streaming (local AI paused)' : 'idle'}</dd>
 					</dl>
 				{:else}
 					<p class="muted">No data. The site reads <code>/run/rig-status/status.json</code>.</p>
 				{/if}
 			</section>
 
-			<section class="card">
-				<h2>GPU</h2>
-				{#if rig?.gpu}
-					{@const g = rig.gpu}
-					<p class="big">{g.name}</p>
-					<dl>
-						<dt>Busy</dt>
-						<dd>{g.util}%<div class="meter"><div style:width="{g.util}%"></div></div></dd>
-						<dt>VRAM</dt>
-						<dd>
-							{(g.mem_used_mb / 1024).toFixed(1)} of {(g.mem_total_mb / 1024).toFixed(1)} GB
-							<div class="meter"><div style:width="{pct(g.mem_used_mb, g.mem_total_mb)}%"></div></div>
-						</dd>
-						<dt>Temp / power</dt><dd>{g.temp_c} °C, {Math.round(g.power_w)} W</dd>
-					</dl>
-				{:else}
-					<p class="muted">No GPU data.</p>
-				{/if}
-				<h3>Models loaded</h3>
-				{#if !st.ollama.ok}
-					<p class="muted">Ollama isn't answering{rig?.streaming ? ' (paused for a game stream)' : ''}.</p>
-				{:else if st.ollama.models.length === 0}
-					<p class="muted">None right now. Ollama loads a model on the first request.</p>
-				{:else}
-					<ul class="rows">
-						{#each st.ollama.models as m (m.name)}
-							<li><span>{m.name}</span><span class="muted">{bytes(m.size_vram)}, {Math.round(m.context_length / 1024)}K ctx</span></li>
-						{/each}
-					</ul>
-				{/if}
-			</section>
+			<GpuCard card={rig?.gpu} ollama={st.ollama} state={st.gpu} now={st.now} error={form?.gpu} />
 
 			<section class="card">
 				<h2>Power</h2>
@@ -220,15 +191,15 @@
 						<span class="muted">{st.runner ? ago(st.runner.last_seen, st.now) : 'never seen'}</span>
 					</li>
 				</ul>
-				<h3>Studio jobs</h3>
-				<p>{st.jobs.queued} queued, {st.jobs.running} running</p>
-				{#if st.jobs.last24h.length}
+				<h3>Jobs, last 24 hours</h3>
+				{#if st.jobs.length}
 					<ul class="rows">
-						{#each st.jobs.last24h as j (j.op + j.status)}
+						{#each st.jobs as j (j.op + j.status)}
 							<li><span>{j.op}</span><span class="muted">{j.n} {j.status}</span></li>
 						{/each}
 					</ul>
-					<p class="muted small">Last 24 hours.</p>
+				{:else}
+					<p class="muted">None.</p>
 				{/if}
 			</section>
 
@@ -280,44 +251,7 @@
 </main>
 
 <style>
-	.status {
-		max-width: 1200px;
-		margin: 0 auto;
-		padding: 0.5rem var(--gutter) 4rem;
-		font-family: var(--ui-font);
-		color: var(--mp-text-body);
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-	}
-	h1 { margin: 0; color: var(--mp-text); font-family: var(--serif); font-weight: 400; font-size: clamp(2.4rem, 5vw, 3.4rem); line-height: 1; letter-spacing: -0.02em; }
-	h2 { margin: 0 0 0.85rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; color: var(--soft); }
-	h3 { margin: 1rem 0 0.5rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--soft); }
-	header p { margin: 0.4rem 0 0; font-size: 0.8rem; }
-	p { margin: 0 0 0.5rem; font-size: 0.85rem; }
-	.muted { color: var(--mp-text-muted); }
-	.small { font-size: 0.72rem; margin-top: 0.4rem; }
-	.big { font-size: 1rem; color: var(--mp-text); }
-	.card { background: var(--card); border-radius: 24px; padding: 1.25rem 1.35rem; min-width: 0; }
-	.card.warn { border: 1px solid var(--mp-accent); font-size: 0.85rem; }
-	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
-	dl { display: grid; grid-template-columns: auto 1fr; gap: 0.45rem 1rem; margin: 0; font-size: 0.82rem; }
-	dt { color: var(--mp-text-muted); }
-	dd { margin: 0; min-width: 0; }
-	.meter { height: 6px; border-radius: 999px; background: var(--mp-bg-subtle); margin-top: 0.3rem; overflow: hidden; }
-	.meter div { height: 100%; background: var(--grad); border-radius: 999px; }
-	.rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.82rem; }
-	.rows li { display: flex; justify-content: space-between; gap: 0.75rem; min-width: 0; }
-	.rows li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.rows li span:last-child { white-space: nowrap; }
 	.fail { color: var(--mp-red, #d33); }
-	.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 0.5rem; background: var(--mp-text-muted); vertical-align: middle; }
-	.dot.ok { background: var(--mp-green); }
-	.dot.bad { background: var(--mp-red, #d33); }
-	code { font-size: 0.78rem; }
-	.card a { color: var(--mp-accent); }
-	.wide { grid-column: 1 / -1; }
-	.big .muted { font-size: 0.78rem; }
 	.after { margin-top: 0.9rem; }
 	.measures { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.1rem 2rem; margin-bottom: 0.9rem; }
 	.measures > div { min-width: 0; }

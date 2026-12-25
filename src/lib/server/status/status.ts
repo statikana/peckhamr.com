@@ -13,6 +13,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readAlerts, type OpenProblem } from './alerts.ts';
+import { readHold, readQueue, type GpuState } from './gpu.ts';
 import { series, uptime, type Point, type Uptime } from './history.ts';
 import { cost, wattsNow, type Watts } from './power.ts';
 import { env, services } from '../platform/services.ts';
@@ -30,7 +31,8 @@ export interface RigStatus {
 	/** The last internet speed test (~/nixos/modules/rig/rig_speed.py), and how the other Tailscale devices are reached. */
 	speed?: { at: number; down_mbps: number; up_mbps: number; ping_ms: number; jitter_ms: number; peers: Array<{ name: string; online: boolean; direct: boolean; relay: string }> } | null;
 	disks?: Array<{ mount: string; size: number; used: number; avail: number }>;
-	streaming?: boolean;
+	/** A game or a reservation has the GPU: local AI is stopped on purpose (gpu.ts has the details). */
+	gpu_held?: { by: 'game' | 'reservation' } | null;
 	services?: Record<string, string>;
 	/** °C; null when it can't be read (a sleeping hard disk isn't woken for it). */
 	temps?: { cpu: number | null; nvme: number | null; hdd: number | null };
@@ -54,7 +56,10 @@ export interface StatusReport {
 	rig: (RigStatus & { stale: boolean }) | null;
 	ollama: { ok: boolean; models: OllamaModel[] };
 	runner: { name: string; last_seen: number; online: boolean } | null;
-	jobs: { queued: number; running: number; last24h: Array<{ op: string; status: string; n: number }> };
+	/** Who has the GPU and what waits for it. */
+	gpu: GpuState;
+	/** Jobs of the last 24 hours, by kind and how they ended. */
+	jobs: Array<{ op: string; status: string; n: number }>;
 	maintenance: { at: number; ok: boolean; steps: Array<{ step: string; ok: boolean; error?: string }> } | null;
 	databases: Array<{ name: string; bytes: number }>;
 	power: {
@@ -133,27 +138,16 @@ async function readRunner(db: Database, now: number): Promise<StatusReport['runn
 }
 
 async function readJobs(db: Database, now: number): Promise<StatusReport['jobs']> {
-	const empty = { queued: 0, running: 0, last24h: [] };
+	const rows = await db
+		.prepare('SELECT op, status, COUNT(*) AS n FROM studio_jobs WHERE created_at > ? GROUP BY op, status ORDER BY n DESC')
+		.bind(now - 86_400_000)
+		.all<{ op: string; status: string; n: number }>();
+	return rows.results.map((r) => ({ op: String(r.op), status: String(r.status), n: Number(r.n) }));
+}
 
-	try {
-		const [open, recent] = await Promise.all([
-			db
-				.prepare("SELECT status, COUNT(*) AS n FROM studio_jobs WHERE status IN ('queued', 'running') GROUP BY status")
-				.all<{ status: string; n: number }>(),
-			db
-				.prepare('SELECT op, status, COUNT(*) AS n FROM studio_jobs WHERE created_at > ? GROUP BY op, status ORDER BY n DESC')
-				.bind(now - 86_400_000)
-				.all<{ op: string; status: string; n: number }>()
-		]);
-		const count = (s: string) => Number(open.results.find((r) => r.status === s)?.n || 0);
-		return {
-			queued: count('queued'),
-			running: count('running'),
-			last24h: recent.results.map((r) => ({ op: String(r.op), status: String(r.status), n: Number(r.n) }))
-		};
-	} catch {
-		return empty;
-	}
+async function readGpu(db: Database, now: number): Promise<GpuState> {
+	const [hold, queue] = await Promise.all([readHold(now), readQueue(db, now)]);
+	return { hold, ...queue };
 }
 
 export async function readMaintenance(): Promise<StatusReport['maintenance']> {
@@ -202,9 +196,10 @@ async function readNetwork(db: Database, now: number): Promise<StatusReport['net
 export async function getStatus(now = Date.now()): Promise<StatusReport> {
 	const db = services().site;
 	const rig = await readRig(now);
-	const [ollama, runner, jobs, maintenance, databases, power, network, up, alerts, unusedKeys] = await Promise.all([
+	const [ollama, runner, gpu, jobs, maintenance, databases, power, network, up, alerts, unusedKeys] = await Promise.all([
 		readOllama(),
 		readRunner(db, now),
+		readGpu(db, now),
 		readJobs(db, now),
 		readMaintenance(),
 		readDatabases(),
@@ -219,6 +214,7 @@ export async function getStatus(now = Date.now()): Promise<StatusReport> {
 		rig,
 		ollama,
 		runner,
+		gpu,
 		jobs,
 		maintenance,
 		databases,

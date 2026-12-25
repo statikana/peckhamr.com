@@ -45,7 +45,7 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 | Site errors | `journalctl -u peckhamr -e` |
 | `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status srv-cosmo.mount var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
 | TeX builds stuck | `journalctl -u rig-runner -e` |
-| Studio says the rig isn't available | Is a game streaming? Then `journalctl -u rig-runner -e` |
+| Studio says the rig isn't available | Does a game or a reservation have the GPU (`/status`)? If not, `journalctl -u rig-runner -e` |
 | Domain not attached after an edge deploy | Attach it under Workers > peckhamr-edge > Domains & Routes |
 
 ### Alerts
@@ -57,7 +57,7 @@ The site checks the rig every minute ([`alerts.ts`](../src/lib/server/status/ale
 | A disk is full | 90% |
 | A disk will be full soon | Under three weeks left at the rate it grew over the last three (after a week of readings; one big copy doesn't count) |
 | Too hot, for 5 to 10 minutes | GPU 86 °C, processor 88, main disk 80, Cosmo's disk 55 |
-| A service isn't running, or any systemd unit failed | After 5 minutes. Ollama may be off while a game streams |
+| A service isn't running, or any systemd unit failed | After 5 minutes. Ollama may be off while a game or a reservation has the GPU |
 | A drive may be failing | Its own health data (SMART) or btrfs error counters, read every half hour |
 | Nightly maintenance | A step failed, or it hasn't run for 3 days |
 | A new version of the site | It didn't build or start, or it's held |
@@ -84,12 +84,24 @@ Every minute the site writes the ones worth keeping into `readings` in `site.sql
 | Job | Runs on | Needs |
 |---|---|---|
 | TeX to PDF | The rig, sandboxed by `rig-runner` | The rig |
-| Studio "Rig", and in Cosmo Convert (video and audio), Transcribe and Write out its text | The same, in a lane of their own | The rig, and no game streaming |
+| Studio "Rig", and in Cosmo Convert (video and audio), Transcribe and Write out its text | The same, in a lane of their own | The rig, and [nobody else on the GPU](#who-gets-the-gpu) |
 | Photos of pages and lecture notes, from Cosmo | The same, with the rig's `vault` model. The finished note is handed to the vault service | The same |
 | Ask, in Cosmo | The rig's `vault` model, straight from the site | The same |
 | Studio "Local" | The visitor's browser | Nothing |
 
 Jobs are signed by the site and checked by the runner. The limits in `src/lib/server/runner/ticket.ts` and the runner's `src/ticket.rs` have to match. An hour of speech takes a little over a minute.
+
+### Who gets the GPU
+
+Games first, then whoever has reserved it, then local AI and these jobs. While a game streams or a reservation lasts, Ollama is stopped, jobs wait, and the one that was running goes back in the queue. Reserve it on `/status` (GPU, Keep it free), or on the rig:
+
+```bash
+gpu                          # what's on it, and who has it until when
+gpu reserve 3h training      # at most a day; `gpu release` gives it back early
+gpu run python train.py      # waits its turn, has the GPU until the program ends (in tmux, for long ones)
+```
+
+`/status` also shows what runs, what waits, and about how long all of it takes. The rig's side is [`gpu.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/gpu.nix).
 
 ## Data and migrations
 

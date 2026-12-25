@@ -1,6 +1,7 @@
 <script lang="ts">
 	import SiteBar from '../../../lib/bloom/SiteBar.svelte';
 	import StatusTabs from '../../../lib/StatusTabs.svelte';
+	import '../../../lib/status/status.css';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -65,7 +66,7 @@
 
 <SiteBar title="Status" accent="private" />
 
-<main class="stats">
+<main class="status-page">
 	<StatusTabs />
 	{#if !data.authorized}
 		<section class="card denied">
@@ -207,28 +208,13 @@
 </main>
 
 <style>
-	.stats {
-		max-width: 1200px;
-		margin: 0 auto;
-		padding: 0.5rem var(--gutter) 4rem;
-		font-family: var(--ui-font);
-		color: var(--mp-text-body);
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-	}
-	h1 { margin: 0; color: var(--mp-text); font-family: var(--serif); font-weight: 400; font-size: clamp(2.4rem, 5vw, 3.4rem); line-height: 1; letter-spacing: -0.02em; }
-	h2 { margin: 0 0 0.85rem; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; color: var(--soft); }
-	.muted { color: var(--mp-text-muted); }
-	.small { font-size: 0.75rem; margin: -0.5rem 0 0; }
+	.small { margin: -0.5rem 0 0; }
 	header { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem; }
-	header p { margin: 0.25rem 0 0; font-size: 0.8rem; }
 	.controls { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 	.seg { display: flex; gap: 0.15rem; padding: 0.22rem; border-radius: 999px; background: var(--card); }
 	.seg a { padding: 0.38rem 0.8rem; border-radius: 999px; font-size: 0.82rem; font-weight: 600; color: var(--body); text-decoration: none; }
 	.seg a.active { background: var(--grad); color: #fff; }
 	:global([data-theme='dark']) .seg a.active { color: #1a1320; }
-	.card { background: var(--card); border-radius: 24px; padding: 1.25rem 1.35rem; min-width: 0; }
 	.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; }
 	.kpi span { display: block; font-family: var(--serif); font-size: 2.8rem; font-weight: 400; line-height: 1; color: var(--mp-text); }
 	.kpi small { font-size: 0.75rem; color: var(--mp-text-muted); }
@@ -243,7 +229,6 @@
 	.sw { display: inline-block; width: 10px; height: 10px; border-radius: 6px; margin: 0 0.2rem 0 0.6rem; }
 	.sw.v { background: var(--mp-accent-secondary); opacity: 0.35; }
 	.sw.u { background: var(--mp-accent); }
-	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
 	.toplist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 	.toplist li { position: relative; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.25rem 0.45rem; font-size: 0.8rem; }
 	.toplist .fill { position: absolute; inset: 0 auto 0 0; background: var(--mp-bg-subtle); border-radius: var(--r-sm); z-index: 0; }

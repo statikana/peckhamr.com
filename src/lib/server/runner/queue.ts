@@ -6,6 +6,7 @@
  *   runner_complete {id, runner, output_name, output_mime, summary}
  *   runner_fail     {id, runner, error, log}
  *   runner_progress {id, runner, pct, what}         -> {wanted}: false once the job was cancelled
+ *   runner_release  {id, runner}                    the GPU was needed (a game, a reservation): back in the queue
  * The output goes up as raw bytes with a real Content-Type (not multipart): scripts send no Origin
  * header, and SvelteKit's CSRF check rejects form-type bodies without one.
  * A claim is one conditional UPDATE, so a job runs once even with several runners. A job left
@@ -194,6 +195,21 @@ export async function completeJob(
 		.run();
 	await keepText(db, id, now);
 	return saveJobResult(db, bucket, id, { key: outKey, size: obj.size, name: output.name, mime: output.mime }, now);
+}
+
+/** Put down unfinished, through no fault of its own: first in line again, and the try doesn't count. */
+export async function releaseJob(db: Database, id: string, runner: string, now: number) {
+	await claimedJob(db, id, runner);
+	await db
+		.prepare("UPDATE studio_jobs SET status = 'queued', claimed_by = '', claimed_at = 0, attempts = MAX(0, attempts - 1), summary_json = '{}', updated_at = ? WHERE id = ?")
+		.bind(now, id)
+		.run();
+}
+
+/** Every job of a batch that hasn't started. */
+export async function cancelBatch(db: Database, now: number): Promise<number> {
+	const res = await db.prepare("UPDATE studio_jobs SET status = 'error', summary_json = ?, updated_at = ? WHERE status = 'queued' AND batch = 1").bind(JSON.stringify({ error: 'Cancelled' }), now).run();
+	return res.meta.changes ?? 0;
 }
 
 export async function failJob(db: Database, id: string, runner: string, error: string, log: string, now: number) {

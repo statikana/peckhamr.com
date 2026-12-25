@@ -69,7 +69,7 @@ test('an update that failed or needs an OK is reported; one on its way is not', 
 
 test('a game stream stops local AI on purpose', () => {
 	const off = { services: { ollama: 'inactive' }, failed_units: ['ollama-aliases'] };
-	assert.deepEqual(keys(healthy(T0, { ...off, streaming: true })), []);
+	assert.deepEqual(keys(healthy(T0, { ...off, gpu_held: { by: 'game' } })), []);
 	assert.deepEqual(keys(healthy(T0, off)), ['service:ollama', 'unit:ollama-aliases']);
 });
 
