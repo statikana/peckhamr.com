@@ -157,7 +157,7 @@ export async function readMaintenance(): Promise<StatusReport['maintenance']> {
 
 async function readDatabases(): Promise<StatusReport['databases']> {
 	const out: StatusReport['databases'] = [];
-	for (const name of ['site', 'notes']) {
+	for (const name of ['site', 'index']) {
 		try {
 			out.push({ name, bytes: (await stat(join(dataDir(), 'db', `${name}.sqlite`))).size });
 		} catch {

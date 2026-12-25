@@ -56,7 +56,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 |---|---|
 | The tool launcher on every page (add new apps to its `TOOLS`) | `src/lib/ToolLauncher.svelte`, icons in `src/lib/bloom/ToolIcon.svelte` |
 | Databases, file bucket, background tasks | `src/lib/server/platform/platform.ts` |
-| How code reaches them (`services().site`, `services().notes`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
+| How code reaches them (`services().site`, `services().index`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
 | Cookies and JSON answers / hashes and random ids | `src/lib/server/platform/http.ts` / `src/lib/server/platform/crypto.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
 | Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/ask.ts` / `src/lib/server/notes/jobs.ts` |
@@ -68,7 +68,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Studio: the page / its state / converting in the browser / on the rig / each tab's controls | `src/routes/studio/+page.svelte` / `src/lib/studio/studio.svelte.ts` / `convertHere.ts` / `rigConvert.ts` / `PhotoPanel.svelte`, `VideoPanel.svelte`, `AudioPanel.svelte` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rig/files.ts` / `src/lib/server/rig/fs.ts`, run by `server/files/main.ts` |
 | Phone alerts about the rig / sending notifications | `src/lib/server/status/alerts.ts` / `src/lib/server/platform/webPush.ts` |
-| Schemas: `site.sqlite` holds `auth` and `drive`, `notes.sqlite` holds `notes` | `migrations/<schema>/NNNN_name.sql` |
+| Schemas: `site.sqlite` (everything real) holds `auth` and `drive`; `index.sqlite` (only what can be rebuilt) holds `index` | `migrations/<schema>/NNNN_name.sql` |
 
 Database columns called `r2_key` are named after Cloudflare storage, where this ran until 2026-12-23. They hold file store keys: a path under `files/`, or `cosmo:<path>` for a file in Cosmo's folder.
 

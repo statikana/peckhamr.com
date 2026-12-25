@@ -1,14 +1,15 @@
 import test from 'node:test';
+import { noteSource, replacePassages } from '../search/store.ts';
 import assert from 'node:assert/strict';
 import { sectionsOf } from '../../notes/sections.ts';
 import { askNotes, findSections } from './ask.ts';
 import { openSqlite } from '../platform/sqlite.ts';
 
 async function notes() {
-	const db = openSqlite(':memory:', { migrate: ['notes'] });
+	const db = openSqlite(':memory:', { migrate: ['index'] });
 	const add = async (path: string, title: string, md: string) => {
 		await db.prepare('INSERT INTO notes (path, course, title, content, sha256, updated_at) VALUES (?, ?, ?, ?, ?, 0)').bind(path, path.split('/')[0], title, md, '').run();
-		for (const s of sectionsOf(md)) await db.prepare('INSERT INTO note_sections VALUES (?, ?, ?, ?, ?)').bind(path, path.split('/')[0], title, s.heading, s.body).run();
+		await db.batch(await replacePassages(db, noteSource(path), sectionsOf(md).map((s) => ({ kind: 'note' as const, title, course: path.split('/')[0], place: s.heading, at: 0, body: s.body }))));
 	};
 	await add('quantum/hom.md', 'Beam splitters', '## Hong-Ou-Mandel effect\nTwo identical photons always leave through the same port.\n## Other\nSomething else that is long enough here.');
 	await add('physics/rc.md', 'Circuits', '## RC circuits\nThe time constant is tau = RC, measured in seconds.');

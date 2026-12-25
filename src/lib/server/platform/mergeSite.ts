@@ -108,3 +108,40 @@ export function mergeIntoSite(dir: string): boolean {
 	console.log(`[peckhamr] merged auth.sqlite and drive.sqlite into site.sqlite (${merged.size} tables); the old files stay as they were`);
 	return true;
 }
+
+/** Real data that lived in notes.sqlite until 2026-12-25, which became index.sqlite (only what can be rebuilt). */
+const FROM_NOTES = ['note_uploads', 'course_user_plans', 'course_plan_snapshots'] as const;
+
+/**
+ * Copies the photos of pages and the course plans from notes.sqlite into site.sqlite, once (it
+ * records doing so in `_peckhamr_migrations` as moved/notes-data). notes.sqlite stays as it was.
+ * `site` must have the drive migrations applied (0014 makes the tables). True if it copied.
+ */
+export function takeNotesData(site: DatabaseSync, dir: string): boolean {
+	const notes = join(dir, 'notes.sqlite');
+	if (!existsSync(notes)) return false;
+	if (site.prepare("SELECT 1 FROM _peckhamr_migrations WHERE domain = 'moved' AND name = 'notes-data'").get()) return false;
+	site.exec(`ATTACH DATABASE ${literal(notes)} AS n`);
+	try {
+		const there = new Set((site.prepare("SELECT name FROM n.sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name));
+		site.exec('BEGIN');
+		try {
+			for (const t of FROM_NOTES) {
+				if (!there.has(t)) continue;
+				const cols = (site.prepare(`SELECT name FROM pragma_table_info(${literal(t)})`).all() as Array<{ name: string }>).map((c) => quote(c.name)).join(', ');
+				site.exec(`INSERT OR IGNORE INTO main.${quote(t)} (${cols}) SELECT ${cols} FROM n.${quote(t)}`);
+				const [a, b] = [`main.${quote(t)}`, `n.${quote(t)}`].map((x) => Number((site.prepare(`SELECT COUNT(*) AS c FROM ${x}`).get() as { c: number }).c));
+				if (a < b) throw new Error(`${t}: ${a} rows here, ${b} in notes.sqlite`);
+			}
+			site.prepare("INSERT INTO _peckhamr_migrations (domain, name, applied_at) VALUES ('moved', 'notes-data', ?)").run(Date.now());
+			site.exec('COMMIT');
+		} catch (err) {
+			site.exec('ROLLBACK');
+			throw new Error(`Couldn't move the photos of pages and course plans out of notes.sqlite: ${err instanceof Error ? err.message : err}`);
+		}
+	} finally {
+		site.exec('DETACH DATABASE n');
+	}
+	console.log('[peckhamr] moved photos of pages and course plans from notes.sqlite into site.sqlite; notes.sqlite stays as it was');
+	return true;
+}

@@ -85,8 +85,9 @@ On the rig:
 | Path | Disk | Holds |
 |---|---|---|
 | `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
-| `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `notes.sqlite` is an index of it and can be rebuilt |
-| `/var/lib/peckhamr/db/{site,notes}.sqlite` | NVMe | The two databases: `site` has accounts, sign-ins, keys and Cosmo's index and jobs; `notes` has the vault's index, course plans and note photos. `auth.sqlite` and `drive.sqlite` are the pair `site` was made from on 2026-12-25, kept but no longer opened. Also there: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/magic.nix)), and `magic.sqlite`, the old TypeScript engine's database, kept but no longer opened |
+| `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `index.sqlite` is an index of it and can be rebuilt |
+| `/var/lib/peckhamr/db/site.sqlite` | NVMe | Everything real: accounts, sign-ins, keys, Cosmo's index, jobs, course plans, photos of pages. Backed up nightly |
+| `/var/lib/peckhamr/db/index.sqlite` | NVMe | Only what can be rebuilt: the vault's notes, and the passages search and Ask look through. Not backed up: delete it and it fills again on the next start. Also in `db/`: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/magic.nix)), and retired files kept but no longer opened: `auth.sqlite` and `drive.sqlite` (merged into `site` 2026-12-25), `notes.sqlite` (its real data moved to `site`, the rest became `index` 2026-12-25), `magic.sqlite` |
 | `/var/lib/peckhamr/files/` | The same hard disk | Ordinary files in ordinary folders ([`fileStore.ts`](../src/lib/server/platform/fileStore.ts)): `backups/` (database dumps), `studio-jobs/`, `note-uploads/`. `.parts/` holds uploads in progress, `.incoming/` files being written. `.before-plain-folders/` is the index of the hashed layout used until 2026-12-24 |
 
 The mounts are declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without them, so a missing disk can't look like an empty drive.
@@ -125,7 +126,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 
 | Copy | When | Kept |
 |---|---|---|
-| SQL dump of every database, in `files/backups/<date>/` | Nightly, 09:17 UTC | 30 days |
+| SQL dump of `site.sqlite`, in `files/backups/<date>/` (`index.sqlite` rebuilds itself) | Nightly, 09:17 UTC | 30 days |
 | All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop, and `/srv/cosmo` to `~/backups/cosmo` | Daily, when both are on. Skipped if the rig's hard disk isn't mounted. Big files (over 100 MB, then 10 MB) are left out if they'd leave the laptop under 15 GB free | Latest only |
 
 The nightly run ([`maintenance.ts`](../src/lib/server/platform/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.

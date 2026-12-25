@@ -3,8 +3,10 @@
  * file bucket, the static files and background tasks.
  *
  * Data lives in $PECKHAMR_DATA (/var/lib/peckhamr on the rig), else ./.data for local dev:
- *   db/site.sqlite                       accounts, keys, Cosmo's index and jobs (migrations: auth/, drive/)
- *   db/notes.sqlite                      the vault's class notes, course plans, note photos (notes/)
+ *   db/site.sqlite                       everything real: accounts, keys, Cosmo's index, jobs, course plans,
+ *                                        photos of pages (migrations: auth/, drive/); backed up nightly
+ *   db/index.sqlite                      what can be rebuilt: the vault's notes, and the passages search and
+ *                                        Ask look through (migrations: index/); not backed up
  *   files/                               note images, uploads, Studio jobs, nightly dumps
  *   cosmo/                               Cosmo Drive's files, a real folder ($COSMO_ROOT; /srv/cosmo on the rig)
  *
@@ -20,7 +22,7 @@ import type { FileStore } from './fileStore.ts';
 import { NotesIndex } from '../notes/vaultIndex.ts';
 import { OWNER_USER_ID } from '../auth/owner.ts';
 import type { MigrationDomain } from './migrations.ts';
-import { mergeIntoSite } from './mergeSite.ts';
+import { mergeIntoSite, takeNotesData } from './mergeSite.ts';
 import { applyMigrations, openSqlite, type SqliteDatabase } from './sqlite.ts';
 
 interface Runtime {
@@ -48,7 +50,7 @@ export function dataDir(): string {
 }
 
 /** The database files, and the migration folders each one holds. */
-export const DATABASES = { site: ['auth', 'drive'], notes: ['notes'] } as const satisfies Record<string, readonly MigrationDomain[]>;
+export const DATABASES = { site: ['auth', 'drive'], index: ['index'] } as const satisfies Record<string, readonly MigrationDomain[]>;
 export type DatabaseName = keyof typeof DATABASES;
 
 /** Open (and migrate, the first time) one of the site's databases. */
@@ -64,6 +66,7 @@ export function getDb(name: DatabaseName): SqliteDatabase {
 		const ran = applyMigrations(db, domain);
 		if (ran.length) console.log(`[peckhamr] ${name}: applied ${domain}/${ran.join(`, ${domain}/`)}`);
 	}
+	if (name === 'site') takeNotesData(db.sqlite, dir);
 	rt.dbs[name] = db;
 	return db;
 }
@@ -93,7 +96,7 @@ export function getTree(): CosmoTree {
 export function getNotesIndex(): NotesIndex | null {
 	const rt = runtime();
 	const root = process.env.VAULT_ROOT;
-	return (rt.notes ??= root ? new NotesIndex(getDb('notes'), resolve(root)) : null);
+	return (rt.notes ??= root ? new NotesIndex(getDb('index'), resolve(root)) : null);
 }
 
 /**

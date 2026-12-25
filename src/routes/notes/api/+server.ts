@@ -44,7 +44,7 @@ const tagsOf = (json: unknown): string[] => {
 export const OPTIONS: RequestHandler = async () => new Response(null, { status: 204, headers: API_CORS_HEADERS });
 
 export const GET: RequestHandler = async ({ url, request }) => {
-	const db = services().notes;
+	const db = services().index;
 	const action = url.searchParams.get('action') || 'tree';
 
 	if (action === 'tree') {
@@ -95,11 +95,11 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const guard = await requireOwner(request);
 	if (!guard.ok) return guard.response;
 	if (action === 'uploads') {
-		return jsonResponse({ ok: true, uploads: await listUploads(db), courses: (await noteCourses(db)).courses });
+		return jsonResponse({ ok: true, uploads: await listUploads(services().site), courses: (await noteCourses(db)).courses });
 	}
 	if (action === 'upload') {
 		const id = (url.searchParams.get('id') || '').trim();
-		const row = await db.prepare('SELECT filename, mime_type FROM note_uploads WHERE id = ?').bind(id).first<{ filename: string; mime_type: string }>();
+		const row = await services().site.prepare('SELECT filename, mime_type FROM note_uploads WHERE id = ?').bind(id).first<{ filename: string; mime_type: string }>();
 		const scan = url.searchParams.get('part') === 'scan';
 		const obj = row && (await services().files?.get(`note-uploads/${id}/${scan ? 'scan' : 'file'}`));
 		if (!row || !obj) return jsonResponse({ ok: false, error: 'Photo not found' }, 404);
@@ -123,17 +123,17 @@ export const GET: RequestHandler = async ({ url, request }) => {
 export const POST: RequestHandler = async ({ request }) => {
 	const guard = await requireOwner(request);
 	if (!guard.ok) return guard.response;
-	const notes = services().notes;
+	const index = services().index;
 	const site = services().site;
 	const bucket = services().files;
-	if (!notes || !site || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
+	if (!index || !site || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
 	const now = Date.now();
 	const ownerId = guard.auth.user.id;
 	const runnerSecret = env('RUNNER_SECRET') || env('RIG_RUNNER_SECRET');
 	const type = (request.headers.get('content-type') || '').toLowerCase();
 	try {
 		if (!type.includes('application/json')) {
-			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string, taken: string) => addPhoto({ site, notes }, bucket, { ownerId, name, mime, bytes, course, hint, taken, runnerSecret }, now);
+			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string, taken: string) => addPhoto({ site, index }, bucket, { ownerId, name, mime, bytes, course, hint, taken, runnerSecret }, now);
 			if (type.includes('multipart/form-data')) {
 				const form = await request.formData();
 				const files = form.getAll('file').filter((f): f is File => f instanceof File);
@@ -147,15 +147,15 @@ export const POST: RequestHandler = async ({ request }) => {
 		}
 		const body = (await request.json()) as Record<string, unknown>;
 		const s = (k: string) => String(body[k] || '').trim();
-		if (body.action === 'file_upload') return jsonResponse({ ok: true, ...(await fileUpload(notes, bucket, s('id'), { course: s('course'), date: s('date') }, now)) });
+		if (body.action === 'file_upload') return jsonResponse({ ok: true, ...(await fileUpload(site, bucket, s('id'), { course: s('course'), date: s('date') }, now)) });
 		if (body.action === 'delete_upload') {
-			await deleteUpload(notes, bucket, s('id'));
+			await deleteUpload(site, bucket, s('id'));
 			return jsonResponse({ ok: true });
 		}
 		if (body.action === 'ask') {
 			if (!s('question')) throw new KeyError('Ask something', 400);
 			const before = (Array.isArray(body.before) ? body.before : []).map((t: Record<string, unknown>) => ({ question: String(t?.question || ''), answer: String(t?.answer || '') }));
-			return new Response(askNotes(notes, { question: s('question').slice(0, 2000), course: s('course'), before }, request.signal), {
+			return new Response(askNotes(index, { question: s('question').slice(0, 2000), course: s('course'), before }, request.signal), {
 				headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' }
 			});
 		}
@@ -165,10 +165,10 @@ export const POST: RequestHandler = async ({ request }) => {
 			const op = s('op') === 'transcribe' ? 'transcribe' : 'lecture_notes';
 			const job = { ownerId, folderId: s('folder'), op, course: s('course'), runnerSecret } as const;
 			// Answer with the plan at once; queueing copies and hashes every recording, which takes minutes.
-			const plan = await queueRecordingBatch({ site, notes }, bucket, tree, job, now, true);
+			const plan = await queueRecordingBatch({ site, index }, bucket, tree, job, now, true);
 			if (plan.queued.length) {
 				waitUntil(
-					queueRecordingBatch({ site, notes }, bucket, tree, job, now).then(
+					queueRecordingBatch({ site, index }, bucket, tree, job, now).then(
 						(r) => console.log(`[notes] batch ${op}: ${r.queued.length} queued, ${r.skipped.length} skipped`),
 						(err) => console.error('[notes] batch failed:', err)
 					)
@@ -181,7 +181,7 @@ export const POST: RequestHandler = async ({ request }) => {
 			const f = await site.prepare('SELECT name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(s('file'), ownerId).first<{ name: string; mime_type: string; r2_key: string }>();
 			if (!tree || !f?.r2_key.startsWith(COSMO_KEY)) throw new KeyError('That recording isn’t in Cosmo', 404);
 			const from = { path: tree.abs(f.r2_key.slice(COSMO_KEY.length)) };
-			return jsonResponse({ ok: true, id: await queueLecture({ site, notes }, bucket, { ownerId, name: f.name, mime: f.mime_type, from, course: s('course'), date: s('date'), runnerSecret, cosmoFileId: s('file') }, now) });
+			return jsonResponse({ ok: true, id: await queueLecture({ site, index }, bucket, { ownerId, name: f.name, mime: f.mime_type, from, course: s('course'), date: s('date'), runnerSecret, cosmoFileId: s('file') }, now) });
 		}
 		return jsonResponse({ ok: false, error: 'Unknown action. Notes are edited in Obsidian' }, 400);
 	} catch (err) {

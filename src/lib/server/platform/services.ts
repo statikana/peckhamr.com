@@ -9,8 +9,8 @@ import { getBucket, getDb, getTree } from './platform.ts';
 export interface Services {
 	/** Accounts, sign-ins and keys, and Cosmo's index, links and jobs (site.sqlite). */
 	site: Database;
-	/** The vault's class notes, course plans and note photos (notes.sqlite). */
-	notes: Database;
+	/** What can be rebuilt: the vault's notes and the passages search and Ask look through (index.sqlite). */
+	index: Database;
 	/** Uploads, Studio jobs and nightly dumps, and Cosmo's files by their key. */
 	files: FileStore;
 	/** Cosmo's folder. */
@@ -21,7 +21,7 @@ export interface Services {
 
 const real: Services = {
 	get site() { return getDb('site'); },
-	get notes() { return getDb('notes'); },
+	get index() { return getDb('index'); },
 	get files() { return getBucket(); },
 	get cosmo() { return getTree(); },
 	env: {}

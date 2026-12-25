@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { mergeIntoSite } from './mergeSite.ts';
+import { mergeIntoSite, takeNotesData } from './mergeSite.ts';
 import { applyMigrations, openSqlite } from './sqlite.ts';
 
 function withDir(fn: (dir: string) => void | Promise<void>) {
@@ -71,4 +71,19 @@ test('a failed merge leaves no site.sqlite behind, and says why', withDir(async 
 	assert.throws(() => mergeIntoSite(dir), /both databases have table drive_folders/);
 	assert.ok(!existsSync(join(dir, 'site.sqlite')));
 	assert.ok(!existsSync(join(dir, 'site.sqlite.new')));
+}));
+
+test('photos of pages and course plans move from notes.sqlite into site.sqlite, once', withDir(async (dir) => {
+	const notes = new DatabaseSync(join(dir, 'notes.sqlite'));
+	notes.exec(`CREATE TABLE note_uploads (id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime_type TEXT NOT NULL, r2_key TEXT NOT NULL, voice_r2_key TEXT DEFAULT '', course_hint TEXT DEFAULT 'auto', auto_route INTEGER DEFAULT 1, note_text TEXT DEFAULT '', size_bytes INTEGER DEFAULT 0, status TEXT NOT NULL DEFAULT 'queued', routed_to TEXT DEFAULT '', badge TEXT DEFAULT '', summary TEXT DEFAULT '', created_at INTEGER NOT NULL, synced_at INTEGER DEFAULT 0);
+		CREATE TABLE course_user_plans (user_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT 'My Course Plan', plan_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+		INSERT INTO note_uploads (id, filename, mime_type, r2_key, status, created_at) VALUES ('nup_1', 'IMG.jpg', 'image/jpeg', 'note-uploads/nup_1/file', 'waiting', 1);
+		INSERT INTO course_user_plans (user_id, plan_json, created_at, updated_at) VALUES ('usr_owner_ryan', '{}', 1, 1);`);
+	notes.close();
+	const site = openSqlite(join(dir, 'site.sqlite'), { migrate: ['auth', 'drive'] });
+	assert.equal(takeNotesData(site.sqlite, dir), true);
+	assert.equal((await site.prepare('SELECT status FROM note_uploads').first<{ status: string }>())?.status, 'waiting');
+	assert.equal((await site.prepare('SELECT COUNT(*) AS n FROM course_user_plans').first<{ n: number }>())?.n, 1);
+	assert.equal(takeNotesData(site.sqlite, dir), false, 'only once');
+	site.close();
 }));

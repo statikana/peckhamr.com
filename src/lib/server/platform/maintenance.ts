@@ -34,7 +34,6 @@ export interface MaintenanceStore extends PartStore {
 
 export interface MaintenanceNeeds {
 	site?: Database;
-	notes?: Database;
 	files?: MaintenanceStore;
 	cosmo?: Pick<CosmoTree, 'sync' | 'change' | 'forgetMissing'>;
 }
@@ -298,7 +297,7 @@ export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): P
 	await step('backup', () =>
 		backupDatabases(
 			need(bucket, 'files'),
-			{ peckhamr_site: env.site, peckhamr_notes: env.notes },
+			{ peckhamr_site: env.site },
 			now
 		)
 	);

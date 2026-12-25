@@ -71,7 +71,7 @@ describe('Shareable Plan URLs & Optional Cloud Sync (Workstream 1.3)', () => {
 	});
 
 	it('stores and retrieves opt-in short snapshots and user cloud plans via sqlite', async () => {
-		const db = openSqlite(':memory:', { migrate: ['notes'] });
+		const db = openSqlite(':memory:', { migrate: ['drive'] });
 		try {
 			const plan = {
 				v: 1,

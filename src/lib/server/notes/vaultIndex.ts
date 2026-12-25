@@ -13,6 +13,7 @@ import { join, sep } from 'node:path';
 import { extractFrontmatterMeta, inferCourseFromPath, normalizeNotePath } from '../../notes/organization.ts';
 import { LECTURE_DATA, embedsOf, resolveNotePath, sectionsOf } from '../../notes/sections.ts';
 import { sha256Hex } from '../platform/crypto.ts';
+import { deletePassages, noteSource, replacePassages } from '../search/store.ts';
 
 const HELD = /^---\n(?:.*\n)*?note_check:\s*["']?held\b/;
 /** In note_assets.r2_key: a file in the vault, not one in the file bucket. */
@@ -63,7 +64,10 @@ export class NotesIndex {
 		const rows = (await this.#db.prepare('SELECT path, sha256 FROM notes').all<{ path: string; sha256: string }>()).results;
 		if (!disk.size && rows.length) throw new Error('The vault has no notes. Keeping the index as it is');
 		// A restored backup has the notes but an empty search index: those are read again.
-		const searchable = this.#seen.size ? null : new Set((await this.#db.prepare('SELECT DISTINCT path FROM note_sections').all<{ path: string }>()).results.map((r) => r.path));
+		// (Its words, not only its passages: a copy restored from a dump has passages but no word index.)
+		const searchable = this.#seen.size
+			? null
+			: new Set((await this.#db.prepare("SELECT DISTINCT substr(p.source, 6) AS path FROM passage_words w JOIN passages p ON p.id = w.rowid WHERE p.kind = 'note'").all<{ path: string }>()).results.map((r) => r.path));
 		const known = new Map(rows.map((r) => [r.path, searchable?.has(r.path) === false ? '' : r.sha256]));
 		let changed = 0;
 
@@ -88,10 +92,7 @@ export class NotesIndex {
 		const gone = [...known.keys()].filter((p) => !disk.has(p));
 		for (const path of gone) {
 			this.#seen.delete(path);
-			await this.#db.batch([
-				this.#db.prepare('DELETE FROM notes WHERE path = ?').bind(path),
-				this.#db.prepare('DELETE FROM note_sections WHERE path = ?').bind(path)
-			]);
+			await this.#db.batch([this.#db.prepare('DELETE FROM notes WHERE path = ?').bind(path), ...deletePassages(this.#db, noteSource(path))]);
 			changed++;
 		}
 		await this.#files();
@@ -109,10 +110,11 @@ export class NotesIndex {
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 				)
 				.bind(path, course, meta.title, text, sha, Buffer.byteLength(text), mtime, meta.date, JSON.stringify(meta.tags)),
-			this.#db.prepare('DELETE FROM note_sections WHERE path = ?').bind(path),
-			...sectionsOf(text).map((s) =>
-				this.#db.prepare('INSERT INTO note_sections (path, course, title, heading, body) VALUES (?, ?, ?, ?, ?)').bind(path, course, meta.title, s.heading, s.body)
-			)
+			...(await replacePassages(
+				this.#db,
+				noteSource(path),
+				sectionsOf(text).map((s) => ({ kind: 'note' as const, title: meta.title, course, place: s.heading, at: 0, body: s.body }))
+			))
 		]);
 	}
 

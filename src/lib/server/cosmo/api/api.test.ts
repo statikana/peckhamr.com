@@ -17,16 +17,16 @@ async function cosmo(t: { after(fn: () => void): void }) {
 	const dir = mkdtempSync(join(tmpdir(), 'cosmo-api-'));
 	const root = join(dir, 'cosmo');
 	const site = openSqlite(':memory:', { migrate: ['auth', 'drive'] });
-	const notes = openSqlite(':memory:', { migrate: ['notes'] });
+	const index = openSqlite(':memory:', { migrate: ['index'] });
 	const drive = site;
 	const users = site;
 	const files = new CosmoStore(join(dir, 'files'), root);
 	const tree = new CosmoTree(root, drive, files, OWNER_USER_ID);
 	await ensureOwnerSeed(users);
-	replaceServices({ site, notes, files, cosmo: tree });
+	replaceServices({ site, index, files, cosmo: tree });
 	await addOwnerToken(site, KEY);
 	t.after(() => {
-		for (const db of [site, notes]) db.close();
+		for (const db of [site, index]) db.close();
 		rmSync(dir, { recursive: true });
 	});
 	const send = (handler: unknown, query: string, init: RequestInit = {}) => {

@@ -10,7 +10,7 @@ import {
 } from '../../../../lib/courses/plansDb.ts';
 
 export const GET: RequestHandler = async ({ request }) => {
-	const db = services().notes;
+	const db = services().site;
 	const auth = await resolveAuth(request);
 	const user = auth?.user ?? null;
 	if (!user) {
@@ -43,7 +43,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ ok: false, detail: 'Invalid JSON request body' }, { status: 400 });
 	}
 
-	const db = services().notes;
+	const db = services().site;
 	const auth = await resolveAuth(request);
 	const user = auth?.user ?? null;
 
@@ -78,7 +78,7 @@ export const POST: RequestHandler = async ({ request }) => {
 };
 
 export const DELETE: RequestHandler = async ({ request }) => {
-	const db = services().notes;
+	const db = services().site;
 	const auth = await resolveAuth(request);
 	const user = auth?.user ?? null;
 	if (!user) {

@@ -207,8 +207,6 @@ test('runMaintenance runs every step and records the outcome', async () => {
 	const { bucket, objects, aborted } = fakeStore();
 	const drive = driveDb();
 	applyMigrations(drive, 'auth');
-	const notes = openSqlite(':memory:');
-	applyMigrations(notes, 'notes');
 	const now = Date.parse('2026-12-13T09:17:00Z');
 	await drive
 		.prepare(
@@ -219,7 +217,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 		.run();
 
 	const results = await runMaintenance(
-		{ site: drive, notes, files: bucket },
+		{ site: drive, files: bucket },
 		now
 	);
 	assert.deepEqual(
@@ -235,7 +233,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 			['expired_auth', true]
 		]
 	);
-	for (const name of ['peckhamr_site', 'peckhamr_notes'])
+	for (const name of ['peckhamr_site'])
 		assert.ok(objects.has(`${BACKUP_PREFIX}2026-12-13/${name}.sql.gz`), name);
 	assert.deepEqual(aborted, ['up-stale']);
 	assert.ok(String(objects.get(LAST_RUN_KEY)).includes('"ran_at"'));
@@ -243,6 +241,9 @@ test('runMaintenance runs every step and records the outcome', async () => {
 
 test('a failing backup skips pruning but still runs cleanup', async () => {
 	const { bucket } = fakeStore();
+	bucket.put = async () => {
+		throw new Error('the disk is full');
+	};
 	const drive = driveDb();
 	applyMigrations(drive, 'auth');
 	const results = await runMaintenance({ site: drive, files: bucket }, Date.now());
@@ -275,13 +276,11 @@ test('old backups are kept when today\'s don\'t verify', async () => {
 	const { bucket, objects } = fakeStore();
 	const drive = driveDb();
 	applyMigrations(drive, 'auth');
-	const notes = openSqlite(':memory:');
-	applyMigrations(notes, 'notes');
 	const now = Date.parse('2026-12-13T09:17:00Z');
 	await bucket.put(`${BACKUP_PREFIX}2026-10-01/peckhamr_site.sql.gz`, 'old');
 	// A stray broken file in today's folder makes verification fail.
 	await bucket.put(`${BACKUP_PREFIX}2026-12-13/zz_broken.sql.gz`, await gzip('not sql at all'));
-	const results = await runMaintenance({ site: drive, notes, files: bucket }, now);
+	const results = await runMaintenance({ site: drive, files: bucket }, now);
 	assert.equal(results.find((r) => r.step === 'verify_backup')?.ok, false);
 	assert.ok(!results.some((r) => r.step === 'prune_backups'));
 	assert.ok(objects.has(`${BACKUP_PREFIX}2026-10-01/peckhamr_site.sql.gz`));

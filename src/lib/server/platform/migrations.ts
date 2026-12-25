@@ -8,7 +8,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-export const DOMAINS = ['auth', 'drive', 'notes'] as const;
+export const DOMAINS = ['auth', 'drive', 'index'] as const;
 export type MigrationDomain = (typeof DOMAINS)[number];
 
 export interface Migration {

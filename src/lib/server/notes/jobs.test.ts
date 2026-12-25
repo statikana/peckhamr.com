@@ -10,9 +10,9 @@ const SCAN = new Uint8Array([0xff, 0xd8, 0xff, 1]).buffer;
 const page = (more: Partial<ReadPage> = {}): ReadPage => ({ kind: 'notes', course: 'quantum', sure: 'high', title: 'Homodyne', date: '', taken: '2026-12-20', text: '$x$', ...more });
 
 function setup(t: { after(fn: () => void): void }) {
-	const dbs = { site: openSqlite(':memory:', { migrate: ['drive'] }), notes: openSqlite(':memory:', { migrate: ['notes'] }) };
+	const dbs = { site: openSqlite(':memory:', { migrate: ['drive'] }), index: openSqlite(':memory:', { migrate: ['index'] }) };
 	const { bucket } = tempStore();
-	t.after(() => (dbs.site.close(), dbs.notes.close()));
+	t.after(() => (dbs.site.close(), dbs.index.close()));
 	const sent: Array<Record<string, string>> = [];
 	let broken = '';
 	const place: Place = async (req) => {
@@ -35,18 +35,18 @@ const addNote = (db: Database, path: string) => db.prepare("INSERT INTO notes (p
 
 test('a photo is read and filed by itself', async (t) => {
 	const { dbs, sent, photo, read } = setup(t);
-	await addNote(dbs.notes, 'quantum/topics/Homodyne & Heterodyne Detection.md');
-	await addNote(dbs.notes, 'quantum/recordings/Lecture 22 - Shot Noise.md');
+	await addNote(dbs.index, 'quantum/topics/Homodyne & Heterodyne Detection.md');
+	await addNote(dbs.index, 'quantum/recordings/Lecture 22 - Shot Noise.md');
 	const { id, job } = await photo({ hint: 'from class' });
 	const options = JSON.parse(String(job.ticket.options.studio));
 	assert.equal(options.courses.quantum, 'EECS 498 Quantum Photonics');
 	assert.equal(options.topics.quantum, 'Shot Noise; Homodyne & Heterodyne Detection');
 	assert.equal(options.hint, 'from class');
 	assert.equal(job.ticket.limits.gpu, false);
-	assert.equal((await listUploads(dbs.notes))[0].status, 'queued');
+	assert.equal((await listUploads(dbs.site))[0].status, 'queued');
 	await read(job.job.id, page());
 	assert.deepEqual(sent, [{ kind: 'photo', course: 'quantum', date: '2026-12-20', title: 'Homodyne', text: '$x$', name: 'IMG_1.heic' }]);
-	const [u] = await listUploads(dbs.notes);
+	const [u] = await listUploads(dbs.site);
 	assert.deepEqual([u.id, u.status, u.path], [id, 'filed', 'classes/quantum/notes/x.md']);
 });
 
@@ -54,17 +54,17 @@ test('what is unclear waits for someone, personal photos go nowhere', async (t) 
 	const { dbs, bucket, sent, place, photo, read } = setup(t);
 	for (const p of [page({ sure: 'low' }), page({ course: '' }), page({ taken: '' }), page({ kind: 'personal', course: '' })]) await read((await photo()).job.job.id, p);
 	assert.equal(sent.length, 0);
-	const list = await listUploads(dbs.notes);
+	const list = await listUploads(dbs.site);
 	assert.deepEqual(list.map((u) => u.status).sort(), ['personal', 'waiting', 'waiting', 'waiting']);
 	const undated = list.find((u) => u.page?.course && !u.page.date)!;
-	await assert.rejects(fileUpload(dbs.notes, bucket, undated.id, {}, NOW, place), /which day/);
+	await assert.rejects(fileUpload(dbs.site, bucket, undated.id, {}, NOW, place), /which day/);
 	const unclear = list.find((u) => u.status === 'waiting' && !u.page!.course)!;
-	await assert.rejects(fileUpload(dbs.notes, bucket, unclear.id, { course: 'stats', date: 'tomorrow' }, NOW, place), /date/);
-	await fileUpload(dbs.notes, bucket, unclear.id, { course: 'stats', date: '2026-12-01' }, NOW, place);
+	await assert.rejects(fileUpload(dbs.site, bucket, unclear.id, { course: 'stats', date: 'tomorrow' }, NOW, place), /date/);
+	await fileUpload(dbs.site, bucket, unclear.id, { course: 'stats', date: '2026-12-01' }, NOW, place);
 	assert.deepEqual([sent[0].course, sent[0].date], ['stats', '2026-12-01']);
-	await fileUpload(dbs.notes, bucket, unclear.id, { course: 'stats' }, NOW, place);
+	await fileUpload(dbs.site, bucket, unclear.id, { course: 'stats' }, NOW, place);
 	assert.equal(sent.length, 1, 'filed once');
-	await deleteUpload(dbs.notes, bucket, unclear.id);
+	await deleteUpload(dbs.site, bucket, unclear.id);
 	assert.equal(await bucket.head(`note-uploads/${unclear.id}/scan`), null);
 });
 
@@ -73,22 +73,22 @@ test('nothing is lost when the vault or the reading fails', async (t) => {
 	fail('The vault isn’t answering');
 	const a = await photo();
 	await read(a.job.job.id, page());
-	let u = (await listUploads(dbs.notes))[0];
+	let u = (await listUploads(dbs.site))[0];
 	assert.deepEqual([u.status, u.error, u.page!.text], ['waiting', 'The vault isn’t answering', '$x$']);
 	fail('');
-	await fileUpload(dbs.notes, bucket, a.id, {}, NOW, place);
+	await fileUpload(dbs.site, bucket, a.id, {}, NOW, place);
 
 	const b = await photo();
 	await failJob(dbs.site, b.job.job.id, 'rig', 'Too dark', '', NOW);
 	await noteJobDone(dbs, bucket, b.job.job.id, NOW, place);
-	u = (await listUploads(dbs.notes)).find((x) => x.id === b.id)!;
+	u = (await listUploads(dbs.site)).find((x) => x.id === b.id)!;
 	assert.deepEqual([u.status, u.error], ['error', 'Too dark']);
 	await assert.rejects(photo({ name: 'x.pdf', mime: 'application/pdf' }), /photo/);
 });
 
 test('a lecture becomes a note in its course', async (t) => {
 	const { dbs, bucket, sent, place, fail } = setup(t);
-	await addNote(dbs.notes, 'quantum/topics/A.md');
+	await addNote(dbs.index, 'quantum/topics/A.md');
 	const ask = (course: string, date = '2026-11-09') => queueLecture(dbs, bucket, { ownerId: 'me', name: 'l.mp4', mime: 'video/mp4', from: new ArrayBuffer(3), course, date, runnerSecret: 's' }, NOW);
 	await assert.rejects(ask('career'), /courses/);
 	await assert.rejects(ask('quantum', '9 nov'), /date/);
@@ -109,7 +109,7 @@ test('a lecture becomes a note in its course', async (t) => {
 
 test('a lecture made from a recording in Cosmo leaves its transcript as the file\'s search text', async (t) => {
 	const { dbs, bucket, place } = setup(t);
-	await addNote(dbs.notes, 'quantum/topics/A.md');
+	await addNote(dbs.index, 'quantum/topics/A.md');
 	await dbs.site.prepare("INSERT INTO drive_files (id, owner_id, name, mime_type, r2_key, created_at, updated_at) VALUES ('fil_rec', 'me', 'l.mp4', 'video/mp4', 'cosmo:Lectures/l.mp4', 1, 1)").run();
 	const id = await queueLecture(dbs, bucket, { ownerId: 'me', name: 'l.mp4', mime: 'video/mp4', from: new ArrayBuffer(3), course: 'quantum', date: '2026-11-09', runnerSecret: 's', cosmoFileId: 'fil_rec' }, NOW);
 	await claimJob(dbs.site, 'rig', ['lecture_notes'], NOW);
@@ -133,6 +133,6 @@ test('the day of a page: written if believable, else the camera, else nobody kno
 
 test('courses come from the vault', async (t) => {
 	const { dbs } = setup(t);
-	await addNote(dbs.notes, 'math_217/a.md');
-	assert.deepEqual((await noteCourses(dbs.notes)).courses, { math_217: 'Math 217' });
+	await addNote(dbs.index, 'math_217/a.md');
+	assert.deepEqual((await noteCourses(dbs.index)).courses, { math_217: 'Math 217' });
 });

@@ -1,4 +1,4 @@
-/** Search in the class notes, by section (the note_sections index, kept by notes/vaultIndex.ts). */
+/** Search in the class notes, by section: their passages in the index (search/store.ts, kept by notes/vaultIndex.ts). */
 import { plain } from '../../notes/sections.ts';
 
 export interface NoteHit {
@@ -35,11 +35,11 @@ export async function searchSections(db: Database, q: string, { course = '', lim
 			await db
 				.prepare(
 					// A hit in the title or heading says more than one in the text.
-					`SELECT s.path, s.course, s.title, s.heading, s.body, n.updated_at,
-					        snippet(note_sections, 4, '', '', ' … ', 28) AS snippet
-					 FROM note_sections s JOIN notes n ON n.path = s.path
-					 WHERE note_sections MATCH ? AND (? = '' OR s.course = ?)
-					 ORDER BY bm25(note_sections, 0, 0, 6.0, 4.0, 1.0) LIMIT ?`
+					`SELECT n.path, p.course, p.title, p.place AS heading, p.body, n.updated_at,
+					        snippet(passage_words, 2, '', '', ' … ', 28) AS snippet
+					 FROM passage_words w JOIN passages p ON p.id = w.rowid JOIN notes n ON n.path = substr(p.source, 6)
+					 WHERE passage_words MATCH ? AND p.kind = 'note' AND (? = '' OR p.course = ?)
+					 ORDER BY bm25(passage_words, 6.0, 4.0, 1.0) LIMIT ?`
 				)
 				.bind(match, course, course, limit)
 				.all<SectionHit>()

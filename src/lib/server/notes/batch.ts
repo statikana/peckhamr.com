@@ -23,7 +23,7 @@ export function dayInName(name: string): string {
 }
 
 export async function queueRecordingBatch(
-	dbs: { site: Database; notes: Database },
+	dbs: { site: Database; index: Database },
 	bucket: FileStore,
 	tree: Pick<CosmoTree, 'abs'>,
 	input: { ownerId: string; folderId: string; op: BatchOp; course?: string; runnerSecret: string },

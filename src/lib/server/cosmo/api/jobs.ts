@@ -72,7 +72,7 @@ export const studioCancel: Action = async ({ db, now, body }) => ok({ cancelled:
 /** The rig runner's calls (runner_claim, runner_complete, ...). Null: not one of them. */
 export function runnerAction({ db, files, now, body }: Pick<Call, 'db' | 'files' | 'now' | 'body'>): Promise<Response | null> {
 	// Finished class notes go on to the vault.
-	const done = (id: string) => noteJobDone({ site: db, notes: services().notes }, files, id, Date.now()).catch((err) => console.error('note job', id, err));
+	const done = (id: string) => noteJobDone({ site: db, index: services().index }, files, id, Date.now()).catch((err) => console.error('note job', id, err));
 	return runnerCall(db, files, String(body.action || ''), body, now, async (id) => void (await done(id)));
 }
 

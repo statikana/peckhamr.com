@@ -4,7 +4,7 @@ import { services } from '../../../../../lib/server/platform/services.ts';
 import { getPlanSnapshotById } from '../../../../../lib/courses/plansDb.ts';
 
 export const GET: RequestHandler = async ({ params }) => {
-	const db = services().notes;
+	const db = services().site;
 	const snapshot = await getPlanSnapshotById(db, params.id);
 	if (!snapshot) {
 		return json({ ok: false, detail: 'Shared plan not found' }, { status: 404 });

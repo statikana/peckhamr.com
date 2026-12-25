@@ -11,7 +11,7 @@ import { NotesIndex } from './vaultIndex.ts';
 
 function vault(t: { after(fn: () => void): void }) {
 	const root = mkdtempSync(join(tmpdir(), 'vault-'));
-	const db = openSqlite(':memory:', { migrate: ['notes'] });
+	const db = openSqlite(':memory:', { migrate: ['index'] });
 	t.after(() => (db.close(), rmSync(root, { recursive: true, force: true })));
 	let clock = 1_700_000_000;
 	const put = (path: string, text: string) => {

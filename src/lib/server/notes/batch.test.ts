@@ -17,8 +17,8 @@ test('the day of a recording comes from its name', () => {
 
 test('every recording in a folder, once, behind everyone else', async (t) => {
 	const site = openSqlite(':memory:', { migrate: ['drive'] });
-	const notes = openSqlite(':memory:', { migrate: ['notes'] });
-	t.after(() => (site.close(), notes.close()));
+	const index = openSqlite(':memory:', { migrate: ['index'] });
+	t.after(() => (site.close(), index.close()));
 	const { bucket } = tempStore();
 	const root = mkdtempSync(join(tmpdir(), 'batch-'));
 	const tree = { abs: (rel: string) => join(root, rel) };
@@ -30,8 +30,8 @@ test('every recording in a folder, once, behind everyone else', async (t) => {
 	await file('f2', '2026-09-04 lecture.mp4');
 	await file('f3', 'slides.pdf', 'application/pdf');
 	await site.prepare("INSERT INTO drive_file_text (file_id, owner_id, source, text, updated_at) VALUES ('f2', 'me', 'transcript', 'hi', 1)").run();
-	await notes.prepare("INSERT INTO notes (path, course, title, content, sha256, updated_at) VALUES ('eecs280/topics/A.md', 'eecs280', 'A', '', '', 0)").run();
-	const batch = (op: 'lecture_notes' | 'transcribe') => queueRecordingBatch({ site, notes }, bucket, tree, { ownerId: 'me', folderId: 'fld_l', op, course: 'eecs280', runnerSecret: 's' }, NOW);
+	await index.prepare("INSERT INTO notes (path, course, title, content, sha256, updated_at) VALUES ('eecs280/topics/A.md', 'eecs280', 'A', '', '', 0)").run();
+	const batch = (op: 'lecture_notes' | 'transcribe') => queueRecordingBatch({ site, index }, bucket, tree, { ownerId: 'me', folderId: 'fld_l', op, course: 'eecs280', runnerSecret: 's' }, NOW);
 
 	const words = await batch('transcribe');
 	assert.deepEqual(words.queued.map((q) => q.name), ['2026-09-02 lecture.mp4']);
