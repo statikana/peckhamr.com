@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openSqlite } from '../platform/sqlite.ts';
-import { forecast, pruneReadings, record, series, uptime } from './history.ts';
+import { connection, forecast, pruneReadings, record, series, uptime } from './history.ts';
+import { findProblems } from './alerts.ts';
 import { cost, wattsNow } from './power.ts';
 import type { RigStatus } from './status.ts';
 
@@ -74,4 +75,20 @@ test('a disk weeks from full is a problem long before 90%', async () => {
 	assert.deepEqual(keys({ '/': { perDay: 5e9, daysLeft: 25 } }), []);
 	assert.deepEqual(keys({ '/': { perDay: 5e9, daysLeft: 25 } }, ['fills:/']), ['fills:/'], 'announced, it stays until it is clearly better');
 	assert.deepEqual(keys({ '/': { perDay: 0, daysLeft: null } }), []);
+});
+
+test('a slow connection is told from a slow hour, once there are two weeks to compare with', async () => {
+	const at = (test: number) => START + test * 4 * 3600_000;
+	const after = async (tests: number, down: (i: number) => number, up = 22) => {
+		const db = openSqlite(':memory:', { migrate: ['drive'] });
+		for (let i = 0; i < tests; i++) await record(db, rig({ speed: { at: at(i), down_mbps: down(i), up_mbps: up, ping_ms: 50, jitter_ms: 5, peers: [] } }), at(i));
+		const net = await connection(db, at(tests - 1) + MIN);
+		db.close();
+		const titles = (open: string[]) => findProblems(rig({ updated_at: START }), null, START, new Set(open), { net }).flatMap((p) => (p.key === 'net' ? [p.title] : []));
+		return [net && Math.round((net.lately / net.usual) * 100), titles([]), titles(['net'])];
+	};
+	assert.deepEqual(await after(60, () => 5), [null, [], []], 'ten days in');
+	assert.deepEqual(await after(100, (i) => (i > 96 ? 50 : 200)), [25, ['The internet is slow: 50 Mbit/s download'], ['The internet is slow: 50 Mbit/s download']]);
+	assert.deepEqual(await after(100, (i) => (i === 99 ? 20 : 200)), [70, [], []], 'one slow test');
+	assert.deepEqual((await after(100, (i) => (i > 96 ? 100 : 200))).map((x) => (Array.isArray(x) ? x.length : x)), [50, 0, 1], 'better, but not over yet');
 });

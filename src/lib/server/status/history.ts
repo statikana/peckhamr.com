@@ -138,3 +138,28 @@ export async function forecast(db: Database, mount: string, free: number, now: n
 	const perDay = changes.reduce((sum, c) => sum + c, 0) / changes.length;
 	return { perDay, daysLeft: perDay > 1024 * 1024 ? Math.floor(free / perDay) : null };
 }
+
+export interface Slower {
+	/** The way it's slow, and how fast it is lately and usually, in Mbit/s. */
+	way: 'download' | 'upload';
+	lately: number;
+	usual: number;
+}
+
+/**
+ * The connection's last three tests (about half a day) against the middle one of the three weeks
+ * before. Null while there aren't two weeks to compare with, or when the last test is a day old.
+ */
+export async function connection(db: Database, now: number): Promise<Slower | null> {
+	const DAY = 86_400_000;
+	let worst: Slower | null = null;
+	for (const [metric, way] of [['net.down', 'download'], ['net.up', 'upload']] as const) {
+		const tests = await series(db, metric, 'h', now - 22 * DAY);
+		const [last, before] = [tests.slice(-3), tests.slice(0, -3)];
+		if (before.length < 40 || now - before[0].at < 14 * DAY || now - last[2].at > DAY) return null;
+		const usual = before.map((p) => p.avg).sort((a, b) => a - b)[Math.floor(before.length / 2)];
+		const lately = last.reduce((sum, p) => sum + p.avg, 0) / 3;
+		if (!worst || lately / usual < worst.lately / worst.usual) worst = { way, lately, usual };
+	}
+	return worst;
+}

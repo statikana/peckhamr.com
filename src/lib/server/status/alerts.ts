@@ -3,7 +3,7 @@
  * for (webPush.ts). server/site/main.ts runs checkAlerts every minute.
  *
  *   - What counts as a problem: `findProblems`, from the rig's own report (status.ts), how fast its
- *     disks fill (history.ts) and the last nightly maintenance run. Each has to last a while first, so a deploy or a short burst of heat
+ *     disks fill and how slow its connection got (history.ts), and the last nightly maintenance run. Each has to last a while first, so a deploy or a short burst of heat
  *     says nothing.
  *   - One message when it starts, one a day while it lasts (fewer for what can wait), one when it's over.
  *   - What is open is kept in device_state, so a restart of the site doesn't repeat messages.
@@ -11,7 +11,7 @@
  * The site can't report its own death: an outside uptime check does that.
  */
 import { write } from './activity.ts';
-import { forecast } from './history.ts';
+import { connection, forecast, type Slower } from './history.ts';
 import { readLaptopCopy, type LaptopCopy } from './laptopCopy.ts';
 import { readLecturesSeen, signInWanted, type LecturesSeen } from '../notes/arrivals.ts';
 import type { RigStatus, StatusReport } from './status.ts';
@@ -49,6 +49,8 @@ const DISK_NAMES: Record<string, string> = { '/': "The rig's main disk", '/var/l
 interface Known {
 	/** How fast each disk fills (history.ts), by where it's mounted. */
 	fills?: Record<string, { perDay: number; daysLeft: number | null } | null>;
+	/** The connection lately, against what's usual (history.ts). */
+	net?: Slower | null;
 	/** The laptop's daily copy (laptopCopy.ts). */
 	laptop?: LaptopCopy | null;
 	/** When the laptop could last look for new lectures. */
@@ -61,7 +63,7 @@ export function findProblems(
 	maintenance: StatusReport['maintenance'],
 	now: number,
 	open: ReadonlySet<string> = new Set(),
-	{ fills = {}, laptop = null, lectures = null }: Known = {}
+	{ fills = {}, net = null, laptop = null, lectures = null }: Known = {}
 ): Problem[] {
 	const out: Problem[] = [];
 	const add = (key: string, title: string, body: string, minutes: number, every?: number) => out.push({ key, title, body, after: minutes * MIN, every });
@@ -118,6 +120,9 @@ export function findProblems(
 		}
 	}
 
+	if (net && net.lately < net.usual * (open.has('net') ? 0.6 : 0.4)) {
+		add('net', `The internet is slow: ${Math.round(net.lately)} Mbit/s ${net.way}`, `Over the last three tests. Usually it's ${Math.round(net.usual)}.`, 0, 7);
+	}
 	if (maintenance) {
 		const failed = maintenance.steps.filter((s) => !s.ok);
 		if (failed.length) add('maintenance', 'Nightly backup or cleanup failed', failed.map((s) => `${s.step}: ${s.error || 'failed'}`).join('\n').slice(0, 300), 0);
@@ -176,7 +181,7 @@ export async function checkAlerts(db: Database, rig: RigStatus | null, maintenan
 	const before = await readAlerts(db);
 	const announced = new Set(before.filter((p) => p.notified).map((p) => p.key));
 	const fills = Object.fromEntries(await Promise.all((rig?.disks ?? []).map(async (d) => [d.mount, await forecast(db, d.mount, d.avail, now)] as const)));
-	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, { fills, laptop: await readLaptopCopy(db), lectures: await readLecturesSeen(db) }), now);
+	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, { fills, net: await connection(db, now), laptop: await readLaptopCopy(db), lectures: await readLecturesSeen(db) }), now);
 	for (const e of log) await write(db, e.what, e.title, e.detail, {}, now).catch((err) => console.error('[activity]', err));
 	// Only the owner can sign a device up (push_subscribe).
 	const owners = send.length ? (await db.prepare('SELECT DISTINCT owner_id FROM push_subscriptions').all<{ owner_id: string }>()).results : [];
