@@ -1,6 +1,7 @@
 <script lang="ts">
 	import SiteBar from '../../../lib/bloom/SiteBar.svelte';
 	import StatusTabs from '../../../lib/StatusTabs.svelte';
+	import WeekCard from '../../../lib/status/WeekCard.svelte';
 	import { sentence } from '../../../lib/status/activity';
 	import type { Entry } from '../../../lib/server/status/activity';
 	import '../../../lib/status/status.css';
@@ -51,6 +52,7 @@
 				<a href="/status/log/{key ? `?show=${key}` : ''}" class:on={(data.kind ?? '') === key} aria-current={(data.kind ?? '') === key ? 'page' : undefined}>{label}</a>
 			{/each}
 		</nav>
+		{#if data.week}<WeekCard week={data.week} now={data.now} />{/if}
 		{#each days as d (d.day)}
 			<section class="card">
 				<h2>{d.day}</h2>

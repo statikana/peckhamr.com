@@ -60,12 +60,15 @@ The site checks the rig every minute ([`alerts.ts`](../src/lib/server/status/ale
 | A service isn't running, or any systemd unit failed | After 5 minutes. Ollama may be off while a game or a reservation has the GPU |
 | A drive may be failing | Its own health data (SMART) or btrfs error counters, read every half hour |
 | Nightly maintenance | A step failed, or it hasn't run for 3 days |
+| The laptop's copy | It hasn't worked for 5 days (the laptop reports each one) |
 | A new version of the site | It didn't build or start, or it's held |
 | The rig's health report is old | After 10 minutes |
 
 To try it: `systemd-run --unit=alert-test false` on the rig, wait 8 minutes, then `systemctl reset-failed alert-test`.
 
 If the rig, its internet or the site is down, the site can't say so. UptimeRobot watches from outside for that.
+
+On Sunday at 18:00 the same devices get the week in a few lines ([`weekly.ts`](../src/lib/server/status/weekly.ts)): problems, backups, disk growth, jobs, files through links, visitors, power. The same numbers are on top of `/status/log`.
 
 ### Where the numbers come from
 

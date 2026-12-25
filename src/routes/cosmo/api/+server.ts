@@ -53,7 +53,8 @@ const POST_ACTIONS = new Map<string, Action>(
 		push_status: devices.pushStatus,
 		push_subscribe: devices.pushSubscribe,
 		push_unsubscribe: devices.pushUnsubscribe,
-		push_remove: devices.pushRemove
+		push_remove: devices.pushRemove,
+		laptop_copy: devices.laptopCopy
 	})
 );
 

@@ -6,6 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import { env, services } from '../platform/services.ts';
 import { forecast } from './history.ts';
+import { readLaptopCopy, type LaptopCopy } from './laptopCopy.ts';
 
 export interface StorageArea {
 	label: string;
@@ -44,7 +45,7 @@ export interface DiskTrend {
 /** Where the readings watch each of rig_storage.py's file systems (rig_status.py: RIG_STATUS_DISKS). */
 const WATCHED: Record<string, string> = { '/': '/', '/srv/hdd': '/var/lib/peckhamr/files' };
 
-export async function readStorage(now = Date.now()): Promise<{ report: StorageReport | null; trends: Record<string, DiskTrend | null> }> {
+export async function readStorage(now = Date.now()): Promise<{ report: StorageReport | null; trends: Record<string, DiskTrend | null>; laptop: LaptopCopy | null }> {
 	const file = env('RIG_STORAGE_FILE') || '/run/rig-status/storage.json';
 	const report = await readFile(file, 'utf8').then((s) => JSON.parse(s) as StorageReport, () => null);
 	const db = services().site;
@@ -54,5 +55,5 @@ export async function readStorage(now = Date.now()): Promise<{ report: StorageRe
 		if (!watched) continue;
 		trends[part.mount!] = await forecast(db, watched, part.free ?? 0, now);
 	}
-	return { report, trends };
+	return { report, trends, laptop: await readLaptopCopy(db) };
 }

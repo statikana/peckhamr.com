@@ -24,6 +24,7 @@ import {
 import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, inferDeviceLabel, jsonResponse } from '../../../lib/server/platform/http.ts';
 import { env, services } from '../../../lib/server/platform/services.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../lib/server/auth/oauth.ts';
+import { note } from '../../../lib/server/status/activity.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -174,6 +175,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			String(body.label || '')
 		);
 		if (!res.ok) return jsonResponse({ ok: false, error: res.error }, 400);
+		note('keys', guard.auth.user.username, `linked ${res.email}`);
 		const identities = await listUserIdentities(db, guard.auth.user.id);
 		return jsonResponse({ ok: true, email: res.email, identities });
 	}
@@ -189,6 +191,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			String(body.provider_id || '')
 		);
 		if (!res.ok) return jsonResponse({ ok: false, error: res.error }, 400);
+		note('keys', guard.auth.user.username, `unlinked a ${String(body.provider || '')} account`);
 		const identities = await listUserIdentities(db, guard.auth.user.id);
 		return jsonResponse({ ok: true, identities });
 	}
@@ -200,6 +203,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
 		const scopes = String(body.scopes || FULL_SCOPES);
 		if (scopes !== FULL_SCOPES && scopes !== RUNNER_SCOPE) return jsonResponse({ ok: false, error: `scopes: '${RUNNER_SCOPE}', or leave it out` }, 400);
 		const created = await createApiToken(db, guard.auth.user.id, String(body.name || 'Device Token'), scopes);
+		note('keys', guard.auth.user.username, `made the token “${created.name}”`);
 		const apiTokens = await listApiTokens(db, guard.auth.user.id);
 		return jsonResponse({ ok: true, created, apiTokens });
 	}
@@ -208,7 +212,9 @@ export const POST: RequestHandler = async ({ request, url }) => {
 	if (action === 'revoke_token') {
 		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
+		const gone = (await listApiTokens(db, guard.auth.user.id)).find((t) => t.id === body.id);
 		await revokeApiToken(db, guard.auth.user.id, String(body.id || ''));
+		if (gone) note('keys', guard.auth.user.username, `revoked the token “${gone.name}”`);
 		const apiTokens = await listApiTokens(db, guard.auth.user.id);
 		return jsonResponse({ ok: true, apiTokens });
 	}
@@ -217,7 +223,8 @@ export const POST: RequestHandler = async ({ request, url }) => {
 	if (action === 'revoke_session') {
 		const auth = await resolveAuth(request);
 		if (!auth) return jsonResponse({ ok: false, error: 'Authentication required' }, 401);
-		await revokeSessionByHash(db, auth.user.id, String(body.id_hash || ''));
+		const gone = (await listUserSessions(db, auth.user.id)).find((x) => x.id_hash === body.id_hash);
+		if ((await revokeSessionByHash(db, auth.user.id, String(body.id_hash || ''))) && gone) note('keys', auth.user.username, `signed out ${gone.device_label}`);
 		const sessions = await listUserSessions(db, auth.user.id, auth.sessionToken);
 		return jsonResponse({ ok: true, sessions });
 	}

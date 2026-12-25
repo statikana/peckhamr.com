@@ -1,5 +1,5 @@
 // Global types for the server's databases and file store: exactly what sqlite.ts (node:sqlite) and
-// node/fileStore.ts (files on disk with a SQLite index) offer, so anything else is a type error.
+// fileStore.ts (plain files on disk) offer, so anything else is a type error.
 
 type FileStoreModule = typeof import('./lib/server/platform/fileStore.ts');
 

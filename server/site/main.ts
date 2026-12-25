@@ -34,6 +34,7 @@ import { embedPending } from '../../src/lib/server/search/vectors.ts';
 import { noteVersion } from '../../src/lib/server/status/activity.ts';
 import { record } from '../../src/lib/server/status/history.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
+import { sendWeekly } from '../../src/lib/server/status/weekly.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
@@ -98,6 +99,7 @@ if (process.env.RIG_ALERTS === '1') {
 			if (rig && !rig.stale) await record(getDb('site'), rig, now).catch((err) => console.error('[peckhamr] readings failed:', err));
 			const { messages, sent } = await checkAlerts(getDb('site'), rig, await readMaintenance(), now);
 			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
+			if (await sendWeekly(getDb('site'), services().files, now)) log('the weekly summary is sent');
 		} catch (err) {
 			console.error('[peckhamr] alert check failed:', err);
 		} finally {

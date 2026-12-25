@@ -1,8 +1,12 @@
-/** Between the owner's devices: the shared clipboard, and notifications on the phone. */
+/** Between the owner's devices: the shared clipboard, notifications on the phone, and the laptop's daily copy. */
 import { readClipboard, waitForClipboard, writeClipboard } from '../clipboard.ts';
 import { getVapidKeys, notifyOwner, savePushSubscription } from '../../platform/webPush.ts';
 import { sha256Hex } from '../../platform/crypto.ts';
+import { saveLaptopCopy } from '../../status/laptopCopy.ts';
 import { no, ok, type Action } from './call.ts';
+
+/** How the laptop's backup went: {bytes, free, over, left_out} or {error}. */
+export const laptopCopy: Action = async ({ db, now, body }) => ok({ copy: await saveLaptopCopy(db, body, now) });
 
 /** With &since=<updated_at> the answer waits for news, up to 50 s. */
 export const clipboard: Action = async ({ db, url, request }) => {

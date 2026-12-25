@@ -91,7 +91,7 @@ export async function uptime(db: Database, days: number, now: number): Promise<U
 	const DAY = 86_400_000;
 	const today = Math.floor(now / DAY) * DAY;
 	const from = today - (days - 1) * DAY;
-	const { results } = await db.prepare("SELECT metric, at, n, total FROM readings WHERE span = 'h' AND metric LIKE 'up.%' AND at >= ? ORDER BY at").bind(from).all<{ metric: string; at: number; n: number; total: number }>();
+	const { results } = await db.prepare("SELECT metric, at, n, total FROM readings WHERE span = 'h' AND metric LIKE 'up.%' AND at >= ? AND at <= ? ORDER BY at").bind(from, now).all<{ metric: string; at: number; n: number; total: number }>();
 	// Readings began partway through their first hour: as many minutes before its end as it has readings.
 	const begin = results.find((r) => r.metric === 'up.site');
 	const first = begin ? begin.at + Math.max(0, 60 - begin.n) * 60_000 : now;

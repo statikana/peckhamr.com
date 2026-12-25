@@ -12,6 +12,7 @@
  */
 import { write } from './activity.ts';
 import { forecast } from './history.ts';
+import { readLaptopCopy, type LaptopCopy } from './laptopCopy.ts';
 import type { RigStatus, StatusReport } from './status.ts';
 import { notifyOwner, type Fetcher, type PushMessage } from '../platform/webPush.ts';
 
@@ -41,14 +42,21 @@ export interface OpenProblem extends Omit<Problem, 'after'> {
 
 const DISK_NAMES: Record<string, string> = { '/': "The rig's main disk", '/var/lib/peckhamr/files': "Cosmo's disk" };
 
+/** What the site knows besides the rig's report. */
+interface Known {
+	/** How fast each disk fills (history.ts), by where it's mounted. */
+	fills?: Record<string, { perDay: number; daysLeft: number | null } | null>;
+	/** The laptop's daily copy (laptopCopy.ts). */
+	laptop?: LaptopCopy | null;
+}
+
 /** `open`: keys of announced problems. Those have to get clearly better, not just dip under the line. */
 export function findProblems(
 	rig: RigStatus | null,
 	maintenance: StatusReport['maintenance'],
 	now: number,
 	open: ReadonlySet<string> = new Set(),
-	/** How fast each disk fills (history.ts), by where it's mounted. */
-	fills: Record<string, { perDay: number; daysLeft: number | null } | null> = {}
+	{ fills = {}, laptop = null }: Known = {}
 ): Problem[] {
 	const out: Problem[] = [];
 	const add = (key: string, title: string, body: string, minutes: number) => out.push({ key, title, body, after: minutes * MIN });
@@ -100,6 +108,8 @@ export function findProblems(
 		// The run is skipped when the rig is off or in Windows at that hour, so one missed night is normal.
 		else if (now - maintenance.at > 3 * DAY) add('maintenance', 'No nightly backup for 3 days', 'It runs at 09:17 UTC, when the rig is on.', 0);
 	}
+	// A laptop is closed or away for a few days now and then.
+	if (laptop?.at && now - laptop.at > 5 * DAY) add('laptop', `The laptop hasn't copied the rig for ${Math.floor((now - laptop.at) / DAY)} days`, laptop.error || "It's the only copy that isn't on the rig. It runs daily, when both are on.", 0);
 	return out;
 }
 
@@ -148,7 +158,7 @@ export async function checkAlerts(db: Database, rig: RigStatus | null, maintenan
 	const before = await readAlerts(db);
 	const announced = new Set(before.filter((p) => p.notified).map((p) => p.key));
 	const fills = Object.fromEntries(await Promise.all((rig?.disks ?? []).map(async (d) => [d.mount, await forecast(db, d.mount, d.avail, now)] as const)));
-	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, fills), now);
+	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, { fills, laptop: await readLaptopCopy(db) }), now);
 	for (const e of log) await write(db, e.what, e.title, e.detail, {}, now).catch((err) => console.error('[activity]', err));
 	// Only the owner can sign a device up (push_subscribe).
 	const owners = send.length ? (await db.prepare('SELECT DISTINCT owner_id FROM push_subscriptions').all<{ owner_id: string }>()).results : [];

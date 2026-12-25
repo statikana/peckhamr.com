@@ -95,6 +95,16 @@
 					<ul class="list">{#each report.biggest as f (f.path)}<li><b>{bytes(f.bytes)}</b><span><code>{f.path.replace('/srv/cosmo/', 'Cosmo/')}</code></span></li>{/each}</ul>
 				</section>
 				<section class="card">
+					<h2>The laptop's copy</h2>
+					{#if data.laptop?.at}
+						<p>{bytes(data.laptop.bytes)}, copied {ago(data.laptop.at, data.now)}. The laptop has {bytes(data.laptop.free)} left.</p>
+						<p class="muted">{data.laptop.over ? `Files over ${bytes(data.laptop.over)} don't fit there: ${bytes(data.laptop.left_out)} is only on the rig.` : 'Everything is in it.'}</p>
+					{:else}
+						<p class="muted">Not reported yet. It runs daily while the laptop is on.</p>
+					{/if}
+					{#if data.laptop?.error}<p class="tight">The last try failed: {data.laptop.error}</p>{/if}
+				</section>
+				<section class="card">
 					<h2>Snapshots</h2>
 					<p class="muted">What they hold that isn't in the files any more: what they cost.</p>
 					<ul class="list">{#each report.snapshots as s (s.label)}<li><b>{bytes(s.bytes)}</b><span>{s.label}<br /><span class="muted">{s.count} of them ({s.kept})</span></span></li>{/each}</ul>
