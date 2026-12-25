@@ -179,7 +179,7 @@
 
 {#snippet head(key: SortKey, label: string)}
 	<button type="button" class="h {key}" aria-label="Sort by {label.toLowerCase()}" onclick={() => sortBy(key)}>
-		{label}{#if sortKey === key}<span aria-hidden="true">{sortUp ? ' ↑' : ' ↓'}</span>{/if}
+		{label}{#if sortKey === key && !(ranked && !clicked)}<span aria-hidden="true">{sortUp ? ' ↑' : ' ↓'}</span>{/if}
 	</button>
 {/snippet}
 

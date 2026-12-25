@@ -1,4 +1,5 @@
 /** Search in the class notes, by section: their passages in the index (search/store.ts, kept by notes/vaultIndex.ts). */
+import { mathText } from '../../notes/mathText.ts';
 import { plain } from '../../notes/sections.ts';
 
 export interface NoteHit {
@@ -52,7 +53,7 @@ export async function searchSections(db: Database, q: string, { course = '', lim
 
 /** A cut-out of a note without its markup, some of which may be cut in half. */
 export const unmarked = (s: string) =>
-	plain(s.replace(/\s+/g, ' '))
+	plain(mathText(s.replace(/\s+/g, ' ')))
 		.replace(/!?\[\[(?:[^\]|]*\|)?|\]\]/g, '')
 		.replace(/\*+|(^|… )(?:[->#]+ )+/g, '$1')
 		.trim();

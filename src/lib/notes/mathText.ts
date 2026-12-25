@@ -1,6 +1,6 @@
 /** Signs for LaTeX commands, for one-line snippets where nothing renders math. */
 const SIGNS: Record<string, string> = Object.fromEntries(
-	`oint ∮|iint ∬|int ∫|sum Σ|prod Π|partial ∂|nabla ∇|infty ∞|cdot ·|times ×|pm ±|leq ≤|le ≤|geq ≥|ge ≥|neq ≠|ne ≠|approx ≈|sim ~|equiv ≡|propto ∝|in ∈|sqrt √|hbar ħ|ell ℓ|dagger †|otimes ⊗|oplus ⊕|langle ⟨|rangle ⟩|vert ||rightarrow →|to →|longrightarrow →|Rightarrow ⇒|implies ⇒|leftarrow ←|downarrow ↓|uparrow ↑|ldots …|cdots …|dots …|circ °|alpha α|beta β|gamma γ|Gamma Γ|delta δ|Delta Δ|epsilon ε|varepsilon ε|zeta ζ|eta η|theta θ|Theta Θ|kappa κ|lambda λ|Lambda Λ|mu μ|nu ν|xi ξ|pi π|rho ρ|sigma σ|Sigma Σ|tau τ|phi φ|varphi φ|Phi Φ|chi χ|psi ψ|Psi Ψ|omega ω|Omega Ω`
+	`oint ∮|iint ∬|int ∫|sum Σ|prod Π|partial ∂|nabla ∇|infty ∞|cdot ·|times ×|pm ±|leq ≤|le ≤|geq ≥|ge ≥|neq ≠|ne ≠|approx ≈|sim ~|equiv ≡|propto ∝|in ∈|sqrt √|hbar ħ|ell ℓ|dagger †|otimes ⊗|oplus ⊕|langle ⟨|rangle ⟩|rightarrow →|to →|longrightarrow →|Rightarrow ⇒|implies ⇒|leftarrow ←|downarrow ↓|uparrow ↑|ldots …|cdots …|dots …|circ °|alpha α|beta β|gamma γ|Gamma Γ|delta δ|Delta Δ|epsilon ε|varepsilon ε|zeta ζ|eta η|theta θ|Theta Θ|kappa κ|lambda λ|Lambda Λ|mu μ|nu ν|xi ξ|pi π|rho ρ|sigma σ|Sigma Σ|tau τ|phi φ|varphi φ|Phi Φ|chi χ|psi ψ|Psi Ψ|omega ω|Omega Ω`
 		.split('|')
 		.map((s) => s.split(' ') as [string, string])
 		.concat([['vert', '|']])

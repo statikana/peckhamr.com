@@ -734,7 +734,7 @@
 							>
 								{#snippet extra(item)}
 									{@const m = searching ? matchOf(item.key) : undefined}
-									{#if m?.match_snippet}<span class="hit">{#if m.match_place}<b>{m.match_place}</b> {/if}{#each highlightParts(m.match_snippet, query) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>{/if}
+									{#if m?.match_snippet}<span class="hit">{#if m.match_place}<b>{m.match_place}</b>{/if}{#each highlightParts(m.match_snippet, query) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>{/if}
 								{/snippet}
 							</FileList>
 						{/if}
@@ -932,6 +932,7 @@
 	.nav span { font-weight: 400; color: var(--mp-text-muted); }
 	.row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
+	.hit b { margin-right: 0.45em; font-weight: 600; color: var(--mp-text-body); }
 	.hit { font-size: 0.72rem; color: var(--mp-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	mark { background: var(--t5); color: inherit; border-radius: 3px; }
 
