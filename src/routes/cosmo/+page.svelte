@@ -8,6 +8,7 @@
 	import ConvertModal from '../../lib/cosmo/ConvertModal.svelte';
 	import Dialog from '../../lib/cosmo/Dialog.svelte';
 	import DuplicatesDialog from '../../lib/cosmo/DuplicatesDialog.svelte';
+	import VersionsDialog from '../../lib/cosmo/VersionsDialog.svelte';
 	import DriveAuthGate from '../../lib/cosmo/DriveAuthGate.svelte';
 	import FileList, { type Item } from '../../lib/cosmo/FileList.svelte';
 	import LinkList from '../../lib/cosmo/LinkList.svelte';
@@ -263,7 +264,9 @@
 	let twins = $state.raw<Record<string, Twin[]>>({});
 	const copies = $derived(files.filter((f) => twins[f.id]));
 	let sorting = $state(false);
-	const dialogOpen = $derived(!!(menu || addMenu || ask || keyDialog || converting || lecture || accounts || sorting));
+	/** The file whose earlier versions are shown. */
+	let versionsOf = $state.raw<DriveFile | null>(null);
+	const dialogOpen = $derived(!!(menu || addMenu || ask || keyDialog || converting || lecture || accounts || sorting || versionsOf));
 
 	const nameOf = (id: string) => byId.get(id)?.name ?? allFolders.find((f) => f.id === id)?.name ?? '';
 	const what = (ids: string[]) => (ids.length === 1 ? `"${nameOf(ids[0])}"` : `${ids.length} items`);
@@ -823,6 +826,7 @@
 					{#if op === 'transcribe'}<button type="button" role="menuitem" onclick={() => (lecture = file)}>Make lecture notes</button>{/if}
 				{/if}
 				{#if file && toIndexItem(file)}<button type="button" role="menuitem" onclick={() => index.add([toIndexItem(file)!])}>Make its text searchable</button>{/if}
+				{#if file}<button type="button" role="menuitem" onclick={() => (versionsOf = file)}>Earlier versions</button>{/if}
 				<hr />
 				<button type="button" role="menuitem" onclick={() => star(ids, !one.starred)}>{one.starred ? 'Remove the star' : 'Star'}</button>
 				<button type="button" role="menuitem" onclick={() => begin({ kind: 'rename', id: one.id })}>Rename</button>
@@ -862,6 +866,9 @@
 	<LectureDialog file={f} folder={pathOf(f.folder_id)} onqueued={(id) => makingNotes(id, f.name)} onclose={() => (lecture = null)} />
 {/if}
 <AccountDevicesModal open={!!accounts} initialTab={accounts || 'pair'} initialPairCode={pairCode} onClose={() => (accounts = '')} onSignedOut={signedIn} />
+{#if versionsOf}
+	<VersionsDialog id={versionsOf.id} name={versionsOf.name} ondone={(m) => (toast(m, 'ok'), void load(true))} onclose={() => (versionsOf = null)} />
+{/if}
 {#if sorting}
 	<DuplicatesDialog
 		{copies}

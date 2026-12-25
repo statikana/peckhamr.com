@@ -46,7 +46,9 @@ export async function* copyToCosmo(
 	paths: string[],
 	folderId: string,
 	/** Moves what has been copied into Cosmo's folder. */
-	settle: () => Promise<void> = async () => {}
+	settle: () => Promise<void> = async () => {},
+	/** What to call a single file here, if not what it's called there. */
+	named = ''
 ): AsyncGenerator<CopyLine> {
 	if (folderId) {
 		const ok = await db.prepare('SELECT 1 AS ok FROM drive_folders WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(folderId, ownerId).first();
@@ -87,7 +89,7 @@ export async function* copyToCosmo(
 	for (const p of paths) {
 		const { real, entry } = await rig.info(p);
 		const n = await plan(real, entry);
-		if (n) roots.push(n);
+		if (n) roots.push(named && paths.length === 1 ? { ...n, name: clean(named) } : n);
 	}
 	if (tooMany()) return yield { error: `That’s more than ${MAX_COPY_FILES.toLocaleString('en-US')} files. Download it as a zip, or pick a smaller folder` };
 	if (bytes > (await cosmoRoom(bucket))) return yield { error: 'Cosmo’s disk doesn’t have room for that' };

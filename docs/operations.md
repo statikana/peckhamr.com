@@ -129,7 +129,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 - A file moved or renamed outside the site keeps its share links, star and searchable text.
 - A file deleted outside the site skips the trash. If it comes back to the same place within 30 days, its links do too.
 - `.trash` holds the site's trash, and `.incoming` holds files being written. Leave both alone. `.cosmo` marks the folder as set up: without it, the site refuses to touch anything.
-- **Undo:** snapshots are taken every hour (kept for a day) and every day (kept for 30). As root: `ls /srv/hdd/snapshots`, then copy what you need back with `cp -a`.
+- **Undo:** snapshots are taken every hour (kept for a day) and every day (kept for 30). One file: "Earlier versions" in its menu, over Tailscale ([`versions.ts`](../src/lib/server/cosmo/versions.ts), read through [`rig-files`](#rig-files)). More: as root, `ls /srv/hdd/snapshots`, then copy what you need back with `cp -a`.
 
 ## The vault
 

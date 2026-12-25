@@ -79,7 +79,7 @@ export async function requireRigAccess(request: Request): Promise<Response | nul
 	}
 	note('rig_refused', access.needs === 'sign-in' || access.needs === 'owner' ? STRANGER : OWNER_NAME, REFUSED[access.needs][0]);
 	const [error, status] = REFUSED[access.needs];
-	return plain({ ok: false, error, needs: access.needs }, status);
+	return plain({ ok: false, error, needs: access.needs, tailnet_url: access.tailnetUrl }, status);
 }
 
 /** Turning outside access on takes a Tailscale device; turning it off works from anywhere the owner is signed in. */
