@@ -15,6 +15,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type PartStore } from '../cosmo/keys.ts';
 import type { CosmoTree } from '../cosmo/tree.ts';
+import { pruneReadings } from '../status/history.ts';
 import { purgeOldJobs } from '../studio/api.ts';
 
 export const DAY_MS = 24 * 3600 * 1000;
@@ -313,6 +314,7 @@ export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): P
 	await step('stale_uploads', () => releaseAllStale(need(env.site, 'site'), need(bucket, 'files'), now));
 	await step('old_studio_jobs', () => purgeOldJobs(need(env.site, 'site'), need(bucket, 'files'), now));
 	await step('stale_key_records', () => pruneKeyFiles(need(env.site, 'site')));
+	await step('old_readings', () => pruneReadings(need(env.site, 'site'), now));
 	await step('expired_auth', () => cleanupAuth(need(env.site, 'site'), now));
 
 	const summary = JSON.stringify({ ran_at: new Date(now).toISOString(), results }, null, 2);

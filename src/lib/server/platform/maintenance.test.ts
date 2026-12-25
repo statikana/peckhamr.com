@@ -230,6 +230,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 			['stale_uploads', true],
 			['old_studio_jobs', true],
 			['stale_key_records', true],
+			['old_readings', true],
 			['expired_auth', true]
 		]
 	);

@@ -55,6 +55,7 @@ The site checks the rig every minute ([`alerts.ts`](../src/lib/server/status/ale
 | Problem | When |
 |---|---|
 | A disk is full | 90% |
+| A disk will be full soon | Under three weeks left at the rate it grew over the last three (after a week of readings; one big copy doesn't count) |
 | Too hot, for 5 to 10 minutes | GPU 86 °C, processor 88, main disk 80, Cosmo's disk 55 |
 | A service isn't running, or any systemd unit failed | After 5 minutes. Ollama may be off while a game streams |
 | A drive may be failing | Its own health data (SMART) or btrfs error counters, read every half hour |
@@ -62,9 +63,21 @@ The site checks the rig every minute ([`alerts.ts`](../src/lib/server/status/ale
 | A new version of the site | It didn't build or start, or it's held |
 | The rig's health report is old | After 10 minutes |
 
-The numbers come from `rig-status` on the rig (`~/nixos/modules/rig/status.nix`). To try it: `systemd-run --unit=alert-test false` on the rig, wait 8 minutes, then `systemctl reset-failed alert-test`.
+To try it: `systemd-run --unit=alert-test false` on the rig, wait 8 minutes, then `systemctl reset-failed alert-test`.
 
 If the rig, its internet or the site is down, the site can't say so. UptimeRobot watches from outside for that.
+
+### Where the numbers come from
+
+Three timers on the rig measure things as root and write JSON to `/run/rig-status/`; the site only reads it ([`status.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/status.nix)):
+
+| Timer | Every | Writes |
+|---|---|---|
+| `rig-status` | 30 seconds | `status.json`: load, memory, temperatures, GPU, processor power, services, disks, drive health, and the last speed test |
+| `rig-speed` | 4 hours, not while a game streams | `speed.json`: download, upload and reply time against Cloudflare, and how each Tailscale device is reached |
+| `rig-storage` | 6 hours | `storage.json`: what fills every disk, snapshots counted by the blocks only they hold, and leftovers that could go. The areas and leftovers are lists at the top of `rig_storage.py` |
+
+Every minute the site writes the ones worth keeping into `readings` in `site.sqlite` ([`history.ts`](../src/lib/server/status/history.ts)): five-minute steps for 3 days, hourly ones for good. Uptime is the share of minutes a service was running while the rig was on; the site's own line also counts the time the rig was off or in Windows. Power at the wall is an estimate: the graphics card's and processor's own numbers, plus 35 W for the rest, over 90% for the power supply. After reading a wall meter once, set `RIG_POWER_BASE_W` (and `RIG_POWER_RATE`, dollars per kWh) in `website.nix`.
 
 ## Where jobs run
 

@@ -4,6 +4,9 @@
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import StatusTabs from '../../lib/StatusTabs.svelte';
 	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
+	import { ago, bytes, pct } from '../../lib/status/format';
+	import Line from '../../lib/status/Line.svelte';
+	import UptimeStrip from '../../lib/status/UptimeStrip.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -16,20 +19,6 @@
 		return () => clearInterval(id);
 	});
 
-	function bytes(n: number): string {
-		if (!n) return '0 B';
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-		return `${(n / 1024 ** i).toFixed(i >= 3 ? 1 : 0)} ${units[i]}`;
-	}
-	function ago(ts: number, now: number): string {
-		if (!ts) return 'never';
-		const sec = Math.max(0, Math.round((now - ts) / 1000));
-		if (sec < 60) return `${sec}s ago`;
-		if (sec < 3600) return `${Math.round(sec / 60)}m ago`;
-		if (sec < 86400) return `${Math.round(sec / 3600)}h ago`;
-		return `${Math.round(sec / 86400)}d ago`;
-	}
 	function duration(sec: number): string {
 		const d = Math.floor(sec / 86400);
 		const h = Math.floor((sec % 86400) / 3600);
@@ -44,8 +33,27 @@
 		failed: "didn't work, so the version before is running",
 		rolled_back: 'was taken back by hand'
 	} as const;
+	/** What each unit on the rig is, in words. */
+	const SERVICES: Record<string, string> = {
+		site: 'The site',
+		magic: 'Magic',
+		'cloudflared-rig': 'Way in from the internet',
+		'rig-files': 'Rig file browser',
+		'rig-runner': 'Job runner',
+		ollama: 'Local AI',
+		'open-webui': 'Chat',
+		'courses-mcp': 'Course lookup in chat',
+		searx: 'Web search in chat',
+		tailscaled: 'Tailscale',
+		syncthing: 'Vault on the laptop',
+		'vault-webdav': 'Vault on the phone',
+		'vault-service': 'Vault writer'
+	};
+	const ORDER = Object.keys(SERVICES);
+	const watts = (w: number) => `${Math.round(w)} W`;
+	const mbps = (v: number) => `${v >= 100 ? Math.round(v) : v.toFixed(1)} Mbit/s`;
+	const DAY = 86_400_000;
 	let note = $state('');
-	const pct = (a: number, b: number) => (b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0);
 </script>
 
 <svelte:head><title>Status</title></svelte:head>
@@ -132,10 +140,7 @@
 				{:else}
 					<p class="muted">No GPU data.</p>
 				{/if}
-			</section>
-
-			<section class="card">
-				<h2>Models loaded</h2>
+				<h3>Models loaded</h3>
 				{#if !st.ollama.ok}
 					<p class="muted">Ollama isn't answering{rig?.streaming ? ' (paused for a game stream)' : ''}.</p>
 				{:else if st.ollama.models.length === 0}
@@ -150,13 +155,58 @@
 			</section>
 
 			<section class="card">
-				<h2>Services</h2>
+				<h2>Power</h2>
+				{#if st.power.now.total !== null}
+					<p class="big">{watts(st.power.now.total)} <span class="muted">at the wall, estimated</span></p>
+					<Line points={st.power.day} from={st.now - DAY} to={st.now} step={5 * 60_000} label="Power over the last day" show={watts} />
+					<dl class="after">
+						<dt>Graphics card</dt><dd>{watts(st.power.now.gpu ?? 0)}</dd>
+						<dt>Processor</dt><dd>{watts(st.power.now.cpu ?? 0)}</dd>
+						{#if st.power.average !== null && st.power.perMonth !== null}<dt>On average</dt><dd>{watts(st.power.average)}, ${st.power.perMonth.toFixed(2)} a month</dd>{/if}
+					</dl>
+				{:else}
+					<p class="muted">No readings.</p>
+				{/if}
+			</section>
+
+			<section class="card wide">
+				<h2>Internet</h2>
+				{#if rig?.speed}
+					{@const n = rig.speed}
+					<div class="measures">
+					{#each [['Download', mbps(n.down_mbps), st.network.down, mbps], ['Upload', mbps(n.up_mbps), st.network.up, mbps], ['Reply time', `${Math.round(n.ping_ms)} ms`, st.network.ping, (v: number) => `${Math.round(v)} ms`]] as const as [name, value, points, show] (name)}
+						<div>
+							<p class="measure"><span>{name}</span><b>{value}</b></p>
+							<Line {points} from={st.now - 14 * DAY} to={st.now} step={5 * 3600_000} label={name} {show} />
+						</div>
+					{/each}
+					{#if n.peers.length}
+						<div>
+							<p class="measure"><span>Over Tailscale</span></p>
+							<ul class="rows">{#each n.peers as p (p.name)}<li><span><i class="dot" class:ok={p.online}></i>{p.name}</span><span class="muted">{!p.online ? 'offline' : p.direct ? 'direct' : `through a relay (${p.relay})`}</span></li>{/each}</ul>
+						</div>
+					{/if}
+					</div>
+					<p class="muted small">Tested {ago(n.at, st.now)}, every few hours, never while a game streams.</p>
+				{:else}
+					<p class="muted">Not tested yet.</p>
+				{/if}
+			</section>
+
+			<section class="card wide">
+				<h2>Services, the last 30 days</h2>
 				{#if rig?.services}
-					<ul class="rows">
-						{#each Object.entries(rig.services) as [name, state] (name)}
-							<li><span><i class="dot" class:ok={state === 'active'} class:bad={state === 'failed'}></i>{name}</span><span class="muted">{state}</span></li>
+					<ul class="services">
+						{#each st.uptime.filter((u) => u.service !== 'peckhamr').sort((a, b) => ORDER.indexOf(a.service) - ORDER.indexOf(b.service)) as u (u.service)}
+							{@const state = rig.services[u.service] ?? 'active'}
+							<li title={u.service}>
+								<span class="name"><i class="dot" class:ok={state === 'active'} class:bad={state === 'failed'}></i>{SERVICES[u.service] ?? u.service}{state === 'active' ? '' : ` (${state})`}</span>
+								<UptimeStrip name={SERVICES[u.service] ?? u.service} days={u.days} share={u.share} now={st.now} />
+								<span class="share">{u.share >= 1 ? '100' : (Math.floor(u.share * 1000) / 10).toFixed(1)}%</span>
+							</li>
 						{/each}
 					</ul>
+					<p class="muted small">Each bar is a day: full height is up all day, a flat line is no readings. The site's line also counts the time the rig was off or in Windows, the others only how they did while it was on.</p>
 				{:else}
 					<p class="muted">No data.</p>
 				{/if}
@@ -201,6 +251,7 @@
 
 			<section class="card">
 				<h2>Storage</h2>
+				<p><a href="/status/storage/">What fills the disks</a></p>
 				{#if rig?.disks}
 					<dl>
 						{#each rig.disks as d (d.mount)}
@@ -264,4 +315,20 @@
 	.dot.ok { background: var(--mp-green); }
 	.dot.bad { background: var(--mp-red, #d33); }
 	code { font-size: 0.78rem; }
+	.card a { color: var(--mp-accent); }
+	.wide { grid-column: 1 / -1; }
+	.big .muted { font-size: 0.78rem; }
+	.after { margin-top: 0.9rem; }
+	.measures { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.1rem 2rem; margin-bottom: 0.9rem; }
+	.measures > div { min-width: 0; }
+	.measure { display: flex; justify-content: space-between; margin: 0 0 0.5rem; font-size: 0.82rem; }
+	.measure b { color: var(--mp-text); font-weight: 600; }
+	.services { list-style: none; margin: 0 0 0.8rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr)); gap: 0.6rem 2.5rem; font-size: 0.82rem; }
+	.services li { display: grid; grid-template-columns: 11.5rem 1fr 3.2rem; align-items: center; gap: 0.8rem; min-width: 0; }
+	.services .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.share { text-align: right; font-variant-numeric: tabular-nums; color: var(--mp-text-muted); }
+	@media (max-width: 640px) {
+		.services li { grid-template-columns: 1fr auto; gap: 0.3rem 0.8rem; }
+		.services li > :global(.strip) { grid-column: 1 / -1; grid-row: 2; }
+	}
 </style>

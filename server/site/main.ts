@@ -31,6 +31,7 @@ import { services } from '../../src/lib/server/platform/services.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
 import { syncDocuments } from '../../src/lib/server/search/documents.ts';
 import { embedPending } from '../../src/lib/server/search/vectors.ts';
+import { record } from '../../src/lib/server/status/history.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
@@ -83,7 +84,7 @@ function scheduleMaintenance() {
 }
 scheduleMaintenance();
 
-// Tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
+// Keep the rig's readings, and tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
 if (process.env.RIG_ALERTS === '1') {
 	let busy = false;
 	setInterval(async () => {
@@ -91,7 +92,9 @@ if (process.env.RIG_ALERTS === '1') {
 		busy = true;
 		try {
 			const now = Date.now();
-			const { messages, sent } = await checkAlerts(getDb('site'), await readRig(now), await readMaintenance(), now);
+			const rig = await readRig(now);
+			if (rig && !rig.stale) await record(getDb('site'), rig, now).catch((err) => console.error('[peckhamr] readings failed:', err));
+			const { messages, sent } = await checkAlerts(getDb('site'), rig, await readMaintenance(), now);
 			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
 		} catch (err) {
 			console.error('[peckhamr] alert check failed:', err);

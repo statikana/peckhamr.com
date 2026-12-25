@@ -13,6 +13,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readAlerts, type OpenProblem } from './alerts.ts';
+import { series, uptime, type Point, type Uptime } from './history.ts';
+import { cost, wattsNow, type Watts } from './power.ts';
 import { env, services } from '../platform/services.ts';
 import { dataDir } from '../platform/platform.ts';
 
@@ -23,6 +25,10 @@ export interface RigStatus {
 	load?: [number, number, number];
 	mem?: { total: number; available: number };
 	gpu?: { name: string; util: number; mem_used_mb: number; mem_total_mb: number; temp_c: number; power_w: number } | null;
+	/** The processor's own draw, averaged since the report before. */
+	cpu_w?: number | null;
+	/** The last internet speed test (~/nixos/modules/rig/rig_speed.py), and how the other Tailscale devices are reached. */
+	speed?: { at: number; down_mbps: number; up_mbps: number; ping_ms: number; jitter_ms: number; peers: Array<{ name: string; online: boolean; direct: boolean; relay: string }> } | null;
 	disks?: Array<{ mount: string; size: number; used: number; avail: number }>;
 	streaming?: boolean;
 	services?: Record<string, string>;
@@ -51,6 +57,18 @@ export interface StatusReport {
 	jobs: { queued: number; running: number; last24h: Array<{ op: string; status: string; n: number }> };
 	maintenance: { at: number; ok: boolean; steps: Array<{ step: string; ok: boolean; error?: string }> } | null;
 	databases: Array<{ name: string; bytes: number }>;
+	power: {
+		now: Watts;
+		/** The last 24 hours, in five-minute steps. */
+		day: Point[];
+		/** The average draw over the last 30 days (or since readings began), and a month of it in dollars. */
+		average: number | null;
+		perMonth: number | null;
+	};
+	/** Internet speed tests of the last two weeks (Mbit/s, ms). */
+	network: { down: Point[]; up: Point[]; ping: Point[] };
+	/** Each service over the last 30 days. */
+	uptime: Uptime[];
 	/** Problems the owner has been told about, or would be with a device signed up. */
 	alerts: OpenProblem[];
 	/** API tokens and Cosmo links nobody has used for UNUSED_MS: candidates to revoke (Cosmo, Account). */
@@ -167,15 +185,32 @@ async function readDatabases(): Promise<StatusReport['databases']> {
 	return out;
 }
 
+const DAY = 86_400_000;
+
+async function readPower(db: Database, rig: RigStatus | null, now: number): Promise<StatusReport['power']> {
+	const [day, month] = await Promise.all([series(db, 'power.total', 'm', now - DAY), series(db, 'power.total', 'h', now - 30 * DAY)]);
+	// Every hour counts the same, however many of its minutes were written down.
+	const average = month.length ? month.reduce((s, p) => s + p.avg, 0) / month.length : null;
+	return { now: rig ? wattsNow(rig) : { gpu: null, cpu: null, total: null }, day, average, perMonth: average === null ? null : cost(average, 730) };
+}
+
+async function readNetwork(db: Database, now: number): Promise<StatusReport['network']> {
+	const [down, up, ping] = await Promise.all(['net.down', 'net.up', 'net.ping'].map((m) => series(db, m, 'h', now - 14 * DAY)));
+	return { down, up, ping };
+}
+
 export async function getStatus(now = Date.now()): Promise<StatusReport> {
 	const db = services().site;
-	const [rig, ollama, runner, jobs, maintenance, databases, alerts, unusedKeys] = await Promise.all([
-		readRig(now),
+	const rig = await readRig(now);
+	const [ollama, runner, jobs, maintenance, databases, power, network, up, alerts, unusedKeys] = await Promise.all([
 		readOllama(),
 		readRunner(db, now),
 		readJobs(db, now),
 		readMaintenance(),
 		readDatabases(),
+		readPower(db, rig, now),
+		readNetwork(db, now),
+		uptime(db, 30, now),
 		readAlerts(db).catch(() => []),
 		readUnusedKeys(db, now).catch(() => [])
 	]);
@@ -187,6 +222,9 @@ export async function getStatus(now = Date.now()): Promise<StatusReport> {
 		jobs,
 		maintenance,
 		databases,
+		power,
+		network,
+		uptime: up,
 		alerts,
 		unusedKeys,
 		site: {

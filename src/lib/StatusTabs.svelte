@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	const TABS = [
 		['/status/', 'The rig'],
+		['/status/storage/', 'Storage'],
 		['/status/visitors/', 'Visitors']
 	];
 </script>

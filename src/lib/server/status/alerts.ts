@@ -2,14 +2,15 @@
  * Notifications when something is wrong with the rig, sent to the devices the owner turned them on
  * for (webPush.ts). server/site/main.ts runs checkAlerts every minute.
  *
- *   - What counts as a problem: `findProblems`, from the rig's own report (status.ts) and the last
- *     nightly maintenance run. Each has to last a while first, so a deploy or a short burst of heat
+ *   - What counts as a problem: `findProblems`, from the rig's own report (status.ts), how fast its
+ *     disks fill (history.ts) and the last nightly maintenance run. Each has to last a while first, so a deploy or a short burst of heat
  *     says nothing.
  *   - One message when it starts, one a day while it lasts, one when it's over.
  *   - What is open is kept in device_state, so a restart of the site doesn't repeat messages.
  *
  * The site can't report its own death: an outside uptime check does that.
  */
+import { forecast } from './history.ts';
 import type { RigStatus, StatusReport } from './status.ts';
 import { notifyOwner, type Fetcher, type PushMessage } from '../platform/webPush.ts';
 
@@ -38,7 +39,14 @@ export interface OpenProblem extends Omit<Problem, 'after'> {
 const DISK_NAMES: Record<string, string> = { '/': "The rig's main disk", '/var/lib/peckhamr/files': "Cosmo's disk" };
 
 /** `open`: keys of announced problems. Those have to get clearly better, not just dip under the line. */
-export function findProblems(rig: RigStatus | null, maintenance: StatusReport['maintenance'], now: number, open: ReadonlySet<string> = new Set()): Problem[] {
+export function findProblems(
+	rig: RigStatus | null,
+	maintenance: StatusReport['maintenance'],
+	now: number,
+	open: ReadonlySet<string> = new Set(),
+	/** How fast each disk fills (history.ts), by where it's mounted. */
+	fills: Record<string, { perDay: number; daysLeft: number | null } | null> = {}
+): Problem[] {
 	const out: Problem[] = [];
 	const add = (key: string, title: string, body: string, minutes: number) => out.push({ key, title, body, after: minutes * MIN });
 
@@ -50,6 +58,10 @@ export function findProblems(rig: RigStatus | null, maintenance: StatusReport['m
 			// Space that can still be used, so a file system's own reserve counts as full.
 			const full = 100 * (1 - d.avail / (d.used + d.avail || 1));
 			if (full >= (open.has(key) ? 88 : 90)) add(key, `${DISK_NAMES[d.mount] || d.mount} is ${Math.floor(full)}% full`, `${Math.round(d.avail / 1024 ** 3)} GB left.`, 5);
+			const f = fills[d.mount];
+			if (full < 88 && f && f.daysLeft !== null && f.daysLeft < (open.has(`fills:${d.mount}`) ? 28 : 21)) {
+				add(`fills:${d.mount}`, `${DISK_NAMES[d.mount] || d.mount} will be full in about ${f.daysLeft} days`, `It grows by ${(f.perDay / 1024 ** 3).toFixed(1)} GB a day. What fills it: Status, Storage.`, 60);
+			}
 		}
 
 		const hot = (key: string, name: string, temp: number | null | undefined, limit: number, minutes: number) => {
@@ -120,7 +132,8 @@ export async function readAlerts(db: Database | undefined): Promise<OpenProblem[
 export async function checkAlerts(db: Database, rig: RigStatus | null, maintenance: StatusReport['maintenance'], now = Date.now(), fetcher: Fetcher = fetch) {
 	const before = await readAlerts(db);
 	const announced = new Set(before.filter((p) => p.notified).map((p) => p.key));
-	const { state, send } = nextAlerts(before, findProblems(rig, maintenance, now, announced), now);
+	const fills = Object.fromEntries(await Promise.all((rig?.disks ?? []).map(async (d) => [d.mount, await forecast(db, d.mount, d.avail, now)] as const)));
+	const { state, send } = nextAlerts(before, findProblems(rig, maintenance, now, announced, fills), now);
 	// Only the owner can sign a device up (push_subscribe).
 	const owners = send.length ? (await db.prepare('SELECT DISTINCT owner_id FROM push_subscriptions').all<{ owner_id: string }>()).results : [];
 	let sent = 0;
