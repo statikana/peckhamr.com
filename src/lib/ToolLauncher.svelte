@@ -46,6 +46,8 @@
 	let query = $state('');
 	/** Keyboard position: in the tiles (-1 = none yet), or in the results. */
 	let selectedIdx = $state(-1);
+	/** Picked with the arrow keys, so results that come in leave it alone. */
+	let moved = $state(false);
 	/** Phones: once searching starts the sheet stays full height, so nothing moves under a finger. */
 	let tall = $state(false);
 	let isOwner = $state(false);
@@ -92,11 +94,11 @@
 
 	const askRow = $derived<Result[]>(
 		isOwner && query.trim().length > 2
-			? [{ id: 'ask-this', label: `Ask "${query.trim()}"`, hint: 'An answer from your notes and files, with its sources', icon: 'search', group: 'Ask', href: '/cosmo/#ask', action: () => void asker.ask(query, '') }]
+			? [{ id: 'ask-this', label: `Ask "${query.trim()}"`, hint: 'An answer from your notes and files, with its sources', icon: 'search', href: '/cosmo/#ask', action: () => void asker.ask(query, '') }]
 			: []
 	);
-	// A question is for Ask first. Anything else is probably something to open.
-	const results = $derived<Result[]>(isQuestion(query) ? [...askRow, ...toolMatches, ...remote] : [...toolMatches, ...remote, ...askRow]);
+	/** Ask comes first: it stays under the search field while the rest scrolls. */
+	const results = $derived<Result[]>([...askRow, ...toolMatches, ...remote]);
 	const hasQuery = $derived(query.trim().length > 0);
 	/** The words worth marking in a result: not "the". */
 	const telling = $derived(query.split(/\s+/).filter((w) => w.length > 3).join(' ') || query);
@@ -125,8 +127,14 @@
 
 	$effect(() => {
 		void query;
-		selectedIdx = hasQuery ? 0 : -1;
+		moved = false;
 		bodyEl?.scrollTo(0, 0);
+	});
+	// Enter asks a question, and opens the best result of anything else.
+	$effect(() => {
+		if (moved) return;
+		const best = askRow.length && !isQuestion(query) ? 1 : 0;
+		selectedIdx = !hasQuery ? -1 : best < results.length ? best : searching ? -1 : 0;
 	});
 	$effect(() => {
 		if (hasQuery && selectedIdx >= results.length) selectedIdx = Math.max(0, results.length - 1);
@@ -189,12 +197,13 @@
 
 	// ---- Keyboard ----
 	function targets(): HTMLElement[] {
-		return [...(bodyEl?.querySelectorAll<HTMLElement>('[data-item]') ?? [])];
+		return [...(sheetEl?.querySelectorAll<HTMLElement>('[data-item]') ?? [])];
 	}
 
 	function move(to: number, wrap: boolean) {
 		const all = targets();
 		if (!all.length) return;
+		moved = true;
 		selectedIdx = wrap ? (to + all.length) % all.length : Math.max(0, Math.min(all.length - 1, to));
 		all[selectedIdx].scrollIntoView({ block: 'nearest' });
 	}
@@ -285,7 +294,7 @@
 	<span class="row-icon"><ToolIcon name={item.icon} size={20} /></span>
 	<span class="row-main">
 		<span class="row-label">{item.label}</span>
-		<span class="row-hint">{#each markWords(item.hint, item.group && item.group !== 'Ask' ? telling : '') as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>
+		<span class="row-hint">{#each markWords(item.hint, item.group ? telling : '') as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>
 	</span>
 	{#if item.meta}<span class="row-meta">{item.meta}</span>{/if}
 {/snippet}
@@ -324,6 +333,10 @@
 			<button type="button" class="close" onclick={close} aria-label="Close"><ToolIcon name="close" size={20} /></button>
 		</div>
 
+		{#each askRow as item (item.id)}
+			<div class="ask"><a href={item.href} id="launcher-0" data-item class="row" class:selected={selectedIdx === 0} onclick={(e) => pick(e, item)}>{@render row(item)}</a></div>
+		{/each}
+
 		<div class="body" bind:this={bodyEl}>
 			{#if !hasQuery}
 				<nav class="tiles" aria-label="Tools">
@@ -347,7 +360,8 @@
 				</nav>
 			{:else}
 				<div class="results" id="launcher-results" role="listbox" aria-label="Results">
-					{#each results as item, idx (item.id)}
+					{#each results.slice(askRow.length) as item, i (item.id)}
+						{@const idx = i + askRow.length}
 						{#if item.group && results[idx - 1]?.group !== item.group}
 							<div class="group" role="presentation">{item.group}</div>
 						{/if}
@@ -363,7 +377,7 @@
 					{/each}
 				</div>
 				<p class="note" role="status">
-					{#if searching}Searching everything…{:else if !results.length}Nothing matches "{query.trim()}".{/if}
+					{#if searching}Searching everything…{:else if results.length === askRow.length}Nothing matches "{query.trim()}".{/if}
 				</p>
 			{/if}
 		</div>
@@ -483,6 +497,16 @@
 		cursor: pointer;
 	}
 
+	.ask {
+		flex: none;
+		padding: 0 0.9rem 0.3rem;
+	}
+	.ask .row:not(.selected) {
+		background: var(--mp-bg-subtle);
+	}
+	.ask .row-icon {
+		color: var(--mp-accent);
+	}
 	.body {
 		flex: 0 1 auto;
 		min-height: 0;
