@@ -33,7 +33,9 @@ export const RUNNER_TYPES: Record<string, RunnerLimits> = {
 	ocr: { max_seconds: 900, max_memory_mb: 8192, max_output_bytes: 4096 * MB, gpu: false },
 	// Class notes, for the owner only (notes/jobs.ts).
 	note_photo: { max_seconds: 900, max_memory_mb: 8192, max_output_bytes: 64 * MB, gpu: false },
-	lecture_notes: { max_seconds: 4 * 3600, max_memory_mb: 12288, max_output_bytes: 1024 * MB, gpu: true }
+	lecture_notes: { max_seconds: 4 * 3600, max_memory_mb: 12288, max_output_bytes: 1024 * MB, gpu: true },
+	// A few pages of a file, for search and Ask (search/pages.ts).
+	read_pages: { max_seconds: 1800, max_memory_mb: 4096, max_output_bytes: 16 * MB, gpu: false }
 };
 
 export type TicketValue = string | number | boolean | null | TicketValue[] | { [k: string]: TicketValue };

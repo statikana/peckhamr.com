@@ -62,7 +62,7 @@ export async function reserveGpu(hours: number, why: string, now: number): Promi
 export const releaseGpu = () => rm(askFile(), { force: true });
 
 /** How long each kind takes when there are no finished ones to go by. */
-const GUESS_S: Record<string, number> = { transcribe: 60, lecture_notes: 12 * 60, note_photo: 10, ocr: 30, convert: 60 };
+const GUESS_S: Record<string, number> = { transcribe: 60, lecture_notes: 12 * 60, note_photo: 10, ocr: 30, convert: 60, read_pages: 50 };
 
 interface Row {
 	id: string;

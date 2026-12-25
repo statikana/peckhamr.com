@@ -53,7 +53,8 @@ export async function readWeek(db: Database, files: Pick<FileStore, 'list'>, now
 		series(db, 'power.total', 'h', from),
 		series(db, 'net.down', 'h', from),
 		series(db, 'net.up', 'h', from),
-		count("SELECT COUNT(*) AS n FROM studio_jobs WHERE updated_at >= ? AND status = 'converted'"),
+		// Reading pages for search is housekeeping, not something anyone asked for.
+		count("SELECT COUNT(*) AS n FROM studio_jobs WHERE updated_at >= ? AND status = 'converted' AND op <> 'read_pages'"),
 		count(`SELECT COUNT(*) AS n FROM studio_jobs WHERE updated_at >= ? AND status = 'error' AND summary_json NOT LIKE '%"Cancelled"%'`),
 		count('SELECT COUNT(DISTINCT visitor_id) AS n FROM page_views WHERE ts >= ? AND is_bot = 0 AND is_owner = 0'),
 		...DISKS.map(([mount]) => series(db, `disk.${mount}.used`, 'h', from))

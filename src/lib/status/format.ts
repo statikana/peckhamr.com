@@ -27,3 +27,6 @@ export function takes(seconds: number): string {
 	return `about ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
 }
 export const pct = (a: number, b: number) => (b > 0 ? Math.min(100, (a / b) * 100) : 0);
+
+/** What the rig's jobs are called on the status pages. */
+export const JOBS: Record<string, string> = { tex: 'TeX to PDF', transcribe: 'Transcript', lecture_notes: 'Lecture notes', note_photo: 'Photo to note', ocr: 'Its text', convert: 'Convert', read_pages: 'Reading for Ask' };

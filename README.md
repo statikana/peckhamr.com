@@ -6,7 +6,7 @@ Personal site and app platform: SvelteKit 3, Svelte 5 and TypeScript, self-hoste
 |---|---|
 | Deploys, backups, restores, the edge Worker, secrets, "it's down" | [docs/operations.md](docs/operations.md) |
 | Rules for coding agents | [CLAUDE.md](CLAUDE.md) |
-| Magic: the server and table / the rules engine | `statikana/magic-web` (private) / [statikana/mtg-engine](https://github.com/statikana/mtg-engine) |
+| Magic: the server and table / the rules engine | `statikana/magic-web` (private) / [statikana/magic-engine](https://github.com/statikana/magic-engine), `~/statikana/mtg-engine` here |
 | The server's NixOS config | [statikana/nixos](https://github.com/statikana/nixos), `modules/rig/site/website.nix` |
 
 ## Apps
@@ -59,7 +59,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | How code reaches them (`services().site`, `services().index`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
 | Cookies and JSON answers / hashes and random ids | `src/lib/server/platform/http.ts` / `src/lib/server/platform/crypto.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
-| Ask, over the notes and everything in Cosmo: the view / its steps (search by words and meaning, ranking, answering) / reading files into passages | `src/lib/search/AskView.svelte` / `src/lib/server/search/ask.ts` (`hybrid.ts`, `vectors.ts`, `rerank.ts`) / `documents.ts`, `extract.ts` (stored by `store.ts` in `index.sqlite`) |
+| Ask, over the notes and everything in Cosmo: the view / its steps (search by words and meaning, ranking, answering) / reading files into passages / pages as the rig's vision model reads them (formulas, handwriting, figures) | `src/lib/search/AskView.svelte` / `src/lib/server/search/ask.ts` (`hybrid.ts`, `vectors.ts`, `rerank.ts`) / `documents.ts`, `extract.ts` (stored by `store.ts` in `index.sqlite`) / `pages.ts` |
 | The same search for the rig's chat, as a tool (`chat_tools.py` in nixos) | `passages` in `src/routes/notes/api/+server.ts`, `passagesFor` in `src/lib/server/search/ask.ts` |
 | How good Ask's search is, on real questions (in Cosmo: `Homelab/ask-eval.json`; what gets asked is kept in `questions` in `site.sqlite`) | `node scripts/search-eval.ts index.sqlite questions.json` with `OLLAMA_URL` at the rig |
 | Class notes: the view `/notes` and Cosmo share / their index of the vault / photos and lectures / what the site may ask the vault's writer (filing, fixing links) | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/jobs.ts` / `src/lib/server/notes/vault.ts` |

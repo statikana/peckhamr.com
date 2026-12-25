@@ -3,6 +3,7 @@ import { isRunner, requireOwner } from '../../auth/auth.ts';
 import { KeyError } from '../keys.ts';
 import { COSMO_KEY } from '../tree.ts';
 import { noteJobDone } from '../../notes/jobs.ts';
+import { keepPages } from '../../search/pages.ts';
 import { isRunning, runnerAction as runnerCall } from '../../runner/api.ts';
 import { cancelJob, cleanRunnerName, runnerOnline, storeOutput } from '../../runner/queue.ts';
 import { env, services } from '../../platform/services.ts';
@@ -71,8 +72,12 @@ export const studioCancel: Action = async ({ db, now, body }) => ok({ cancelled:
 
 /** The rig runner's calls (runner_claim, runner_complete, ...). Null: not one of them. */
 export function runnerAction({ db, files, now, body }: Pick<Call, 'db' | 'files' | 'now' | 'body'>): Promise<Response | null> {
-	// Finished class notes go on to the vault.
-	const done = (id: string) => noteJobDone({ site: db, index: services().index }, files, id, Date.now()).catch((err) => console.error('note job', id, err));
+	// Finished class notes go on to the vault, pages that were read to the search index.
+	const done = async (id: string) => {
+		const dbs = { site: db, index: services().index };
+		await noteJobDone(dbs, files, id, Date.now()).catch((err) => console.error('note job', id, err));
+		await keepPages(dbs, files, id).catch((err) => console.error('pages read', id, err));
+	};
 	return runnerCall(db, files, String(body.action || ''), body, now, async (id) => void (await done(id)));
 }
 

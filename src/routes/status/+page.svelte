@@ -4,7 +4,7 @@
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import StatusTabs from '../../lib/StatusTabs.svelte';
 	import PushToggle from '../../lib/cosmo/PushToggle.svelte';
-	import { ago, bytes, pct } from '../../lib/status/format';
+	import { ago, bytes, JOBS, pct } from '../../lib/status/format';
 	import Line from '../../lib/status/Line.svelte';
 	import UptimeStrip from '../../lib/status/UptimeStrip.svelte';
 	import GpuCard from '../../lib/status/GpuCard.svelte';
@@ -203,7 +203,7 @@
 				{#if st.jobs.length}
 					<ul class="rows">
 						{#each st.jobs as j (j.op + j.status)}
-							<li><span>{j.op}</span><span class="muted">{j.n} {j.status}</span></li>
+							<li><span>{JOBS[j.op] ?? j.op}</span><span class="muted">{j.n} {j.status === 'converted' ? 'done' : j.status}</span></li>
 						{/each}
 					</ul>
 				{:else}

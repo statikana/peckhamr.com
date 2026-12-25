@@ -1,7 +1,8 @@
 /**
  * Cosmo's files as passages for search and Ask: a PDF by page, slides by slide, a Word file or a
  * text file by heading or stretch, a recording by stretch of its transcript (with the minute when
- * it's known), a scan by its OCR text. Long pieces are cut at paragraph or sentence boundaries,
+ * it's known), a picture by what's written and shown on it. For PDFs and pictures that is what the
+ * rig's vision model read (pages.ts). Long pieces are cut at paragraph or sentence boundaries,
  * with a little overlap, so each passage is about one idea and fits a prompt.
  */
 import { readFile } from 'node:fs/promises';
@@ -30,7 +31,7 @@ export function fileKind(name: string, mime: string): FileKind | null {
 }
 
 /** Goes into each file's stamp (documents.ts): raise it when reading changes, and every file is read again. */
-export const READ_VERSION = 4;
+export const READ_VERSION = 5;
 
 /**
  * Text people don't see: LaTeXiT stores each equation's source in the PDF as text
@@ -182,17 +183,33 @@ export function stretches(cues: Array<[number, string]>, seconds = 120): Piece[]
 	return out;
 }
 
-/** The passages of one file. Recordings and images come with their text already read (transcript, OCR). */
+/**
+ * A page as the model read it, which has the formulas, the handwriting and the figures. If much of the
+ * page's own text is missing there, that comes along: it can't be misread.
+ */
+export function fuller(own: string, read: string): string {
+	if (!read) return own;
+	const words = (s: string) => s.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+	const mine = words(tidy(own));
+	const has = new Set(words(tidy(read)));
+	return mine.length > 8 && mine.filter((w) => !has.has(w)).length > 0.3 * mine.length ? `${read}\n\n${own}` : read;
+}
+
+/** The passages of one file, and how many pages it has (PDFs only). Recordings and pictures come with their text already read. */
 export async function filePassages(
 	file: { name: string; mime: string; path: string; course: string },
 	kind: FileKind,
-	read?: { text: string; cues?: Array<[number, string]> }
-): Promise<Passage[]> {
+	/** Transcript or OCR text, and what the model read on each page. */
+	read: { text?: string; cues?: Array<[number, string]>; pages?: Map<number, string> } = {}
+): Promise<{ passages: Passage[]; pages: number }> {
 	let pieces: Piece[];
 	let as: PassageKind;
+	let pages = 0;
 	switch (kind) {
 		case 'pdf':
 			[pieces, as] = [await pdfPages(file.path), 'pdf'];
+			pages = pieces.length;
+			for (const p of pieces) p.text = fuller(p.text, read.pages?.get(p.at) ?? '');
 			break;
 		case 'slides':
 			[pieces, as] = [await slides(file.path), 'slides'];
@@ -204,10 +221,10 @@ export async function filePassages(
 			[pieces, as] = [await plainText(file.path, file.name), 'text'];
 			break;
 		case 'recording':
-			[pieces, as] = [read?.cues?.length ? stretches(read.cues) : [{ place: '', at: 0, text: read?.text ?? '' }], 'transcript'];
+			[pieces, as] = [read.cues?.length ? stretches(read.cues) : [{ place: '', at: 0, text: read.text ?? '' }], 'transcript'];
 			break;
 		case 'image':
-			[pieces, as] = [[{ place: '', at: 0, text: read?.text ?? '' }], 'ocr'];
+			[pieces, as] = [[{ place: '', at: 0, text: read.pages?.get(1) || read.text || '' }], 'ocr'];
 			break;
 	}
 	const out: Passage[] = [];
@@ -217,5 +234,5 @@ export async function filePassages(
 		const parts = cut(p.text);
 		parts.forEach((body, i) => out.push({ kind: as, title: file.name, course: file.course, place: parts.length > 1 && !p.place ? `part ${out.length + 1}` : p.place, at: p.at, body }));
 	}
-	return out;
+	return { passages: out, pages };
 }

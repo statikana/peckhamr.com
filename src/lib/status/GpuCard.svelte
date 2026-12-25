@@ -2,16 +2,15 @@
 	import { enhance } from '$app/forms';
 	import type { GpuJob, GpuState } from '../server/status/gpu';
 	import type { StatusReport } from '../server/status/status';
-	import { bytes, pct, takes } from './format';
+	import { bytes, JOBS, pct, takes } from './format';
 
 	/** The 4090: how busy it is, what's on it, what waits for it, and keeping it free for a while. */
 	let { card, ollama, state, now, error = '' }: { card: NonNullable<StatusReport['rig']>['gpu']; ollama: StatusReport['ollama']; state: GpuState; now: number; error?: string } = $props();
 
-	const WORDS: Record<string, string> = { transcribe: 'Transcript', lecture_notes: 'Lecture notes', note_photo: 'Photo to note', ocr: 'Its text', convert: 'Convert' };
-	const nameOf = (j: GpuJob) => `${WORDS[j.op] ?? j.op}: ${j.name}`;
+	const nameOf = (j: GpuJob) => `${JOBS[j.op] ?? j.op}: ${j.name}`;
 	const clock = (t: number) => new Date(t).toLocaleString('en-US', { ...(t - now > 12 * 3600_000 ? { weekday: 'short' } : {}), hour: 'numeric', minute: '2-digit' });
 	/** "Lecture notes ×24, Transcript ×2" */
-	const kinds = $derived([...state.waiting.reduce((m, j) => m.set(j.op, (m.get(j.op) ?? 0) + 1), new Map<string, number>())].map(([op, n]) => `${WORDS[op] ?? op} ×${n}`).join(', '));
+	const kinds = $derived([...state.waiting.reduce((m, j) => m.set(j.op, (m.get(j.op) ?? 0) + 1), new Map<string, number>())].map(([op, n]) => `${JOBS[op] ?? op} ×${n}`).join(', '));
 	const batch = $derived(state.waiting.filter((j) => j.batch).length);
 </script>
 

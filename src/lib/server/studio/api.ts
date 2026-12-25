@@ -16,8 +16,8 @@ import { RUNNER_TYPES, TICKET_TTL_MS, TICKET_VERSION, sha256Hex, sha256Stream, s
 import { notifyUpload } from '../platform/webPush.ts';
 
 export type StudioOp = 'convert' | 'transcribe' | 'ocr' | 'tex';
-/** What the rig can be asked to do: Studio's jobs, and class notes (notes/jobs.ts). */
-export type JobOp = StudioOp | 'note_photo' | 'lecture_notes';
+/** What the rig can be asked to do: Studio's jobs, class notes (notes/jobs.ts), and reading pages for search (search/pages.ts). */
+export type JobOp = StudioOp | 'note_photo' | 'lecture_notes' | 'read_pages';
 export const STUDIO_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr', 'tex'];
 /** Ops that need a link's Studio permission; 'tex' has its own. */
 export const MEDIA_OPS: readonly StudioOp[] = ['convert', 'transcribe', 'ocr'];

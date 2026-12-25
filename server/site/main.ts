@@ -25,13 +25,15 @@ import { createServer, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { checkAlerts } from '../../src/lib/server/status/alerts.ts';
 import { runMaintenance } from '../../src/lib/server/platform/maintenance.ts';
+import { OWNER_USER_ID } from '../../src/lib/server/auth/owner.ts';
 import { playerOf } from '../../src/lib/server/auth/players.ts';
-import { cosmoRoot, dataDir, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
+import { cosmoRoot, dataDir, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
 import { services } from '../../src/lib/server/platform/services.ts';
 import { readNextPlan } from '../../src/lib/server/notes/dates.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
 import { syncHashes } from '../../src/lib/server/cosmo/duplicates.ts';
 import { syncDocuments } from '../../src/lib/server/search/documents.ts';
+import { queueReadings } from '../../src/lib/server/search/pages.ts';
 import { embedPending } from '../../src/lib/server/search/vectors.ts';
 import { noteVersion } from '../../src/lib/server/status/activity.ts';
 import { record } from '../../src/lib/server/status/history.ts';
@@ -64,6 +66,8 @@ const syncDocs = async () => {
 		const v = await embedPending(services().index);
 		if (v.made) log(`vectors: ${v.made} made${v.left ? `, ${v.left} to go` : ''}`);
 		await syncHashes(services().site, services().index, getTree());
+		// Only on the rig: elsewhere there's no model to read them.
+		if (process.env.RIG_RUNNER_SECRET) await queueReadings(services(), getBucket(), getTree(), { ownerId: OWNER_USER_ID, runnerSecret: process.env.RIG_RUNNER_SECRET }, Date.now());
 		const plan = await readNextPlan(services().site, services().index, courses);
 		if (plan) log(`dates: read ${plan}`);
 	} catch (err) {
