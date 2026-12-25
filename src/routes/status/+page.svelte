@@ -44,7 +44,7 @@
 		'rig-runner': 'Job runner',
 		ollama: 'Local AI',
 		'open-webui': 'Chat',
-		'courses-mcp': 'Course lookup in chat',
+		'chat-tools': 'What the chat can look up',
 		searx: 'Web search in chat',
 		tailscaled: 'Tailscale',
 		syncthing: 'Vault on the laptop',

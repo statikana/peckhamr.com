@@ -18,6 +18,7 @@ import {
 	keyStatus,
 	listKeyFiles,
 	listKeys,
+	nameFrom,
 	parseKeyOptions,
 	partCount,
 	pruneKeyFiles,
@@ -29,7 +30,7 @@ import {
 	updateKey,
 	uploadDescription,
 	uploadPart,
-	uploadSmallFile,
+	uploadAtOnce,
 	viewKeysByTarget,
 	type PartStore
 } from './keys.ts';
@@ -258,17 +259,43 @@ test('abort and stale reservations give the slot back', async () => {
 test('one-request uploads and replacements for scripts', async () => {
 	const { db, bucket, objects, key } = await setup({ ...UPLOAD, max_files: 1 });
 	const opts = { name: 'notes.txt', mime: 'text/plain', uploader: 'bot' };
-	await rejects(uploadSmallFile(db, bucket, await key(), opts, 0, new ArrayBuffer(0), NOW), 411);
-	await rejects(uploadSmallFile(db, bucket, await key(), opts, 26 * MB, new ArrayBuffer(0), NOW), 413);
-	await rejects(uploadSmallFile(db, bucket, await key(), opts, 10, new ArrayBuffer(7), NOW), 400);
+	await rejects(uploadAtOnce(db, bucket, await key(), opts, 0, new ArrayBuffer(0), NOW), 411);
+	await rejects(uploadAtOnce(db, bucket, await key(), opts, 10, new ArrayBuffer(7), NOW), 400);
 	assert.equal((await keyInfo(db, await key(), NOW)).remaining, 1, 'failed upload gave the slot back');
-	const done = await uploadSmallFile(db, bucket, await key(), opts, 7, new ArrayBuffer(7), NOW);
+	const done = await uploadAtOnce(db, bucket, await key(), opts, 7, new ArrayBuffer(7), NOW);
 	assert.equal(objects.get(`drive/owner/${done.id}`), 7);
 	// The link is now full, but replacing what it added still works.
-	const rep = await uploadSmallFile(db, bucket, await key(), { ...opts, name: '' }, 9, new ArrayBuffer(9), NOW, done.id);
+	const rep = await uploadAtOnce(db, bucket, await key(), { ...opts, name: '' }, 9, new ArrayBuffer(9), NOW, done.id);
 	assert.equal(rep.replaced, true);
 	assert.equal((await fileRow(db, done.id))?.size_bytes, 9);
 	assert.equal((await fileRow(db, done.id))?.name, 'notes.txt');
+});
+
+test('a big file in one request goes to disk in parts', async () => {
+	const { db, bucket, objects, uploads, key } = await setup({ ...UPLOAD, max_file_mb: 80 });
+	const size = 60 * MB + 5;
+	const body = new ReadableStream({
+		start(c) {
+			for (let left = size; left > 0; left -= 7 * MB) c.enqueue(new Uint8Array(Math.min(left, 7 * MB)));
+			c.close();
+		}
+	});
+	const done = await uploadAtOnce(db, bucket, await key(), { name: 'IMG_1.mov', mime: 'video/quicktime', uploader: '' }, size, body, NOW);
+	assert.equal(objects.get(`drive/owner/${done.id}`), size);
+	assert.deepEqual([...uploads.values()].at(-1)!.parts.size, 3, '25 + 25 + 10 MB');
+	const short = new ReadableStream({ start: (c) => (c.enqueue(new Uint8Array(3)), c.close()) });
+	await rejects(uploadAtOnce(db, bucket, await key(), { name: 'x', mime: '', uploader: '' }, 10, short, NOW), 400);
+	await rejects(uploadAtOnce(db, bucket, await key(), { name: 'x', mime: '', uploader: '' }, 81 * MB, new ArrayBuffer(0), NOW), 413);
+});
+
+test('names the way scripts and Shortcuts send them', () => {
+	const latin1 = (s: string) => Buffer.from(s, 'utf8').toString('latin1');
+	assert.equal(nameFrom('Lecture%2012%3A%20caf%C3%A9.pdf', ''), 'Lecture 12: café.pdf');
+	assert.equal(nameFrom(latin1('Prüfung.heic'), 'image/heic'), 'Prüfung.heic');
+	assert.equal(nameFrom('IMG_1234', 'image/heic'), 'IMG_1234.heic');
+	assert.equal(nameFrom('IMG_1234.', 'video/quicktime'), 'IMG_1234.mov', 'an empty extension after the dot');
+	assert.equal(nameFrom('100% done', 'text/plain; charset=utf-8'), '100% done.txt');
+	assert.equal(nameFrom('', 'image/png'), '');
 });
 
 // ---------------------------------------------------------------- editing and deleting

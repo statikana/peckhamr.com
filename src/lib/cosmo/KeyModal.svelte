@@ -1,5 +1,6 @@
 <script lang="ts">
 	import QRCode from 'qrcode';
+	import ShareSheetSteps from './ShareSheetSteps.svelte';
 	import { PRESETS, keyKind, keyUrl, matchPreset, permSummary, type KeyRow, type KeyTarget, type Preset, type PresetGroup, type Scope } from './keys';
 
 	interface FolderRef {
@@ -284,6 +285,7 @@
 							<button type="button" class="km-btn" onclick={() => startEdit(k)}>Edit</button>
 							<button type="button" class="km-btn danger" onclick={() => revoke(k)}>Revoke</button>
 						</div>
+						{#if k.can_add && k.status === 'active'}<ShareSheetSteps token={k.token} closes={!!k.expires_at} />{/if}
 					</li>
 				{/each}
 			</ul>
@@ -304,8 +306,9 @@
 			{/if}
 			<p class="km-note">
 				{targetName}: {summary}.
-				{windowHours ? `Closes ${fmtWhen(Date.now() + windowHours * 3600_000)}.` : 'No expiry.'} Manage it under Shared.
+				{windowHours ? `Closes ${fmtWhen(Date.now() + windowHours * 3600_000)}.` : 'No expiry.'} Manage it under Links and keys.
 			</p>
+			{#if add && presetGroup === 'files'}<ShareSheetSteps token={doneToken} closes={windowHours > 0} />{/if}
 			<div class="km-foot">
 				<button type="button" class="km-btn" onclick={newLink}>Make another</button>
 				<button type="button" class="km-btn primary" onclick={onClose}>Done</button>

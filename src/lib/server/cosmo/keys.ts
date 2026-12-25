@@ -233,6 +233,24 @@ export function mimeFor(sent: string, name: string): string {
 	return MIME_BY_EXT[ext] || m || 'application/octet-stream';
 }
 
+/**
+ * A file's name out of a request header. Scripts percent-encode it; iPhone Shortcuts send it as it
+ * is, which arrives as UTF-8 read as Latin-1. Without an ending it gets the one its type has.
+ */
+export function nameFrom(raw: string, mime: string): string {
+	let name = raw;
+	try {
+		name = /%[0-9a-f]{2}/i.test(raw) ? decodeURIComponent(raw) : new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(raw, (c) => c.charCodeAt(0)));
+	} catch {
+		// it was meant as it came
+	}
+	name = name.trim().replace(/\.+$/, '');
+	if (!name || /\.[a-z0-9]{1,8}$/i.test(name)) return name;
+	const type = mime.split(';')[0].trim().toLowerCase();
+	const ext = Object.entries(MIME_BY_EXT).find(([, m]) => m === type)?.[0];
+	return ext ? `${name}.${ext}` : name;
+}
+
 export function uploadDescription(label: string, uploader: string): string {
 	const via = label ? `link "${label}"` : 'a link';
 	return (uploader ? `Uploaded by ${uploader} via ${via}` : `Uploaded via ${via}`).slice(0, 500);
@@ -860,7 +878,28 @@ export async function deleteFile(db: Database, key: KeyRow, fileId: string, now:
  * single part and complete in one go, up to UPLOAD_PART_BYTES. With `replaceId`, it replaces
  * that file's contents instead (edit permission).
  */
-export async function uploadSmallFile(
+/** A stream in pieces of exactly `size` bytes, the last one shorter. */
+async function* pieces(body: ReadableStream, size: number): AsyncGenerator<ArrayBuffer> {
+	let waiting: Uint8Array[] = [];
+	let have = 0;
+	const take = (n: number): ArrayBuffer => {
+		const all = new Uint8Array(have);
+		let at = 0;
+		for (const w of waiting) (all.set(w, at), (at += w.byteLength));
+		waiting = have > n ? [all.slice(n)] : [];
+		have = Math.max(0, have - n);
+		return all.buffer.slice(0, n);
+	};
+	for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+		waiting.push(chunk);
+		have += chunk.byteLength;
+		while (have >= size) yield take(size);
+	}
+	if (have) yield take(have);
+}
+
+/** A whole file in one request, any size the link allows: written to disk part by part as it comes in. */
+export async function uploadAtOnce(
 	db: Database,
 	bucket: PartStore,
 	key: KeyRow,
@@ -872,15 +911,13 @@ export async function uploadSmallFile(
 	commit?: <T>(fn: () => Promise<T>) => Promise<T>
 ) {
 	if (!Number.isInteger(contentLength) || contentLength <= 0) throw new KeyError('Content-Length required', 411);
-	if (contentLength > UPLOAD_PART_BYTES) {
-		throw new KeyError(`One-request uploads take up to ${UPLOAD_PART_BYTES / MB} MB; use start/part/complete for bigger files`, 413);
-	}
 	const started = replaceId
 		? await startReplace(db, bucket, key, replaceId, { name: input.name, mime: input.mime, size: contentLength }, now)
 		: await startUpload(db, bucket, key, { ...input, size: contentLength }, now);
 	try {
-		const part = await uploadPart(db, bucket, key, started.file_id, 1, contentLength, body);
-		return await completeUpload(db, bucket, key, started.file_id, [part], now, commit);
+		const parts: Array<Awaited<ReturnType<typeof uploadPart>>> = [];
+		for await (const piece of body instanceof ArrayBuffer ? [body] : pieces(body, UPLOAD_PART_BYTES)) parts.push(await uploadPart(db, bucket, key, started.file_id, parts.length + 1, piece.byteLength, piece));
+		return await completeUpload(db, bucket, key, started.file_id, parts, now, commit);
 	} catch (err) {
 		await abortUpload(db, bucket, key, started.file_id).catch(() => {});
 		throw err;

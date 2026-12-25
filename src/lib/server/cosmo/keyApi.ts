@@ -11,7 +11,7 @@
  *   POST {token, action:'rename', file_id, name}  |  {token, action:'delete', file_id}
  *   POST {token, action:'describe', ids:[...]}    files this key may edit/delete, for add-only pages
  *   PUT  ?token=&file_id=&part=N                  one raw part
- *   PUT  ?token=&name=[&from=]                    a whole file (up to one part) in one request
+ *   PUT  ?token=&name=[&from=]                    a whole file in one request (X-Filename works too; Cloudflare stops at 100 MB)
  *   PUT  ?token=&replace=<file id>[&name=]        replace a file in one request
  */
 import type { RequestHandler } from '@sveltejs/kit';
@@ -29,12 +29,13 @@ import {
 	keyInfo,
 	linkName,
 	mimeFor,
+	nameFrom,
 	listKeyFiles,
 	renameFile,
 	startReplace,
 	startUpload,
 	uploadPart,
-	uploadSmallFile,
+	uploadAtOnce,
 	type PartStore
 } from './keys.ts';
 import { streamFile } from '../platform/streamFile.ts';
@@ -166,17 +167,19 @@ export const PUT: RequestHandler = async ({ url, request }) => {
 		if (!fileId) {
 			const now = Date.now();
 			const replaceId = (url.searchParams.get('replace') || '').trim() || undefined;
-			const file = await uploadSmallFile(
+			const sent = request.headers.get('content-type') || '';
+			const name = url.searchParams.get('name') || nameFrom(request.headers.get('x-filename') || '', sent);
+			const file = await uploadAtOnce(
 				db,
 				mp,
 				key,
 				{
-					name: url.searchParams.get('name') || decodeURIComponent(request.headers.get('x-filename') || ''),
-					mime: mimeFor(request.headers.get('content-type') || '', url.searchParams.get('name') || ''),
+					name,
+					mime: mimeFor(sent, name),
 					uploader: url.searchParams.get('from') || ''
 				},
 				length,
-				await body(),
+				request.body,
 				now,
 				replaceId,
 				commit
