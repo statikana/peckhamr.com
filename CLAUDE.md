@@ -9,7 +9,6 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 
 ## Before every commit
 - `npm run verify` (types and tests). A hook runs it again before `master` is pushed
-- For Magic changes: `node --test 'src/lib/magic/**/*.test.ts'`, and read `src/lib/magic/docs/` before touching the engine
 - `npm run build` if you touched dependencies, `server/site/` or anything loaded at startup
 
 ## Rules
@@ -25,6 +24,7 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 - Secrets never go in files. This repo is public.
 - OAuth callbacks are `https://peckhamr.com/api/auth/callback/{google,github}`.
 - GPU work runs on the rig, never on the laptop.
+- Magic's game, table and rules live in `~/statikana/magic-web` and `~/statikana/mtg-engine`. Here it's only the proxy (`server/site/magic.ts`) and sign-in (`src/routes/magic/api/auth`, `players.ts`). The old TypeScript engine is at the tag `ts-magic-final`.
 
 ## Style
 - Check layouts at phone width; cosmo and notes get used from a phone.

@@ -29,11 +29,8 @@ jobs:
       - name: Validate UMich courses catalog integrity
         run: npm run courses:validate
 
-      - name: Run core unit tests
-        run: npm run test:core
-
-      - name: Run Magic architecture ratchet
-        run: node --test src/lib/magic/architecture.test.ts
+      - name: Run unit tests
+        run: npm test
 
       - name: Production build
         run: npm run build

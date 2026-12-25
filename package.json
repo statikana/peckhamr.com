@@ -12,10 +12,10 @@
     "prepare": "svelte-kit sync || echo ''; git config core.hooksPath .githooks || true",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "test:core": "node --test 'src/lib/{courses,notes,studio,cosmo,tex,server}/**/*.test.ts' 'src/*.test.ts' 'src/lib/*.test.ts' '{server,scripts}/**/*.test.ts'",
+    "test": "node --test 'src/**/*.test.ts' '{server,scripts}/**/*.test.ts'",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
     "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
-    "verify": "npm run check && npm run test:core"
+    "verify": "npm run check && npm test"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "^6.0.8",

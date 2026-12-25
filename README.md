@@ -6,7 +6,7 @@ Personal site and app platform: SvelteKit 3, Svelte 5 and TypeScript, self-hoste
 |---|---|
 | Deploys, backups, restores, the edge Worker, secrets, "it's down" | [docs/operations.md](docs/operations.md) |
 | Rules for coding agents | [CLAUDE.md](CLAUDE.md) |
-| Magic engine internals | [src/lib/magic/docs](src/lib/magic/docs/README.md) |
+| Magic: the server and table / the rules engine | `statikana/magic-web` (private) / [statikana/mtg-engine](https://github.com/statikana/mtg-engine) |
 | The server's NixOS config | [statikana/nixos](https://github.com/statikana/nixos), `modules/rig/website.nix` |
 
 ## Apps
@@ -21,7 +21,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
 | `/tex` | LaTeX editor: live preview, PDF builds on the server |
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
-| `/magic` | Multiplayer Commander table and rules engine |
+| `/magic` | Multiplayer Commander. Its own service on the rig (magic-web, in Rust): this site only passes `/magic` on to it (`server/site/magic.ts`) and signs players in (`src/routes/magic/api/auth`) |
 | `/terminal` | The terminal, full screen |
 | `/status` | Owner only: GPU, services, jobs, backups, disks, open problems; `/status/visitors` has who visited |
 
@@ -31,7 +31,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 npm install
 npm run dev         # Vite; data goes in ./.data
 npm run check       # types and Svelte diagnostics
-npm run test:core   # everything except the Magic engine
+npm test            # unit tests
 npm run preview     # production build, then run it on ./.data (port 3000)
 ```
 
@@ -39,7 +39,6 @@ Local secrets go in `.env` (gitignored). `PECKHAMR_DATA` points at a different d
 
 | Also | Command |
 |---|---|
-| Magic engine tests | `node --test 'src/lib/magic/**/*.test.ts'` |
 | Work on the rig's part of Cosmo | `RIG_FILES_SOCKET=.data/rig.sock node server/files/main.ts`, and `RIG_FILES_SOCKET=.data/rig.sock RIG_ACCESS_LOCAL=1 npm run dev` |
 | Validate / refresh the course catalog | `npm run courses:validate` / `npm run courses:sync` |
 | Ship it | `git push` to `master` ([details](docs/operations.md#deploy)) |
