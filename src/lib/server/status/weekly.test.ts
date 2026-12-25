@@ -55,7 +55,7 @@ test("the laptop's copy: what it says, and when to worry", async () => {
 	await saveLaptopCopy(db, { bytes: 100, free: 50, over: 10, left_out: 7 }, NOW - 6 * DAY);
 	const failed = await saveLaptopCopy(db, { error: 'no room' }, NOW);
 	assert.deepEqual(failed, { at: NOW - 6 * DAY, bytes: 100, free: 50, over: 10, left_out: 7, error: 'no room' }, 'a failure keeps what the last good one said');
-	const worries = (at: number) => findProblems({ updated_at: NOW }, null, NOW, new Set(), { laptop: { ...failed, at } }).map((p) => `${p.title}: ${p.body}`);
+	const worries = (at: number) => findProblems({ updated_at: NOW }, null, NOW, new Set(), { laptop: { ...failed, at } }).filter((p) => p.key === 'laptop').map((p) => `${p.title}: ${p.body}`);
 	assert.deepEqual(worries(failed.at), ["The laptop hasn't copied the rig for 6 days: no room"]);
 	assert.deepEqual(worries(NOW - 4 * DAY), []);
 	db.close();

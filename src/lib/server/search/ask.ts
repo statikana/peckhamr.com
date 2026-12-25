@@ -18,7 +18,7 @@ import { searchPassages, type PassageHit, type SearchScope } from './hybrid.ts';
 import { rerank } from './rerank.ts';
 import type { PassageKind } from './store.ts';
 
-const MODEL = 'vault'; // ~/nixos/modules/rig/ml.nix: 32K of context
+const MODEL = 'vault'; // ~/nixos/modules/rig/gpu/ml.nix: 32K of context
 /** Candidates the model reads to pick from, and how many it answers from. */
 const CANDIDATES = 28;
 const SOURCES = 10;

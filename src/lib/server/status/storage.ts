@@ -1,6 +1,6 @@
 /**
  * What fills the rig's disks (/status/storage). Measured on the rig as root, a few times a day
- * (~/nixos/modules/rig/rig_storage.py: btrfs blocks counted once, so compression and snapshots come
+ * (~/nixos/modules/rig/status/rig_storage.py: btrfs blocks counted once, so compression and snapshots come
  * out right); the forecasts come from the readings kept here (history.ts).
  */
 import { readFile } from 'node:fs/promises';

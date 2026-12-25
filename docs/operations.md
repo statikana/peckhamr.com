@@ -17,7 +17,7 @@ Running peckhamr.com in production. For what the site is and how to develop it, 
 
 Push to `master`. Every two minutes the rig asks GitHub for the newest commit, and once its tests have passed it builds that version and switches to it. Pending migrations run as it starts. `npm run deploy` does the same without the wait and shows what happens.
 
-The updater is `peckhamr-deploy` on the rig ([`modules/rig/deploy.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/deploy.nix)). GitHub has no access to the rig.
+The updater is `peckhamr-deploy` on the rig ([`modules/rig/site/deploy.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/site/deploy.nix)). GitHub has no access to the rig.
 
 - **It doesn't start:** the rig goes back to the version before and leaves the new one alone until the next push.
 - **Held until someone says OK:** migrations that delete or rewrite data, and changes to the program that reads the rig's disks (`server/files/`).
@@ -45,7 +45,8 @@ Start at [`/status`](https://peckhamr.com/status), and its Log for when it began
 | Site errors | `journalctl -u peckhamr -e` |
 | `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status srv-cosmo.mount var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
 | TeX builds stuck | `journalctl -u rig-runner -e` |
-| Studio says the rig isn't available | Does a game or a reservation have the GPU (`/status`)? If not, `journalctl -u rig-runner -e` |
+| Studio says the rig isn't available, or the chat and `opencode` don't answer | Does a game or a reservation have the GPU (`/status`)? If not, `journalctl -u rig-runner -e`, or `-u ollama` |
+| The rig is in Windows by itself | A Windows update put itself first in the BIOS boot order. Put "Linux Boot Manager" back on top |
 | Domain not attached after an edge deploy | Attach it under Workers > peckhamr-edge > Domains & Routes |
 
 ### Alerts
@@ -62,7 +63,8 @@ The site checks the rig every minute ([`alerts.ts`](../src/lib/server/status/ale
 | Nightly maintenance | A step failed, or it hasn't run for 3 days |
 | The laptop's copy | It hasn't worked for 5 days (the laptop reports each one) |
 | A new version of the site | It didn't build or start, or it's held |
-| The rig's health report is old | After 10 minutes |
+| New lectures wait for a sign-in | None on Canvas or Leccap for 3 days while a term is on. Said every 4 days |
+| The rig's health report is old, or a part of it is missing | After 10 minutes, a part after 30 |
 
 To try it: `systemd-run --unit=alert-test false` on the rig, wait 8 minutes, then `systemctl reset-failed alert-test`.
 
@@ -72,7 +74,7 @@ On Sunday at 18:00 the same devices get the week in a few lines ([`weekly.ts`](.
 
 ### Where the numbers come from
 
-Three timers on the rig measure things as root and write JSON to `/run/rig-status/`; the site only reads it ([`status.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/status.nix)):
+Three timers on the rig measure things as root and write JSON to `/run/rig-status/`; the site only reads it ([`status.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/status/status.nix)):
 
 | Timer | Every | Writes |
 |---|---|---|
@@ -106,7 +108,7 @@ gpu reserve 3h training      # at most a day; `gpu release` gives it back early
 gpu run python train.py      # waits its turn, has the GPU until the program ends (in tmux, for long ones)
 ```
 
-`/status` also shows what runs, what waits, and about how long all of it takes. The rig's side is [`gpu.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/gpu.nix).
+`/status` also shows what runs, what waits, and about how long all of it takes. The rig's side is [`gpu.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/gpu/gpu.nix).
 
 ## Data and migrations
 
@@ -117,7 +119,7 @@ On the rig:
 | `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
 | `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `index.sqlite` is an index of it and can be rebuilt |
 | `/var/lib/peckhamr/db/site.sqlite` | NVMe | Everything real: accounts, sign-ins, keys, Cosmo's index, jobs, course plans, photos of pages. Backed up nightly |
-| `/var/lib/peckhamr/db/index.sqlite` | NVMe | Only what can be rebuilt: the vault's notes, and the passages search and Ask look through. Not backed up: delete it and it fills again on the next start. Also in `db/`: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/magic.nix)), and retired files kept but no longer opened: `auth.sqlite` and `drive.sqlite` (merged into `site` 2026-12-25), `notes.sqlite` (its real data moved to `site`, the rest became `index` 2026-12-25), `magic.sqlite` |
+| `/var/lib/peckhamr/db/index.sqlite` | NVMe | Only what can be rebuilt: the vault's notes, and the passages search and Ask look through. Not backed up: delete it and it fills again on the next start. Also in `db/`: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/site/magic.nix)), and retired files kept but no longer opened: `auth.sqlite` and `drive.sqlite` (merged into `site` 2026-12-25), `notes.sqlite` (its real data moved to `site`, the rest became `index` 2026-12-25), `magic.sqlite` |
 | `/var/lib/peckhamr/files/` | The same hard disk | Ordinary files in ordinary folders ([`fileStore.ts`](../src/lib/server/platform/fileStore.ts)): `backups/` (database dumps), `studio-jobs/`, `note-uploads/`. `.parts/` holds uploads in progress, `.incoming/` files being written. `.before-plain-folders/` is the index of the hashed layout used until 2026-12-24 |
 
 The mounts are declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without them, so a missing disk can't look like an empty drive.
@@ -191,7 +193,7 @@ ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr /srv/cosmo; systemctl
 
 ## Rig files
 
-"The rig" in Cosmo's sidebar shows the rig's own disks, read-only. The site can't read them itself. It asks `rig-files`, a separate service with its own unprivileged user, no network and no way to write (`~/nixos/modules/rig/files.nix`).
+"The rig" in Cosmo's sidebar shows the rig's own disks, read-only. The site can't read them itself. It asks `rig-files`, a separate service with its own unprivileged user, no network and no way to write (`~/nixos/modules/rig/site/files.nix`).
 
 | Coming from | Needs |
 |---|---|
@@ -239,6 +241,7 @@ Never in the repo, including examples.
 |---|---|
 | The site's: OAuth clients, `RIG_RUNNER_SECRET`, `ORIGIN_SECRET` | sops: `peckhamr-env` in `~/nixos/secrets/rig.yaml` |
 | The runner's token and signing secret (same value as `RIG_RUNNER_SECRET`) | sops: `~/nixos/secrets/secrets.yaml`. The token has the scope `runner`: it can only claim jobs, read the file of one that's running, and hand in results ([`runner/api.ts`](../src/lib/server/runner/api.ts)). Make a new one with `create_token` and `"scopes": "runner"` on `/api/auth` |
+| What the chat on the rig searches with | sops: `chat-search-token` in `~/nixos/secrets/rig.yaml`, a token with the scope `search`: it can look things up in notes and files, and nothing else |
 | The edge Worker's `ORIGIN_SECRET` (same value as the site's) | `wrangler secret` |
 
 To change `ORIGIN_SECRET`, edit it with `sops ~/nixos/secrets/rig.yaml`, run `reb-rig`, then straight away:

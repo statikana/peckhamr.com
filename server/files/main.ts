@@ -1,6 +1,6 @@
 /**
  * `rig-files`: lets the site show the rig's files (/cosmo/rig) without being able to read them itself.
- * A separate process and user, read-only, no network: ~/nixos/modules/rig/files.nix.
+ * A separate process and user, read-only, no network: ~/nixos/modules/rig/site/files.nix.
  *
  *   RIG_FILES_SOCKET   where to listen
  *   RIG_FILES_PLACES   JSON [{ label, path, note? }]: the shortcuts at the top of the browser

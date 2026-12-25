@@ -2,7 +2,7 @@
  * The owner's status page (/status): how the rig and the site are doing.
  *
  * Two sources:
- *   - the rig itself: a root timer on the rig (~/nixos/modules/rig/status.nix) writes GPU, disk,
+ *   - the rig itself: a root timer on the rig (~/nixos/modules/rig/status/status.nix) writes GPU, disk,
  *     memory, load and service states to $RIG_STATUS_FILE (/run/rig-status/status.json) every
  *     30 s, because the site's sandbox can't see the GPU or other services;
  *   - what the site knows: Ollama's loaded models (its local API), the rig runner's last
@@ -28,7 +28,7 @@ export interface RigStatus {
 	gpu?: { name: string; util: number; mem_used_mb: number; mem_total_mb: number; temp_c: number; power_w: number } | null;
 	/** The processor's own draw, averaged since the report before. */
 	cpu_w?: number | null;
-	/** The last internet speed test (~/nixos/modules/rig/rig_speed.py), and how the other Tailscale devices are reached. */
+	/** The last internet speed test (~/nixos/modules/rig/status/rig_speed.py), and how the other Tailscale devices are reached. */
 	speed?: { at: number; down_mbps: number; up_mbps: number; ping_ms: number; jitter_ms: number; peers: Array<{ name: string; online: boolean; direct: boolean; relay: string }> } | null;
 	disks?: Array<{ mount: string; size: number; used: number; avail: number }>;
 	/** A game or a reservation has the GPU: local AI is stopped on purpose (gpu.ts has the details). */
@@ -38,7 +38,7 @@ export interface RigStatus {
 	temps?: { cpu: number | null; nvme: number | null; hdd: number | null };
 	/** systemd units in the failed state. */
 	failed_units?: string[];
-	/** What the site's updater did last (~/nixos/modules/rig/peckhamr_deploy.py). `sha` is the newest version it knows. */
+	/** What the site's updater did last (~/nixos/modules/rig/site/peckhamr_deploy.py). `sha` is the newest version it knows. */
 	site_update?: { status: 'live' | 'waiting' | 'ci_failed' | 'building' | 'held' | 'failed' | 'rolled_back'; sha: string; live: string; message: string; at: number } | null;
 	/** The drives' own health data and btrfs's error counters. */
 	disk_health?: Array<{ name: string; ok: boolean; detail: string }>;

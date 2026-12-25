@@ -1,6 +1,6 @@
 /**
  * Earlier versions of a file in Cosmo, out of its folder's snapshots: every hour for a day, every day
- * for a month (~/nixos/modules/rig/cosmo.nix). They're read like the rig's own disks, by the
+ * for a month (~/nixos/modules/rig/site/cosmo.nix). They're read like the rig's own disks, by the
  * rig-files process and only where requireRigAccess lets the owner in (routes/cosmo/rig/api).
  * A file is looked up where it is now, so one that was moved or renamed starts over.
  */

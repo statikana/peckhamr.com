@@ -1,5 +1,5 @@
 /**
- * The site under Node, self-hosted on the rig (~/nixos/modules/rig/website.nix).
+ * The site under Node, self-hosted on the rig (~/nixos/modules/rig/site/website.nix).
  *
  * `npm run build` builds the SvelteKit app with adapter-node into build/ and bundles this file
  * next to it as build/server.mjs. This entry opens the databases and the file bucket

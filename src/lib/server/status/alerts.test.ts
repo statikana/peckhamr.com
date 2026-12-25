@@ -40,9 +40,13 @@ function play(minutes: number, at: (m: number) => RigStatus) {
 	return said;
 }
 
-test('a healthy rig, or one that misses newer fields, has no problems', () => {
+test('a healthy rig has no problems, and one that can’t see a part of itself says which', () => {
 	assert.deepEqual(keys(healthy(T0)), []);
-	assert.deepEqual(keys({ updated_at: T0 }), []);
+	const blind = (more: Partial<RigStatus>) => findProblems(healthy(T0, more), goodNight(T0), T0).map((p) => p.title);
+	assert.deepEqual(blind({ disk_health: [] }), ["The rig can't tell how healthy its drives are"]);
+	assert.deepEqual(blind({ gpu: null, temps: { cpu: null, nvme: 50, hdd: null } }), ["The rig can't tell its temperatures, or how the graphics card is"]);
+	assert.equal(findProblems({ updated_at: T0 }, goodNight(T0), T0)[0].title.split(',').length, 6);
+	assert.deepEqual(play(60, (m) => healthy(T0 + m * MIN, m < 20 ? { gpu: null } : {})), [], 'a driver that restarts is no news');
 });
 
 test('each kind of problem is found', () => {

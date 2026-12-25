@@ -7,7 +7,7 @@ Personal site and app platform: SvelteKit 3, Svelte 5 and TypeScript, self-hoste
 | Deploys, backups, restores, the edge Worker, secrets, "it's down" | [docs/operations.md](docs/operations.md) |
 | Rules for coding agents | [CLAUDE.md](CLAUDE.md) |
 | Magic: the server and table / the rules engine | `statikana/magic-web` (private) / [statikana/mtg-engine](https://github.com/statikana/mtg-engine) |
-| The server's NixOS config | [statikana/nixos](https://github.com/statikana/nixos), `modules/rig/website.nix` |
+| The server's NixOS config | [statikana/nixos](https://github.com/statikana/nixos), `modules/rig/site/website.nix` |
 
 ## Apps
 

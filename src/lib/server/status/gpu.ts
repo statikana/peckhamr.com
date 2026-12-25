@@ -1,7 +1,7 @@
 /**
  * Who has the rig's GPU, and what waits for it.
  *
- * The rig decides (~/nixos/modules/rig/gpu.nix): while a game streams, or someone has reserved the
+ * The rig decides (~/nixos/modules/rig/gpu/gpu.nix): while a game streams, or someone has reserved the
  * card, local AI is stopped and the job runner waits. A reservation is a file in a folder the rig
  * watches; the site and the `gpu` command on the rig both leave it there. The rest is the job
  * queue: the runner does one media job at a time, so what's waiting takes the sum of its parts.

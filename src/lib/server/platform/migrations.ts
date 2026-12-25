@@ -3,7 +3,7 @@
  *
  * The directory is $PECKHAMR_MIGRATIONS, else ./migrations from the working directory: the repo
  * root for `npm run dev` and `node --test`, and the package folder on the rig, where the Nix
- * build copies migrations/ next to build/ (~/nixos/modules/rig/website.nix).
+ * build copies migrations/ next to build/ (~/nixos/modules/rig/site/website.nix).
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

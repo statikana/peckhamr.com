@@ -69,6 +69,17 @@ export function findProblems(
 	if (!rig || now - Number(rig.updated_at || 0) > 5 * MIN) {
 		add('report', 'The rig stopped reporting its health', 'Until it does again, no other problem can be noticed. Look at rig-status.timer.', 5);
 	} else {
+		// A part that's missing from the report would silence every alert below that reads it.
+		const blind = [
+			!rig.disks?.length && 'how full its disks are',
+			!Object.keys(rig.services ?? {}).length && 'which services run',
+			!rig.failed_units && 'what failed',
+			!(rig.temps?.cpu && rig.temps.nvme) && 'its temperatures',
+			!rig.gpu && 'how the graphics card is',
+			!rig.disk_health?.length && 'how healthy its drives are'
+		].filter((x) => typeof x === 'string');
+		if (blind.length) add('blind', `The rig can't tell ${blind.join(', or ')}`, 'Until it can, no alert about that works. On the rig: journalctl -u rig-status -e', 30);
+
 		for (const d of rig.disks || []) {
 			const key = `disk:${d.mount}`;
 			// Space that can still be used, so a file system's own reserve counts as full.

@@ -69,7 +69,7 @@ test('a disk weeks from full is a problem long before 90%', async () => {
 	const { findProblems } = await import('./alerts.ts');
 	const now = START;
 	const r = rig({ updated_at: now });
-	const keys = (fills: Record<string, { perDay: number; daysLeft: number | null }>, open: string[] = []) => findProblems(r, { at: now, ok: true, steps: [] }, now, new Set(open), { fills }).map((p) => p.key);
+	const keys = (fills: Record<string, { perDay: number; daysLeft: number | null }>, open: string[] = []) => findProblems(r, { at: now, ok: true, steps: [] }, now, new Set(open), { fills }).map((p) => p.key).filter((k) => k !== 'blind');
 	assert.deepEqual(keys({ '/': { perDay: 5e9, daysLeft: 18 } }), ['fills:/']);
 	assert.deepEqual(keys({ '/': { perDay: 5e9, daysLeft: 25 } }), []);
 	assert.deepEqual(keys({ '/': { perDay: 5e9, daysLeft: 25 } }, ['fills:/']), ['fills:/'], 'announced, it stays until it is clearly better');

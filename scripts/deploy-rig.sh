@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Watch the pushed master go live on the rig. It would by itself within a few minutes; this starts
-# right away and shows what happens. The work is done there: ~/nixos/modules/rig/peckhamr_deploy.py.
+# right away and shows what happens. The work is done there: ~/nixos/modules/rig/site/peckhamr_deploy.py.
 #
 # DEPLOY_SKIP_CI=1 doesn't wait for GitHub's tests (e.g. Actions is down and the fix can't wait).
 # DEPLOY_APPROVE=1 goes ahead with a version the rig held: one that deletes or rewrites data, or
