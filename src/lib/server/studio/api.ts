@@ -8,6 +8,7 @@
  * With save=1 the result also lands in Drive: the owner picks a folder; a key saves into its own
  * folder, and only if it may add files there (it then counts as a file added with the key).
  */
+import { readFile } from 'node:fs/promises';
 import { cuesOf } from '../search/extract.ts';
 import { randomHex } from '../platform/crypto.ts';
 import { KeyError, MB, type KeyRow } from '../cosmo/keys.ts';
@@ -325,6 +326,19 @@ export async function saveJobResult(
 	if (folderId) {
 		const f = await db.prepare('SELECT id FROM drive_folders WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(folderId, ownerId).first();
 		if (!f) folderId = '';
+	}
+
+	// A document's PDF lies next to it, and building again brings it up to date.
+	const beside = job.op === 'tex' && !key && (JSON.parse(job.options_json || '{}') as { cosmo_file?: string }).cosmo_file;
+	const old = beside ? await db.prepare("SELECT id, r2_key FROM drive_files WHERE owner_id = ? AND folder_id = ? AND name = ? AND trashed_at = 0 AND r2_key LIKE 'cosmo:%'").bind(ownerId, folderId || '', name).first<{ id: string; r2_key: string }>() : null;
+	if (old) {
+		await bucket.put(old.r2_key, await readFile(bucket.pathOf(output.key)));
+		await db.batch([
+			db.prepare('UPDATE drive_files SET size_bytes = ?, sha256 = ?, updated_at = ? WHERE id = ?').bind(size, '', now, old.id),
+			db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(old.id),
+			db.prepare('UPDATE studio_jobs SET saved_file_id = ?, save_error = ? WHERE id = ?').bind(old.id, '', jobId)
+		]);
+		return { savedFileId: old.id, error: '' };
 	}
 
 	const fileId = `fil_${now.toString(36)}_${randomHex(5)}`;

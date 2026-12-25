@@ -10,6 +10,7 @@
  *   GET  ?job=<id>&download=1      the converted file
  *   GET                            usage, rig status and what the caller may do
  */
+import { basename, dirname } from 'node:path';
 import type { RequestHandler } from '@sveltejs/kit';
 import { resolveAuth } from '../../../lib/server/auth/auth.ts';
 import { jsonResponse } from '../../../lib/server/platform/http.ts';
@@ -31,6 +32,7 @@ import {
 	saveTarget,
 	type StudioOp
 } from '../../../lib/server/studio/api.ts';
+import { texProject } from '../../../lib/server/studio/texProject.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -127,6 +129,7 @@ export const POST: RequestHandler = async ({ url, request }) => {
 		if (fileId) {
 			if (who.key) throw new KeyError('Links can’t use files by id. Send the file itself', 403);
 			const tree = services().cosmo;
+			await tree?.sync(); // it may have been edited on disk a moment ago
 			const row = await db.prepare('SELECT name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(fileId, who.ownerId).first<{ name: string; mime_type: string; r2_key: string }>();
 			if (!tree || !row?.r2_key.startsWith(COSMO_KEY)) throw new KeyError('That file isn’t in Cosmo', 404);
 			inCosmo = { name: row.name, mime_type: row.mime_type, path: tree.abs(row.r2_key.slice(COSMO_KEY.length)) };
@@ -140,7 +143,9 @@ export const POST: RequestHandler = async ({ url, request }) => {
 		if (who.key && op === 'tex' && !who.key.can_tex) throw new KeyError('This key can’t compile TeX', 403);
 		if (who.key && MEDIA_OPS.includes(op) && !who.key.can_convert) throw new KeyError('This key can only compile TeX', 403);
 		if (op === 'tex' && length > TEX_MAX_BYTES) throw new KeyError(`TeX projects can be up to ${TEX_MAX_BYTES / (1024 * 1024)} MB`, 413);
-		const name = (url.searchParams.get('name') || inCosmo?.name || decodeURIComponent(request.headers.get('x-filename') || '') || 'upload').slice(0, 180);
+		// A document in Cosmo comes with its chapters and figures.
+		const project = op === 'tex' && inCosmo ? await texProject(dirname(inCosmo.path), basename(inCosmo.path), TEX_MAX_BYTES).catch((err) => { throw new KeyError((err as Error).message, 400); }) : null;
+		const name = (project ? inCosmo!.name.replace(/\.tex$/i, '.zip') : url.searchParams.get('name') || inCosmo?.name || decodeURIComponent(request.headers.get('x-filename') || '') || 'upload').slice(0, 180);
 		const mime = inCosmo?.mime_type || mimeFor(request.headers.get('content-type') || '', name);
 		let extra: Record<string, unknown> = {};
 		const rawOptions = url.searchParams.get('options');
@@ -154,13 +159,13 @@ export const POST: RequestHandler = async ({ url, request }) => {
 		}
 		const options: Record<string, unknown> =
 			op === 'tex'
-				? buildTexOptions(name, url.searchParams.get('main') || '', url.searchParams.get('engine') || '')
+				? buildTexOptions(name, project ? inCosmo!.name : url.searchParams.get('main') || '', url.searchParams.get('engine') || '')
 				: buildJobOptions(op, mime, name, url.searchParams.get('format') || '', extra);
 		const save = url.searchParams.get('save') === '1' || url.searchParams.get('save') === 'true';
 		const saveFolderId = await saveTarget(db, who.ownerId, who.key, save, (url.searchParams.get('folder_id') || '').trim());
 
-		const body = inCosmo ? { path: inCosmo.path } : await request.arrayBuffer();
-		if (body instanceof ArrayBuffer && body.byteLength !== length) throw new KeyError('Body length didn’t match Content-Length', 400);
+		const body = project ?? (inCosmo ? { path: inCosmo.path } : await request.arrayBuffer());
+		if (!inCosmo && body instanceof ArrayBuffer && body.byteLength !== length) throw new KeyError('Body length didn’t match Content-Length', 400);
 		// Either name works (production has it as RIG_RUNNER_SECRET).
 		const runnerSecret = env('RUNNER_SECRET') || env('RIG_RUNNER_SECRET');
 		const id = await queueJob(db, bucket, { ownerId: who.ownerId, key: who.key, op, name, mime, options, saveFolderId, runnerSecret, cosmoFileId: inCosmo ? fileId : undefined }, body, now);

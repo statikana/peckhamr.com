@@ -816,6 +816,7 @@
 				{/if}
 				{#if file && canConvert(file)}<button type="button" role="menuitem" onclick={() => (converting = file)}>Convert</button>{/if}
 				{#if file && canStudio(file)}<a role="menuitem" href={studioUrl(file)}>Edit in Studio</a>{/if}
+				{#if file && /\.tex$/i.test(file.name)}<a role="menuitem" href="/tex/?file={file.id}">Edit in TeX</a>{/if}
 				{#if file && rigOpFor(file)}
 					{@const op = rigOpFor(file)!}
 					<button type="button" role="menuitem" onclick={() => readOnRig(file, op)}>{op === 'ocr' ? 'Write out its text' : 'Transcribe'}</button>

@@ -19,7 +19,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 | `/cosmo` | File drive over a real folder: share and upload links, API keys for Studio and TeX, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
 | `/notes` | Class notes from the Obsidian vault on the rig, public and read-only. In Cosmo they're under Notes, with photos of pages and lecture notes, and Ask, which answers from the notes and everything in Cosmo (the rig's model) |
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
-| `/tex` | LaTeX editor: live preview, PDF builds on the server |
+| `/tex` | LaTeX editor: live preview, PDF builds on the server. A `.tex` in Cosmo opens there from its menu (`?file=`), saves itself back, and gets its PDF next to it |
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
 | `/magic` | Multiplayer Commander. Its own service on the rig (magic-web, in Rust): this site only passes `/magic` on to it (`server/site/magic.ts`) and signs players in (`src/routes/magic/api/auth`) |
 | `/terminal` | The terminal, full screen |
@@ -67,6 +67,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Cosmo's folder, and keeping the database in step with it / the same file twice | `src/lib/server/cosmo/tree.ts` / `duplicates.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/cosmo/ownerUploads.ts` / `src/lib/server/cosmo/keys.ts` |
 | SQLite wrapper and file store | `src/lib/server/platform/sqlite.ts`, `src/lib/server/platform/fileStore.ts` |
+| TeX: a document in Cosmo / with its figures and chapters | `src/lib/tex/cosmoDoc.svelte.ts` / `src/lib/server/studio/texProject.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/auth/oauth.ts`, `src/lib/server/auth/auth.ts` |
 | Studio: the page / its state / converting in the browser / on the rig / each tab's controls | `src/routes/studio/+page.svelte` / `src/lib/studio/studio.svelte.ts` / `convertHere.ts` / `rigConvert.ts` / `PhotoPanel.svelte`, `VideoPanel.svelte`, `AudioPanel.svelte` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rig/files.ts` / `src/lib/server/rig/fs.ts`, run by `server/files/main.ts` |

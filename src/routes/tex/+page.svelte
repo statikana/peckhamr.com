@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { replaceState } from '$app/navigation';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
+	import { CosmoDoc } from '../../lib/tex/cosmoDoc.svelte';
 	import { STARTER, escapeHtml, firstErrorLine, texToPreviewHtml } from '../../lib/tex/preview';
 
 	type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
@@ -16,6 +18,8 @@
 	/** A .zip opened from disk compiles as a whole project; the editor isn't used for it. */
 	let zipFile = $state<File | null>(null);
 	let zipMain = $state('');
+	/** The document lives in Cosmo (?file=): it saves itself there, and its PDF goes next to it. */
+	let doc = $state.raw<CosmoDoc | null>(null);
 
 	let katexReady = $state(false);
 	let isOwner = $state(false);
@@ -70,6 +74,7 @@
 	$effect(() => {
 		const draft = { source, fileName, engine };
 		clearTimeout(draftTimer);
+		if (doc) return void doc.edited(source);
 		draftTimer = setTimeout(() => {
 			try {
 				localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -95,7 +100,31 @@
 		}
 	}
 
+	async function openFromCosmo(id: string) {
+		try {
+			const opened = await CosmoDoc.open(id);
+			zipFile = null;
+			source = opened.text;
+			fileName = opened.doc.name;
+			doc = opened.doc;
+		} catch (err) {
+			compileError = (err as Error).message;
+			leaveCosmo();
+		}
+	}
+	/** Back to a document of this browser's own. */
+	function leaveCosmo() {
+		if (doc) void doc.save(source);
+		doc = null;
+		if (new URLSearchParams(location.search).has('file')) replaceState('/tex/', {});
+	}
+
 	onMount(() => {
+		const wanted = new URLSearchParams(location.search).get('file');
+		if (wanted) void openFromCosmo(wanted);
+		// Leaving the page doesn't wait for the pause in typing.
+		const leaving = () => document.visibilityState === 'hidden' && void doc?.save(source, { keepalive: source.length < 60_000 });
+		document.addEventListener('visibilitychange', leaving);
 		try {
 			const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
 			if (d && typeof d.source === 'string') {
@@ -118,6 +147,7 @@
 		if (isPhone) tab = 'edit';
 		mq.addEventListener('change', sync);
 		return () => {
+			document.removeEventListener('visibilitychange', leaving);
 			mq.removeEventListener('change', sync);
 			if (pdfUrl) URL.revokeObjectURL(pdfUrl);
 		};
@@ -167,6 +197,7 @@
 		if (fileInput) fileInput.value = '';
 		if (!f) return;
 		if (/\.zip$/i.test(f.name)) {
+			leaveCosmo();
 			zipFile = f;
 			zipMain = '';
 			fileName = f.name;
@@ -177,6 +208,7 @@
 			compileError = 'Open a .tex file or a .zip project';
 			return;
 		}
+		leaveCosmo();
 		zipFile = null;
 		source = await f.text();
 		fileName = f.name;
@@ -193,6 +225,7 @@
 	}
 
 	function newDocument() {
+		leaveCosmo();
 		zipFile = null;
 		source = STARTER;
 		fileName = 'main.tex';
@@ -208,14 +241,18 @@
 		compileStatus = 'Sending…';
 		const started = Date.now();
 		try {
+			if (doc) {
+				await doc.save(source);
+				if (doc.state !== 'saved') throw new Error(doc.state === 'changed' ? 'First say which version to keep' : `Couldn’t save it to Cosmo: ${doc.error}`);
+			}
 			const name = zipFile ? zipFile.name : /\.tex$/i.test(fileName) ? fileName : `${fileName}.tex`;
-			const q = new URLSearchParams({ op: 'tex', name, engine });
+			const q = new URLSearchParams({ op: 'tex', engine, ...(doc ? { file: doc.id, save: '1', folder_id: doc.folder } : { name }) });
 			if (zipFile && zipMain.trim()) q.set('main', zipMain.trim());
-			if (saveToDrive) q.set('save', '1');
-			const body = zipFile ?? new Blob([source], { type: 'application/x-tex' });
+			if (saveToDrive && !doc) q.set('save', '1');
+			const body = doc ? 'cosmo' : (zipFile ?? new Blob([source], { type: 'application/x-tex' }));
 			const res = await fetch(`${API}?${q}`, {
 				method: 'POST',
-				headers: { 'Content-Type': zipFile ? 'application/zip' : 'application/x-tex' },
+				headers: { 'Content-Type': doc ? 'application/octet-stream' : zipFile ? 'application/zip' : 'application/x-tex' },
 				body
 			});
 			const queued = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status_url?: string; rig_online?: boolean };
@@ -237,7 +274,7 @@
 					pdfName = job.output_name || 'document.pdf';
 					savedFileId = job.saved_file_id || '';
 					lastCompiled = Date.now();
-					compileStatus = `Built in ${((Date.now() - started) / 1000).toFixed(1)}s${savedFileId ? ', saved to Drive' : ''}${job.save_error ? ` (not saved: ${job.save_error})` : ''}`;
+					compileStatus = `Built in ${((Date.now() - started) / 1000).toFixed(1)}s${savedFileId ? (doc ? ', saved next to it in Cosmo' : ', saved to Drive') : ''}${job.save_error ? ` (not saved: ${job.save_error})` : ''}`;
 					tab = 'pdf';
 					break;
 				}
@@ -283,7 +320,7 @@
 
 	<div class="toolbar">
 		<div class="tb-left">
-			<input class="name" bind:value={fileName} aria-label="File name" spellcheck="false" />
+			{#if doc}<a class="name where" href={doc.href} title="Open its folder in Cosmo">{doc.name}</a>{:else}<input class="name" bind:value={fileName} aria-label="File name" spellcheck="false" />{/if}
 			<button type="button" class="btn" onclick={() => fileInput?.click()}>Open</button>
 			<button type="button" class="btn" onclick={downloadTex} disabled={!!zipFile}>Download .tex</button>
 			<button type="button" class="btn ghost" onclick={newDocument}>New</button>
@@ -295,7 +332,7 @@
 				<option value="xelatex">XeLaTeX</option>
 				<option value="lualatex">LuaLaTeX</option>
 			</select>
-			{#if isOwner}
+			{#if isOwner && !doc}
 				<label class="chk"><input type="checkbox" bind:checked={saveToDrive} /> Save PDF to Drive</label>
 			{/if}
 			<button type="button" class="btn primary" onclick={compile} disabled={compiling || !isOwner} title={isOwner ? 'Ctrl+Enter' : 'Sign in to build PDFs'}>
@@ -309,6 +346,13 @@
 			<span>Building the project <strong>{zipFile.name}</strong> as is.</span>
 			<label>File to compile <input bind:value={zipMain} placeholder="auto (main.tex)" spellcheck="false" /></label>
 			<button type="button" class="btn ghost" onclick={() => (zipFile = null)}>Back to the editor</button>
+		</div>
+	{/if}
+	{#if doc?.state === 'changed'}
+		<div class="banner">
+			<span>This file changed in Cosmo since you opened it. Nothing here is saved until you pick one.</span>
+			<button type="button" class="btn" onclick={async () => (source = await doc!.reload())}>Load that one</button>
+			<button type="button" class="btn" onclick={() => doc!.save(source, { force: true })}>Keep mine</button>
 		</div>
 	{/if}
 	{#if ownerChecked && !isOwner}
@@ -348,7 +392,7 @@
 				onkeyup={updateCaret}
 				onclick={updateCaret}
 			></textarea>
-			<div class="editor-foot">Line {caret.line}, column {caret.col} · {lineCount} lines · draft saved in this browser</div>
+			<div class="editor-foot">Line {caret.line}, column {caret.col} · {lineCount} lines · {!doc ? 'draft saved in this browser' : doc.state === 'saved' ? 'saved in Cosmo' : doc.state === 'saving' ? 'saving...' : doc.state === 'changed' ? 'not saved' : `not saved: ${doc.error}`}</div>
 		</section>
 
 		<section class="pane view-pane" class:hidden={isPhone && tab === 'edit'}>
@@ -425,6 +469,12 @@
 	.name {
 		width: 12rem;
 		font-family: var(--mono-font);
+	}
+	.where {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		text-decoration: none;
+		white-space: nowrap;
 	}
 	.btn {
 		padding: 0.4rem 0.75rem;

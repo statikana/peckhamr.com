@@ -21,8 +21,8 @@ export const download: Action = async ({ db, files, tree, ownerId, url, request 
 
 /** Which folder a file is in, for an address that names only the file. */
 export const locate: Action = async ({ db, ownerId, url }) => {
-	const row = await db.prepare('SELECT folder_id FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind((url.searchParams.get('id') || '').trim(), ownerId).first<{ folder_id: string }>();
-	return row ? ok({ folder_id: row.folder_id }) : no('That file isn’t in Cosmo any more', 404);
+	const row = await db.prepare('SELECT folder_id, name FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind((url.searchParams.get('id') || '').trim(), ownerId).first<{ folder_id: string; name: string }>();
+	return row ? ok({ ...row }) : no('That file isn’t in Cosmo any more', 404);
 };
 
 /** Several files, or whole folders: ?action=zip&id=...&id=... */

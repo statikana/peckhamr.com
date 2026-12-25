@@ -61,10 +61,13 @@ export const uploadRaw: Action = async (call) => {
 
 	// X-Replace-Id: new contents for an existing file. It keeps its id, name, folder, star,
 	// description and share links (the `cosmo` command's put and write update files this way).
+	// With X-If-Sha256, only if it still holds what the sender last saw: an editor's way of saving.
 	const replaceId = header('x-replace-id');
 	if (replaceId) {
 		const old = await db.prepare('SELECT id, name, folder_id, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(replaceId, ownerId).first<{ id: string; name: string; folder_id: string; r2_key: string }>();
 		if (!old) return no('File to replace not found', 404);
+		const seen = header('x-if-sha256');
+		if (seen && seen !== (await sha256Hex((await (await files.get(old.r2_key))?.arrayBuffer()) ?? new ArrayBuffer(0)))) return no('It changed in Cosmo since you opened it', 409);
 		const bytes = await request.arrayBuffer();
 		await files.put(old.r2_key, bytes);
 		await db.batch([

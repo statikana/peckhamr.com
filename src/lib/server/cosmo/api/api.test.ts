@@ -5,9 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { GET, POST, PUT } from '../../../../routes/cosmo/api/+server.ts';
+import { POST as STUDIO } from '../../../../routes/studio/api/+server.ts';
+import { sha256Hex } from '../../platform/crypto.ts';
+import { claimJob, completeJob } from '../../runner/queue.ts';
+import { readZip } from '../../search/zip.ts';
 import { ensureOwnerSeed, OWNER_USER_ID } from '../../auth/auth.ts';
 import { CosmoStore, CosmoTree } from '../tree.ts';
-import { replaceServices } from '../../platform/services.ts';
+import { replaceServices, services } from '../../platform/services.ts';
 import { openSqlite } from '../../platform/sqlite.ts';
 
 const KEY = 'pk_owner_key_for_tests';
@@ -165,4 +169,42 @@ test('links and the clipboard', async (t) => {
 	assert.equal((await c.do('update_key', { token: 'nope' })).status >= 400, true);
 	await c.do('clipboard', { text: 'copied', source: 'test' });
 	assert.equal((await c.list()).clipboard.text, 'copied');
+});
+
+test('a document in Cosmo: saved only over what its editor saw, built with its figures, one PDF however often', async (t) => {
+	const c = await cosmo(t);
+	replaceServices({ ...services(), env: { RUNNER_SECRET: 'secret' } });
+	const { site, files, cosmo: tree } = services();
+	const folder = (await c.do('create_folder', { name: 'Homework' })).id ?? (await c.list()).folders[0].id;
+	const up = (name: string, text: string) => c.upload(name, text, { 'x-folder-id': folder });
+	const tex = await up('hw1.tex', 'one \\includegraphics{plot}');
+	await up('plot.png', 'a picture');
+	await up('unrelated.pdf', 'something else');
+
+	const save = async (text: string, saw: string) => {
+		const res = await c.post({ headers: { ...auth, 'content-type': 'application/x-tex', 'x-replace-id': tex.id, 'x-if-sha256': await sha256Hex(saw) }, body: text });
+		return res.status;
+	};
+	assert.equal(await save('two \\includegraphics{plot}', 'one \\includegraphics{plot}'), 200);
+	assert.equal(await save('three', 'one \\includegraphics{plot}'), 409, 'somebody saved in between');
+	const path = join(c.root, 'Homework/hw1.tex');
+	assert.equal(readFileSync(path, 'utf8'), 'two \\includegraphics{plot}');
+
+	const build = async (pdf: string) => {
+		const url = new URL(`https://peckhamr.com/studio/api?op=tex&file=${tex.id}&save=1&folder_id=${folder}`);
+		const queued = await (await (STUDIO as unknown as (e: { url: URL; request: Request }) => Promise<Response>)({ url, request: new Request(url, { method: 'POST', headers: { ...auth, 'content-type': 'application/octet-stream', 'content-length': '5' }, body: 'cosmo' }) })).json();
+		assert.equal(queued.ok, true, JSON.stringify(queued));
+		const claimed = (await claimJob(site, 'rig', ['tex'], Date.now()))!;
+		assert.deepEqual([claimed.job.id, claimed.ticket.options], [queued.job.id, { engine: 'pdflatex', main: 'hw1.tex', project: 'zip' }]);
+		const zip = readZip(Buffer.from(await (await files.get(`studio-jobs/${queued.job.id}/in`))!.arrayBuffer()));
+		assert.deepEqual([...zip.keys()], ['hw1.tex', 'plot.png']);
+		await files.put(`studio-jobs/${queued.job.id}/out`, new TextEncoder().encode(pdf));
+		await completeJob(site, files, queued.job.id, 'rig', { name: 'hw1.pdf', mime: 'application/pdf' }, {}, Date.now());
+		await tree.sync();
+	};
+	await build('first');
+	await build('second');
+	const list = await c.list(`&folder_id=${folder}`);
+	assert.deepEqual(list.files.map((f: { name: string }) => f.name).sort(), ['hw1.pdf', 'hw1.tex', 'plot.png', 'unrelated.pdf']);
+	assert.equal(readFileSync(join(c.root, 'Homework/hw1.pdf'), 'utf8'), 'second');
 });
