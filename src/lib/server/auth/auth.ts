@@ -1,6 +1,7 @@
 import { randomHex, randomPairCode, sha256Hex, timingSafeEqualStr } from '../platform/crypto.ts';
 import { inferDeviceLabel, jsonResponse, parseCookies } from '../platform/http.ts';
-import { env, services } from '../platform/services.ts';
+import { services } from '../platform/services.ts';
+import { note } from '../status/activity.ts';
 import { OWNER_USER_ID } from './owner.ts';
 
 export { OWNER_USER_ID };
@@ -264,7 +265,7 @@ export async function resolveAuth(
 		const tokenHash = await sha256Hex(headerKey);
 		const row = await db
 			.prepare(
-				`SELECT t.id AS token_id, t.scopes AS token_scopes, u.*
+				`SELECT t.id AS token_id, t.name AS token_name, t.last_used_at AS token_used, t.scopes AS token_scopes, u.*
 				 FROM api_tokens t
 				 JOIN users u ON u.id = t.user_id
 				 WHERE t.token_hash = ?`
@@ -275,6 +276,7 @@ export async function resolveAuth(
 			// Anything less than full access isn't a sign-in: see isRunner.
 			if (row.token_scopes !== FULL_SCOPES) return null;
 			touchToken(db, String(row.token_id), now);
+			if (now - Number(row.token_used) > 60_000) note('token', String(row.token_name));
 			const user = rowToAuthUser(row, 'api_token');
 			return {
 				user,
@@ -365,6 +367,9 @@ export async function createSession(
 		)
 		.bind(token, userId, label, userAgent.slice(0, 220), now, now, expiresAt, signedInWith)
 		.run();
+	const who = await db.prepare('SELECT username, role FROM users WHERE id = ?').bind(userId).first<{ username: string; role: string }>();
+	const how = signedInWith.startsWith('google:') ? 'Google' : signedInWith.startsWith('github:') ? 'GitHub' : who?.role === 'guest' ? 'just a name' : 'a code or token';
+	note('signin', who?.username || 'Somebody', how, label);
 
 	return { token, expiresAt };
 }

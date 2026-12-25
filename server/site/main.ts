@@ -31,6 +31,7 @@ import { services } from '../../src/lib/server/platform/services.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
 import { syncDocuments } from '../../src/lib/server/search/documents.ts';
 import { embedPending } from '../../src/lib/server/search/vectors.ts';
+import { noteVersion } from '../../src/lib/server/status/activity.ts';
 import { record } from '../../src/lib/server/status/history.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
 import { forMagic, magicProxy } from './magic.ts';
@@ -86,6 +87,7 @@ scheduleMaintenance();
 
 // Keep the rig's readings, and tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
 if (process.env.RIG_ALERTS === '1') {
+	if (process.env.PECKHAMR_VERSION) void noteVersion(getDb('site'), process.env.PECKHAMR_VERSION).catch((err) => console.error('[activity]', err));
 	let busy = false;
 	setInterval(async () => {
 		if (busy) return;

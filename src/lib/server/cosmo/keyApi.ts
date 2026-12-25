@@ -17,6 +17,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { jsonResponse } from '../platform/http.ts';
 import { services } from '../platform/services.ts';
+import { note } from '../status/activity.ts';
 import {
 	KeyError,
 	abortUpload,
@@ -26,6 +27,7 @@ import {
 	fileForDownload,
 	getKey,
 	keyInfo,
+	linkName,
 	mimeFor,
 	listKeyFiles,
 	renameFile,
@@ -90,6 +92,8 @@ export const GET: RequestHandler = async ({ url, request }) => {
 				await tree.sync();
 				f = await fileForDownload(db, key, fileParam.trim(), now);
 			}
+			// A video asks for its later parts one by one; the first says enough.
+			if (/^(bytes=0-|$)/.test(request.headers.get('range') || '')) note('link_get', linkName(key), f.name);
 			return await streamFile(bucket, f.r2_key, f.name, f.mime_type, request, url.searchParams.get('download') === '1');
 		}
 		await tree?.sync();
@@ -119,16 +123,21 @@ export const POST: RequestHandler = async ({ request }) => {
 			case 'complete': {
 				const parts = Array.isArray(body.parts) ? (body.parts as Array<{ part_number: number; etag: string }>) : [];
 				const file = await completeUpload(db, mp, key, fileId, parts, now, commit);
+				note('link_put', linkName(key), file.name);
 				notifyLater(db, file.id, !!file.replaced);
 				return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
 			}
 			case 'abort':
 				await abortUpload(db, mp, key, fileId);
 				return jsonResponse({ ok: true }, 200, NO_STORE);
-			case 'rename':
-				return jsonResponse({ ok: true, file: await commit(() => renameFile(db, key, fileId, String(body.name || ''), now)) }, 200, NO_STORE);
+			case 'rename': {
+				const file = await commit(() => renameFile(db, key, fileId, String(body.name || ''), now));
+				note('link_change', linkName(key), `renamed ${file.name}`);
+				return jsonResponse({ ok: true, file }, 200, NO_STORE);
+			}
 			case 'delete': {
 				const file = await commit(() => deleteFile(db, key, fileId, now));
+				note('link_change', linkName(key), `deleted ${file.name}`);
 				return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
 			}
 			case 'describe': {
@@ -172,6 +181,7 @@ export const PUT: RequestHandler = async ({ url, request }) => {
 				replaceId,
 				commit
 			);
+			note('link_put', linkName(key), file.name);
 			notifyLater(db, file.id, !!file.replaced);
 			return jsonResponse({ ok: true, file, ...(await infoPayload(db, token, now)) }, 200, NO_STORE);
 		}

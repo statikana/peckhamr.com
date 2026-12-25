@@ -10,6 +10,7 @@
  *
  * The site can't report its own death: an outside uptime check does that.
  */
+import { write } from './activity.ts';
 import { forecast } from './history.ts';
 import type { RigStatus, StatusReport } from './status.ts';
 import { notifyOwner, type Fetcher, type PushMessage } from '../platform/webPush.ts';
@@ -34,6 +35,8 @@ export interface OpenProblem extends Omit<Problem, 'after'> {
 	seen: number;
 	/** When it was last announced; 0 = not yet. */
 	notified: number;
+	/** Written into the log of what happened (activity.ts), which doesn't need a phone to reach. */
+	logged?: boolean;
 }
 
 const DISK_NAMES: Record<string, string> = { '/': "The rig's main disk", '/var/lib/peckhamr/files': "Cosmo's disk" };
@@ -101,23 +104,35 @@ export function findProblems(
 }
 
 /** What was open, plus what is wrong now: the new state and the messages to send. Pure. */
-export function nextAlerts(state: OpenProblem[], problems: Problem[], now: number): { state: OpenProblem[]; send: Array<{ key: string; msg: PushMessage }> } {
+/** "40 minutes", "5 hours", "3 days" */
+const lasted = (ms: number) => (ms < 90 * MIN ? `${Math.max(1, Math.round(ms / MIN))} minutes` : ms < 2 * DAY ? `${Math.round(ms / 60 / MIN)} hours` : `${Math.round(ms / DAY)} days`);
+
+export function nextAlerts(state: OpenProblem[], problems: Problem[], now: number): { state: OpenProblem[]; send: Array<{ key: string; msg: PushMessage }>; log: Array<{ what: 'problem' | 'fixed'; title: string; detail: string }> } {
 	const next: OpenProblem[] = [];
 	const send: Array<{ key: string; msg: PushMessage }> = [];
+	const log: Array<{ what: 'problem' | 'fixed'; title: string; detail: string }> = [];
 	const message = (key: string, title: string, body: string) => send.push({ key, msg: { title, body, url: '/status', tag: `alert-${key}`, urgent: true } });
 
 	for (const { after, ...p } of problems) {
 		const old = state.find((o) => o.key === p.key);
-		const open: OpenProblem = { ...p, since: old?.since ?? now, seen: now, notified: old?.notified ?? 0 };
+		const open: OpenProblem = { ...p, since: old?.since ?? now, seen: now, notified: old?.notified ?? 0, logged: old?.logged };
+		if (!open.logged && now - open.since >= after) {
+			open.logged = true;
+			log.push({ what: 'problem', title: p.title, detail: p.body });
+		}
 		next.push(open);
 		if (open.notified ? now - open.notified >= DAY : now - open.since >= after) message(p.key, p.title, p.body);
 	}
 	for (const old of state) {
 		if (next.some((p) => p.key === old.key)) continue;
-		if (now - old.seen < (old.notified ? OVER_MS : BLIP_MS)) next.push(old);
-		else if (old.notified) message(old.key, `Over: ${old.title}`, 'Back to normal.');
+		if (now - old.seen < (old.notified || old.logged ? OVER_MS : BLIP_MS)) {
+			next.push(old);
+			continue;
+		}
+		if (old.logged) log.push({ what: 'fixed', title: old.title, detail: `after ${lasted(old.seen - old.since)}` });
+		if (old.notified) message(old.key, `Over: ${old.title}`, 'Back to normal.');
 	}
-	return { state: next, send };
+	return { state: next, send, log };
 }
 
 export async function readAlerts(db: Database | undefined): Promise<OpenProblem[]> {
@@ -133,7 +148,8 @@ export async function checkAlerts(db: Database, rig: RigStatus | null, maintenan
 	const before = await readAlerts(db);
 	const announced = new Set(before.filter((p) => p.notified).map((p) => p.key));
 	const fills = Object.fromEntries(await Promise.all((rig?.disks ?? []).map(async (d) => [d.mount, await forecast(db, d.mount, d.avail, now)] as const)));
-	const { state, send } = nextAlerts(before, findProblems(rig, maintenance, now, announced, fills), now);
+	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, fills), now);
+	for (const e of log) await write(db, e.what, e.title, e.detail, {}, now).catch((err) => console.error('[activity]', err));
 	// Only the owner can sign a device up (push_subscribe).
 	const owners = send.length ? (await db.prepare('SELECT DISTINCT owner_id FROM push_subscriptions').all<{ owner_id: string }>()).results : [];
 	let sent = 0;

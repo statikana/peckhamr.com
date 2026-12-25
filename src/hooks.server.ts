@@ -1,5 +1,6 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { MOVED, getAppFromHost, stripPort } from './lib/apps.ts';
+import { currentRequest } from './lib/server/platform/current.ts';
 
 /**
  * Permanent redirect for pages that moved (e.g. `/media/...` -> `/studio/...`),
@@ -90,7 +91,7 @@ function withHsts(response: Response, url: URL): Response {
 }
 
 export function createHandle(): Handle {
-	return async (input) => withHsts(await handleInner(input), input.event.url);
+	return (input) => currentRequest.run(input.event.request, async () => withHsts(await handleInner(input), input.event.url));
 
 	async function handleInner({ event, resolve }: Parameters<Handle>[0]): Promise<Response> {
 		// The edge Worker forwards Cloudflare's request.cf (country, city, ...) for metrics;

@@ -21,6 +21,7 @@
  */
 
 import { randomHex } from '../platform/crypto.ts';
+import { note } from '../status/activity.ts';
 import { cosmoRoom, type HasCapacity } from './room.ts';
 
 export const MB = 1024 * 1024;
@@ -333,8 +334,8 @@ export async function listKeys(db: Database, ownerId: string, now: number) {
  * Deletes the key, aborts its unfinished uploads and forgets which files it added. Files stay in
  * the drive.
  */
-export async function revokeKey(db: Database, bucket: PartStore | undefined, ownerId: string, token: string) {
-	const key = await db.prepare('SELECT token FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId).first();
+export async function revokeKey(db: Database, bucket: PartStore | undefined, ownerId: string, token: string): Promise<{ label: string } | null> {
+	const key = await db.prepare('SELECT token, label FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId).first<KeyRow>();
 	const pending = await db
 		.prepare('SELECT * FROM drive_upload_pending WHERE token = ? AND owner_id = ?')
 		.bind(token, ownerId)
@@ -347,6 +348,7 @@ export async function revokeKey(db: Database, bucket: PartStore | undefined, own
 		...(key ? [db.prepare('DELETE FROM drive_upload_files WHERE token = ?').bind(token)] : []),
 		db.prepare('DELETE FROM drive_keys WHERE token = ? AND owner_id = ?').bind(token, ownerId)
 	]);
+	return key;
 }
 
 /** Removes every key pointing at a file or folder that is being deleted for good. */
@@ -373,6 +375,9 @@ export async function viewKeysByTarget(db: Database, ownerId: string, now: numbe
 
 // ---------------------------------------------------------------- public side
 
+/** What the log calls a link. */
+export const linkName = (key: Pick<KeyRow, 'label'>) => key.label || 'A link without a name';
+
 export async function getKey(db: Database, token: string): Promise<KeyRow> {
 	if (!/^[0-9a-f]{16,64}$/.test(token)) throw new KeyError('Link not found', 404);
 	const key = await db.prepare('SELECT * FROM drive_keys WHERE token = ?').bind(token).first<KeyRow>();
@@ -380,6 +385,7 @@ export async function getKey(db: Database, token: string): Promise<KeyRow> {
 	const now = Date.now();
 	if (now - (key.last_used_at || 0) > 10 * 60_000) {
 		db.prepare('UPDATE drive_keys SET last_used_at = ? WHERE token = ?').bind(now, token).run().catch(() => {});
+		note('link_open', linkName(key));
 	}
 	return key;
 }
@@ -846,7 +852,7 @@ export async function deleteFile(db: Database, key: KeyRow, fileId: string, now:
 				]
 			: [])
 	]);
-	return { id: file.id, deleted: true };
+	return { id: file.id, name: file.name, deleted: true };
 }
 
 /**

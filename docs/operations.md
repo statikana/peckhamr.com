@@ -31,13 +31,13 @@ A version that failed or is held shows on `/status` and in the [alerts](#alerts)
 | Say OK to a held version | `DEPLOY_APPROVE=1 npm run deploy` |
 | Deploy without waiting for the tests | `DEPLOY_SKIP_CI=1 npm run deploy` |
 | Undo a deploy | `git revert` and push. In a hurry: `ssh root@rig peckhamr-deploy rollback`, which lasts until the next push |
-| See which version is live | `/status` |
+| See which version is live, and since when | `/status`, and its Log |
 | See what the updater did | `journalctl -u peckhamr-deploy` on the rig |
 | The databases from before a version with migrations | `/var/lib/peckhamr-deploy/databases` on the rig (the last three) |
 
 ## When something's wrong
 
-Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `ssh rig`:
+Start at [`/status`](https://peckhamr.com/status), and its Log for when it began: problems, new versions, sign-ins, and what links and tokens were used for (kept 400 days). If the site itself is down, `ssh rig`:
 
 | Symptom | Check |
 |---|---|

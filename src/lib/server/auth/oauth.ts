@@ -1,6 +1,7 @@
 import { randomHex, timingSafeEqualStr } from '../platform/crypto.ts';
 import { buildSessionCookies, isHttpsRequest, parseCookies, sanitizeNextPath } from '../platform/http.ts';
 import { env } from '../platform/services.ts';
+import { note, STRANGER } from '../status/activity.ts';
 import { signInPlayer } from './players.ts';
 import { grantMetricsAccess, isMetricsEmailAllowed } from '../status/metrics.ts';
 
@@ -24,6 +25,7 @@ function oauthFailed(
 	console.error(
 		`[auth] ${error}: ${reason || 'no reason given'}${description ? ` (${description})` : ''}`
 	);
+	note('signin_failed', STRANGER, reason ? `${error}: ${reason}` : error);
 	const params = new URLSearchParams({ auth_error: error });
 	if (reason) params.set('auth_reason', reason.slice(0, 80));
 	const sep = nextPath.includes('?') ? '&' : '?';

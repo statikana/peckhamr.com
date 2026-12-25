@@ -23,7 +23,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
 | `/magic` | Multiplayer Commander. Its own service on the rig (magic-web, in Rust): this site only passes `/magic` on to it (`server/site/magic.ts`) and signs players in (`src/routes/magic/api/auth`) |
 | `/terminal` | The terminal, full screen |
-| `/status` | Owner only: the rig now and over time (power and its cost, internet speed, each service's last 30 days, backups, open problems), and the GPU's queue, where the card can be reserved. `/status/storage` shows what fills the disks, `/status/visitors` who visited |
+| `/status` | Owner only: the rig now and over time (power and its cost, internet speed, each service's last 30 days, backups, open problems), and the GPU's queue, where the card can be reserved. `/status/storage` shows what fills the disks, `/status/log` who did what and what broke, `/status/visitors` who visited |
 
 ## Develop
 
@@ -70,7 +70,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Studio: the page / its state / converting in the browser / on the rig / each tab's controls | `src/routes/studio/+page.svelte` / `src/lib/studio/studio.svelte.ts` / `convertHere.ts` / `rigConvert.ts` / `PhotoPanel.svelte`, `VideoPanel.svelte`, `AudioPanel.svelte` |
 | Rig file browser: who may use it / what may be read | `src/lib/server/rig/files.ts` / `src/lib/server/rig/fs.ts`, run by `server/files/main.ts` |
 | Phone alerts about the rig / sending notifications | `src/lib/server/status/alerts.ts` / `src/lib/server/platform/webPush.ts` |
-| Status: what the rig says now / what it said before, uptime and disk forecasts / the GPU's queue and reservations / power and cost / storage / the cards and charts | `src/lib/server/status/status.ts` / `history.ts` / `gpu.ts` / `power.ts` / `storage.ts` / `src/lib/status/` |
+| Status: what the rig says now / what it said before, uptime and disk forecasts / who did what (call `note()` where it happens) / the GPU's queue and reservations / power and cost / storage / the cards and charts | `src/lib/server/status/status.ts` / `history.ts` / `activity.ts` / `gpu.ts` / `power.ts` / `storage.ts` / `src/lib/status/` |
 | Schemas: `site.sqlite` (everything real) holds `auth` and `drive`; `index.sqlite` (only what can be rebuilt) holds `index` | `migrations/<schema>/NNNN_name.sql` |
 
 Database columns called `r2_key` are named after Cloudflare storage, where this ran until 2026-12-23. They hold file store keys: a path under `files/`, or `cosmo:<path>` for a file in Cosmo's folder.

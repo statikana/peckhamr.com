@@ -6,7 +6,9 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
 import { servedType } from '../../cosmo/rig/fileTypes.ts';
 import { ownerSignInTime, resolveAuth } from '../auth/auth.ts';
+import { OWNER_NAME } from '../auth/owner.ts';
 import { services } from '../platform/services.ts';
+import { note, STRANGER } from '../status/activity.ts';
 
 export const OUTSIDE_MS = 12 * 3600 * 1000;
 
@@ -69,7 +71,13 @@ const REFUSED: Record<RigAccess['needs'], [string, number]> = {
 /** null when allowed, otherwise the answer to send. */
 export async function requireRigAccess(request: Request): Promise<Response | null> {
 	const access = await rigAccess(request);
-	if (access.allowed) return null;
+	if (access.allowed) {
+		// A folder or a file; a file's later pieces, sizes and searches belong to a look already noted.
+		const q = new URL(request.url).searchParams;
+		if (/^(|list|file|zip)$/.test(q.get('op') ?? '') && /^(bytes=0-|$)/.test(request.headers.get('range') || '')) note('rig_open', OWNER_NAME, q.get('path') || '/');
+		return null;
+	}
+	note('rig_refused', access.needs === 'sign-in' || access.needs === 'owner' ? STRANGER : OWNER_NAME, REFUSED[access.needs][0]);
 	const [error, status] = REFUSED[access.needs];
 	return plain({ ok: false, error, needs: access.needs }, status);
 }
@@ -86,6 +94,7 @@ export async function setOutsideAccess(request: Request, on: boolean, now = Date
 		.prepare('INSERT INTO rig_access (id, open_until, changed_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET open_until = excluded.open_until, changed_at = excluded.changed_at')
 		.bind(until, now)
 		.run();
+	note('rig_outside', OWNER_NAME, on ? 'on for 12 hours' : 'off');
 	console.log(`[peckhamr] rig access from outside: ${on ? `on until ${new Date(until).toISOString()}` : 'off'}`);
 	return plain({ ok: true, openUntil: until });
 }

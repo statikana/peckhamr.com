@@ -3,6 +3,7 @@
 	const TABS = [
 		['/status/', 'The rig'],
 		['/status/storage/', 'Storage'],
+		['/status/log/', 'Log'],
 		['/status/visitors/', 'Visitors']
 	];
 </script>

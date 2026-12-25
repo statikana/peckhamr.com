@@ -1,5 +1,7 @@
 /** New folders, renaming, moving, stars and the trash. All but `star` run inside tree.change(). */
+import { OWNER_NAME } from '../../auth/owner.ts';
 import { randomHex } from '../../platform/crypto.ts';
+import { note } from '../../status/activity.ts';
 import { deleteKeysForTarget } from '../keys.ts';
 import { cleanName, isFolder, no, ok, type Action, type Call } from './call.ts';
 
@@ -99,6 +101,7 @@ const forgetOrphanText = (db: Database, ownerId: string) =>
 export const deleteForever: Action = async (call) => {
 	const { db, ownerId, body } = call;
 	const where = isFolder(body) ? 'folder_id' : 'id';
+	const gone = await db.prepare(`SELECT name FROM ${isFolder(body) ? 'drive_folders' : 'drive_files'} WHERE id = ? AND owner_id = ?`).bind(String(body.id), ownerId).first<{ name: string }>();
 	for (const id of isFolder(body) ? await withSubfolders(db, ownerId, body.id) : [String(body.id)]) {
 		const rows = await db.prepare(`SELECT id, r2_key FROM drive_files WHERE ${where} = ? AND owner_id = ?`).bind(id, ownerId).all<{ id: string; r2_key: string }>();
 		await deleteFiles(call, rows.results);
@@ -108,6 +111,7 @@ export const deleteForever: Action = async (call) => {
 			forgetOrphanText(db, ownerId)
 		]);
 	}
+	if (gone) note('deleted', OWNER_NAME, gone.name);
 	return ok({ deleted: body.id });
 };
 
@@ -121,5 +125,6 @@ export const emptyTrash: Action = async (call) => {
 		db.prepare('DELETE FROM drive_folders WHERE owner_id = ? AND trashed_at > 0').bind(ownerId),
 		forgetOrphanText(db, ownerId)
 	]);
+	if (rows.results.length) note('deleted', OWNER_NAME, `the trash (${rows.results.length} files)`);
 	return ok({ emptied: rows.results.length });
 };
