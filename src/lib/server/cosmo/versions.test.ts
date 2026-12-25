@@ -11,7 +11,7 @@ const rig = (snaps: Record<string, RigEntry | null>) => ({
 		return { entries: Object.keys(snaps).map((name) => ({ ...file(0, 0), name, type: 'dir' as const })), truncated: false };
 	},
 	info: async (path: string) => {
-		const [, name, rel] = /^\/srv\/hdd\/snapshots\/([^/]+)\/(.+)$/.exec(path)!;
+		const [, name, rel] = /^\/srv\/cosmo-snapshots\/([^/]+)\/(.+)$/.exec(path)!;
 		assert.equal(rel, 'Homelab/plan.md');
 		if (!snaps[name]) throw new Error('not there');
 		return { real: path, entry: snaps[name] };

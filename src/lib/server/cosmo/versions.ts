@@ -6,7 +6,8 @@
  */
 import type { RigSource } from '../rig/copy.ts';
 
-export const SNAPSHOTS = '/srv/hdd/snapshots';
+/** Where the rig-files process sees them (nixos: files.nix). */
+export const SNAPSHOTS = '/srv/cosmo-snapshots';
 const NAME = /^@cosmo\.(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)$/;
 
 export interface Version {
