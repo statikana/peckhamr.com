@@ -1,6 +1,6 @@
 /**
- * HTTP over a Unix socket in front of rigFs.ts. Only the site can reach the socket (file
- * permissions); it checks who is asking (src/lib/server/rigFiles.ts), this decides what may be read.
+ * HTTP over a Unix socket in front of fs.ts. Only the site can reach the socket (file
+ * permissions); it checks who is asking (src/lib/server/rig/files.ts), this decides what may be read.
  *
  *   /places   /list?path   /info?path   /file?path (Range)   /search?path&q&hidden
  *   /sizes?path   /zip?path&path...
@@ -10,8 +10,8 @@ import { open } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { RigFsError, info, list, openable, places, search, sizes, zipItems, type Place } from './rigFs.ts';
-import { zipStream } from './zipStream.ts';
+import { RigFsError, info, list, openable, places, search, sizes, zipItems, type Place } from './fs.ts';
+import { zipStream } from '../platform/zipStream.ts';
 
 function json(res: ServerResponse, data: unknown, status = 200) {
 	res.writeHead(status, { 'Content-Type': 'application/json' });

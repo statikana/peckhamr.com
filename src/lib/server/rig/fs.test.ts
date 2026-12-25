@@ -5,9 +5,9 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { createRigFilesServer } from './rigFsServer.ts';
-import { cleanPath, isSecret, list, nameMatcher, openable, RigFsError, search, sizes } from './rigFs.ts';
-import { zipStream } from './zipStream.ts';
+import { createRigFilesServer } from './fsServer.ts';
+import { cleanPath, isSecret, list, nameMatcher, openable, RigFsError, search, sizes } from './fs.ts';
+import { zipStream } from '../platform/zipStream.ts';
 
 let dir: string;
 let sock: string;
@@ -219,6 +219,6 @@ test('zip64: a file over 4 GB, and one after it', async (t) => {
 });
 
 test('the helper only reads', async () => {
-	const code = (await readFile(new URL('./rigFs.ts', import.meta.url), 'utf8')) + (await readFile(new URL('./rigFsServer.ts', import.meta.url), 'utf8'));
+	const code = (await readFile(new URL('./fs.ts', import.meta.url), 'utf8')) + (await readFile(new URL('./fsServer.ts', import.meta.url), 'utf8'));
 	assert.doesNotMatch(code, /\b(writeFile|unlink|rename|mkdir|rm|createWriteStream|truncate|chmod|O_WRONLY|O_RDWR)\b/);
 });

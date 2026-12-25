@@ -1,7 +1,7 @@
 /** Single files: open, find, download together, and the text read out of them. */
 import { Readable } from 'node:stream';
 import { cosmoZip } from '../zip.ts';
-import { zipStream } from '../../node/zipStream.ts';
+import { zipStream } from '../../platform/zipStream.ts';
 import { disposition } from '../../rig/files.ts';
 import { streamFile } from '../../platform/streamFile.ts';
 import { no, ok, type Action } from './call.ts';

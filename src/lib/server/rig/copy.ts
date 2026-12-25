@@ -2,7 +2,7 @@
 import { mimeOf } from '../../cosmo/rig/fileTypes.ts';
 import { randomHex } from '../platform/crypto.ts';
 import { cosmoRoom } from '../cosmo/room.ts';
-import type { RigEntry } from '../node/rigFs.ts';
+import type { RigEntry } from './fs.ts';
 
 export const MAX_COPY_FILES = 5_000;
 

@@ -171,7 +171,7 @@ ssh root@rig 'chown -R peckhamr:peckhamr /var/lib/peckhamr /srv/cosmo; systemctl
 
 Outside access can only be turned on over Tailscale, and it turns itself off after 12 hours. API tokens never work here.
 
-**What stays closed:** whatever the `rig-files` user can't read (sops secrets, SSH host keys, the site's data), kernel folders, and files named like keys, passwords or browser sign-ins (`isSecret` in `rigFs.ts`). That list goes by name, so it can miss something: add to it when you spot one.
+**What stays closed:** whatever the `rig-files` user can't read (sops secrets, SSH host keys, the site's data), kernel folders, and files named like keys, passwords or browser sign-ins (`isSecret` in `src/lib/server/rig/fs.ts`). That list goes by name, so it can miss something: add to it when you spot one.
 
 | Symptom | Check |
 |---|---|

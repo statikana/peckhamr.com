@@ -10,7 +10,7 @@
  *   RIG_FILES_SOCKET=.data/rig-files.sock npm run dev
  */
 import { chmodSync, rmSync } from 'node:fs';
-import { createRigFilesServer } from '../../src/lib/server/node/rigFsServer.ts';
+import { createRigFilesServer } from '../../src/lib/server/rig/fsServer.ts';
 
 const socket = process.env.RIG_FILES_SOCKET;
 if (!socket) throw new Error('RIG_FILES_SOCKET is not set');

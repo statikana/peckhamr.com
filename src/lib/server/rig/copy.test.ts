@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { cosmoRoom } from '../cosmo/room.ts';
 import { applyMigrations, openSqlite } from '../platform/sqlite.ts';
 import { FileStore } from '../platform/fileStore.ts';
-import type { RigEntry } from '../node/rigFs.ts';
+import type { RigEntry } from './fs.ts';
 import { copyToCosmo, freeName, type CopyLine, type RigSource } from './copy.ts';
 
 type Tree = { [name: string]: string | Tree | RigEntry['locked'] };

@@ -2,7 +2,7 @@
 import { lstat, readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { COSMO_KEY, numbered, type CosmoTree } from './tree.ts';
-import type { ZipItem } from '../node/zipStream.ts';
+import type { ZipItem } from '../platform/zipStream.ts';
 
 export async function* cosmoZip(db: Database, tree: CosmoTree, ids: string[]): AsyncGenerator<ZipItem> {
 	const used = new Set<string>();

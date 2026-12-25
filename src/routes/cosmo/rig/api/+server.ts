@@ -16,7 +16,7 @@ function failed(err: unknown): Response {
 	return plain({ ok: false, error: 'Something went wrong reading the rig' }, 500);
 }
 
-/** ?op=places | list | info | file | search | sizes | zip. See src/lib/server/node/rigFsServer.ts. */
+/** ?op=places | list | info | file | search | sizes | zip. See src/lib/server/rig/fsServer.ts. */
 export const GET: RequestHandler = async ({ url, request }) => {
 	const denied = await requireRigAccess(request);
 	if (denied) return denied;

@@ -12,7 +12,7 @@ import { constants } from 'node:fs';
 import { access, lstat, readdir, readlink, realpath, stat, statfs } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { setImmediate as breathe } from 'node:timers/promises';
-import type { ZipItem } from './zipStream.ts';
+import type { ZipItem } from '../platform/zipStream.ts';
 
 export class RigFsError extends Error {
 	readonly status: number;

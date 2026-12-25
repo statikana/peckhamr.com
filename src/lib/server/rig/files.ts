@@ -1,6 +1,6 @@
 /**
  * The site's side of the rig file browser (/cosmo/rig): who may use it, and a client for the
- * `rig-files` process (node/rigFsServer.ts) on its Unix socket, $RIG_FILES_SOCKET.
+ * `rig-files` process (rig/fsServer.ts) on its Unix socket, $RIG_FILES_SOCKET.
  */
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
