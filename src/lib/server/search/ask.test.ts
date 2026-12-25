@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sectionsOf } from '../../notes/sections.ts';
 import { openSqlite } from '../platform/sqlite.ts';
-import { ask, findPassages } from './ask.ts';
+import { ask, findPassages, passagesFor } from './ask.ts';
 import { fileSource, noteSource, replacePassages } from './store.ts';
 import { DIMS, embedPending } from './vectors.ts';
 
@@ -41,7 +41,8 @@ test('answers from everything, with numbered sources that say where', async () =
 	const db = await material();
 	const { asked, model } = rig([1]);
 	assert.deepEqual(await embedPending(db, 1000, model), { made: 7, left: 0 });
-	const lines = await read(ask(db, { question: 'and for two of them?', before: [{ question: 'what does one photon do?', answer: 'a0' }] }, undefined, model));
+	const kept: unknown[] = [];
+	const lines = await read(ask(db, { question: 'and for two of them?', before: [{ question: 'what does one photon do?', answer: 'a0' }] }, undefined, model, (q) => kept.push(q)));
 	assert.equal(lines[0].state, 'reading');
 	const { sources } = lines[1];
 	assert.deepEqual([sources[0].n, sources[0].kind, sources[0].id, sources[0].place], [1, 'note', 'quantum/hom.md', 'Hong-Ou-Mandel effect']);
@@ -50,6 +51,8 @@ test('answers from everything, with numbered sources that say where', async () =
 	assert.ok(!sources.some((s: { id: string }) => s.id === 'quantum/index.md'), 'a list of links is no source');
 	assert.equal(lines.slice(2, -1).map((l) => l.text).join(''), 'They bunch [1].');
 	assert.deepEqual(lines.at(-1), { done: true });
+	const [q] = kept as Array<{ question: string; found: Array<{ source: string }>; outcome: string }>;
+	assert.deepEqual([q.question, q.found[0].source, q.outcome], ['Why do two photons leave a beam splitter together?', 'note:quantum/hom.md', 'done'], 'kept as a question that means something by itself');
 
 	const [plan, rank, answer] = asked;
 	assert.match(plan.messages[0].content, /what does one photon do\?/, 'the follow-up is made whole from what was asked before');
@@ -69,6 +72,21 @@ test('the ranking decides the order, and what it leaves out comes after', async 
 	const ranked = (await findPassages(db, 'photons', [], {}, model)).map((h) => h.id);
 	assert.equal(ranked[0], plain[1]);
 	assert.deepEqual([...ranked].sort(), [...plain].sort());
+	db.close();
+});
+
+test('passages for the chat: links that open at the spot, and no big model asked', async () => {
+	const db = await material();
+	const { asked, model } = rig([1]);
+	await embedPending(db, 1000, model);
+	const found = await passagesFor(db, 'photons bunch', {}, 5, 'https://x', model);
+	assert.equal(asked.length, 0);
+	const note = found.find((p) => p.title === 'Beam splitters')!;
+	assert.equal(note.link, 'https://x/notes/?note=quantum%2Fhom.md#Hong-Ou-Mandel%20effect');
+	const minute = found.find((p) => p.place === '12:00')!;
+	assert.deepEqual([minute.link, minute.kind], ['https://x/cosmo/#file=fil_rec&at=720', 'lecture recording, transcribed']);
+	assert.match(minute.text, /one photon in each input\. And the photons bunch/);
+	assert.deepEqual((await passagesFor(db, 'time constant', { course: 'physics' }, 5, '', model)).map((p) => p.course), ['physics']);
 	db.close();
 });
 

@@ -405,7 +405,7 @@
 								<div class="item-main">
 									<strong>{t.name}</strong>
 									<code class="muted">{t.prefix}…</code>
-									<span class="muted">{t.scopes === 'runner' ? 'only runs jobs, ' : ''}used {fmtDate(t.last_used_at)}</span>
+									<span class="muted">{t.scopes === 'runner' ? 'only runs jobs, ' : t.scopes === 'search' ? 'only searches, ' : ''}used {fmtDate(t.last_used_at)}</span>
 									{#if unused(t.last_used_at, t.created_at)}<span class="pill warn">unused for a month</span>{/if}
 								</div>
 								<button type="button" class="btn-danger-sm" onclick={() => deleteApiToken(t.id)}>

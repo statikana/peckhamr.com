@@ -9,7 +9,7 @@
 // the mean reciprocal rank (1 = always first).
 import { readFileSync } from 'node:fs';
 import { openSqlite } from '../src/lib/server/platform/sqlite.ts';
-import { findPassages } from '../src/lib/server/search/ask.ts';
+import { findPassages, passagesFor } from '../src/lib/server/search/ask.ts';
 import { byWords, searchPassages } from '../src/lib/server/search/hybrid.ts';
 import { rerank } from '../src/lib/server/search/rerank.ts';
 import { nearest } from '../src/lib/server/search/vectors.ts';
@@ -30,6 +30,11 @@ const ways: Record<string, (q: string) => Promise<number[]>> = {
 	words: (q) => byWords(index, q, 20),
 	meaning: async (q) => (await nearest(index, q, 20)).map((n) => n.id),
 	both: async (q) => (await searchPassages(index, [q], 20)).hits.map((h) => h.id),
+	// What the chat's models get, as { title, place, text }: no ranking by a model.
+	chat: async (q) => {
+		const ids = await index.prepare('SELECT id FROM passages WHERE title = ? AND place = ? LIMIT 1');
+		return Promise.all((await passagesFor(index, q, {}, 10, '')).map(async (p) => (await ids.bind(p.title, p.place).first<{ id: number }>())!.id));
+	},
 	// Everything Ask does before it answers (without the extra searches its model thinks of).
 	ask: async (q) => (await findPassages(index, q, [], {})).map((h) => h.id),
 	reranked: async (q) => (await rerank(q, (await searchPassages(index, [q], 30)).hits, 20)).map((h) => h.id)

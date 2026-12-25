@@ -5,6 +5,7 @@ import {
 	approveDevicePair,
 	FULL_SCOPES,
 	RUNNER_SCOPE,
+	SEARCH_SCOPE,
 	createApiToken,
 	createSession,
 	deleteSession,
@@ -201,7 +202,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
 		const guard = await requireOwner(request);
 		if (!guard.ok) return guard.response;
 		const scopes = String(body.scopes || FULL_SCOPES);
-		if (scopes !== FULL_SCOPES && scopes !== RUNNER_SCOPE) return jsonResponse({ ok: false, error: `scopes: '${RUNNER_SCOPE}', or leave it out` }, 400);
+		if (![FULL_SCOPES, RUNNER_SCOPE, SEARCH_SCOPE].includes(scopes)) return jsonResponse({ ok: false, error: `scopes: '${RUNNER_SCOPE}' or '${SEARCH_SCOPE}', or leave it out` }, 400);
 		const created = await createApiToken(db, guard.auth.user.id, String(body.name || 'Device Token'), scopes);
 		note('keys', guard.auth.user.username, `made the token “${created.name}”`);
 		const apiTokens = await listApiTokens(db, guard.auth.user.id);

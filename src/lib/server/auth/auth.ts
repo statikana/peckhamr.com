@@ -221,9 +221,10 @@ export async function getOwnerUser(db: Database | undefined): Promise<AuthUser> 
 	};
 }
 
-/** What an API token may do: everything its owner can, or only run jobs (the rig runner). */
+/** What an API token may do: everything its owner can, only run jobs (the rig runner), or only search notes and files (the chat's tools). */
 export const FULL_SCOPES = 'drive,notes,device';
 export const RUNNER_SCOPE = 'runner';
+export const SEARCH_SCOPE = 'search';
 
 /** Runners use their token every few seconds; last_used_at is kept to the minute, to save writes. */
 function touchToken(db: Database, id: string, now: number) {
@@ -234,20 +235,29 @@ function touchToken(db: Database, id: string, now: number) {
 }
 
 /**
- * Is this the rig runner? Its token counts as nobody everywhere else (resolveAuth returns null), so
- * a route opens to it only by asking this. The job calls in runner/api.ts are all it gets.
+ * Is this a token made for one thing only? Such a token counts as nobody everywhere else
+ * (resolveAuth returns null), so a route opens to it only by asking this.
  */
-export async function isRunner(request: Request): Promise<boolean> {
+async function hasScope(request: Request, scope: string): Promise<boolean> {
 	const db = services().site;
 	const key = extractBearerOrHeaderKey(request);
 	if (!db || !key.startsWith('pk_')) return false;
 	const row = await db
-		.prepare('SELECT id FROM api_tokens WHERE token_hash = ? AND scopes = ?')
-		.bind(await sha256Hex(key), RUNNER_SCOPE)
-		.first<{ id: string }>();
-	if (row) touchToken(db, row.id, Date.now());
-	return !!row;
+		.prepare('SELECT id, name, last_used_at FROM api_tokens WHERE token_hash = ? AND scopes = ?')
+		.bind(await sha256Hex(key), scope)
+		.first<{ id: string; name: string; last_used_at: number }>();
+	if (!row) return false;
+	const now = Date.now();
+	touchToken(db, row.id, now);
+	// The runner asks for work every few seconds, which would be a line every hour of the log for nothing.
+	if (scope !== RUNNER_SCOPE && now - row.last_used_at > 60_000) note('token', row.name);
+	return true;
 }
+
+/** The rig runner: the job calls in runner/api.ts are all it gets. */
+export const isRunner = (request: Request) => hasScope(request, RUNNER_SCOPE);
+/** The chat's tools on the rig: finding passages in notes and files is all they get (notes/api, passages). */
+export const isSearcher = (request: Request) => hasScope(request, SEARCH_SCOPE);
 
 export async function resolveAuth(
 	request: Request
@@ -776,7 +786,7 @@ export async function createApiToken(
 	name: string,
 	scopes: string = FULL_SCOPES
 ): Promise<{ id: string; token: string; prefix: string; name: string }> {
-	if (scopes !== FULL_SCOPES && scopes !== RUNNER_SCOPE) throw new Error('Unknown token scope');
+	if (![FULL_SCOPES, RUNNER_SCOPE, SEARCH_SCOPE].includes(scopes)) throw new Error('Unknown token scope');
 	await ensureOwnerSeed(db);
 	const now = Date.now();
 	const id = `tok_${now.toString(36)}_${randomHex(4)}`;

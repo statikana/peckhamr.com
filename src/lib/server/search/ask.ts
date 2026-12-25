@@ -95,9 +95,9 @@ function sameAs(a: Set<string>, b: Set<string>): boolean {
 	return shared >= 0.85 * small.size;
 }
 
-/** The best passages for a question: a few from each source at most, no copies, the ones that answer it first. */
-export async function findPassages(index: Database, question: string, searches: string[], scope: SearchScope, fetcher: Fetcher = fetch, signal?: AbortSignal, onRead?: (n: number) => void): Promise<PassageHit[]> {
-	const { hits } = await searchPassages(index, [question, ...searches], CANDIDATES * 2, scope, fetcher, signal);
+/** What the search finds, best guess first: a few from each source at most, no copies. */
+async function candidatesFor(index: Database, question: string, searches: string[], scope: SearchScope, limit: number, fetcher: Fetcher, signal?: AbortSignal): Promise<PassageHit[]> {
+	const { hits } = await searchPassages(index, [question, ...searches], limit * 2, scope, fetcher, signal);
 	const perSource = new Map<string, number>();
 	const seen: Array<Set<string>> = [];
 	const candidates: PassageHit[] = [];
@@ -108,10 +108,44 @@ export async function findPassages(index: Database, question: string, searches: 
 		if (seen.some((s) => sameAs(s, words))) continue;
 		seen.push(words);
 		perSource.set(h.source, n + 1);
-		if (candidates.push(h) >= CANDIDATES) break;
+		if (candidates.push(h) >= limit) break;
 	}
+	return candidates;
+}
+
+/** The best passages for a question, the ones that answer it first. */
+export async function findPassages(index: Database, question: string, searches: string[], scope: SearchScope, fetcher: Fetcher = fetch, signal?: AbortSignal, onRead?: (n: number) => void): Promise<PassageHit[]> {
+	const candidates = await candidatesFor(index, question, searches, scope, CANDIDATES, fetcher, signal);
 	onRead?.(candidates.length);
 	return rerank(question, candidates, SOURCES, fetcher, signal);
+}
+
+export interface FoundPassage {
+	title: string;
+	place: string;
+	kind: string;
+	course: string;
+	/** Opens at the page, slide or minute. */
+	link: string;
+	text: string;
+}
+
+/**
+ * For another model that is already talking, like the chat's (notes/api, passages): the same search
+ * without the ranking step, which would push that model off the GPU. It can judge for itself.
+ */
+export async function passagesFor(index: Database, question: string, scope: SearchScope, limit: number, site: string, fetcher: Fetcher = fetch, signal?: AbortSignal): Promise<FoundPassage[]> {
+	const hits = await candidatesFor(index, question, [], scope, limit, fetcher, signal);
+	return Promise.all(
+		hits.map(async (h) => ({
+			title: h.title,
+			place: h.place,
+			kind: KINDS[h.kind],
+			course: h.course,
+			link: h.kind === 'note' ? `${site}/notes/?note=${encodeURIComponent(h.source.slice(5))}${h.place ? `#${encodeURIComponent(h.place)}` : ''}` : `${site}/cosmo/#file=${encodeURIComponent(h.source.slice(5))}${h.at ? `&at=${h.at}` : ''}`,
+			text: (await bodyOf(index, h)).slice(0, 2500)
+		}))
+	);
 }
 
 /** A passage as the model reads it: a recording's with the minutes around it. */
@@ -140,7 +174,9 @@ export function ask(
 	index: Database,
 	asked: { question: string; course?: string; notesOnly?: boolean; before?: Turn[] },
 	signal?: AbortSignal,
-	fetcher: Fetcher = fetch
+	fetcher: Fetcher = fetch,
+	/** Told at the end what was asked and what it was answered from. */
+	remember: (asked: { question: string; course: string; found: Array<{ source: string; place: string }>; outcome: string }) => void = () => {}
 ): ReadableStream<Uint8Array> {
 	const base = env('OLLAMA_URL') || 'http://127.0.0.1:11434';
 	const enc = new TextEncoder();
@@ -149,10 +185,15 @@ export function ask(
 	return new ReadableStream({
 		async start(out) {
 			const say = (o: unknown) => out.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
+			let about = asked.question;
+			let found: Array<{ source: string; place: string }> = [];
+			let outcome = 'done';
 			try {
 				const before = (asked.before ?? []).slice(-2);
 				const { question, searches } = await plan(base, asked.question, before, fetcher, stop.signal);
+				if (before.length) about = question; // "and for two photons?" means nothing by itself
 				const hits = await findPassages(index, question, searches, { course: asked.course, notesOnly: asked.notesOnly }, fetcher, stop.signal, (n) => say({ state: 'reading', count: n }));
+				found = hits.map((h) => ({ source: h.source, place: h.place }));
 				say({
 					sources: hits.map((h, i): AskSource => ({ n: i + 1, kind: h.kind, id: h.source.slice(5), title: h.title, place: h.place, at: h.at, text: h.body.slice(0, 700) }))
 				});
@@ -194,8 +235,10 @@ export function ask(
 				}
 				say({ done: true });
 			} catch (err) {
+				outcome = stop.signal.aborted ? 'stopped' : (err as Error).message.slice(0, 200);
 				if (!stop.signal.aborted) say({ error: (err as Error).message });
 			}
+			remember({ question: about, course: asked.course ?? '', found, outcome });
 			try {
 				out.close();
 			} catch {

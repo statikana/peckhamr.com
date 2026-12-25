@@ -12,13 +12,13 @@ import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { RequestHandler } from '@sveltejs/kit';
 import { normalizeNotePath } from '../../../lib/notes/organization.ts';
-import { requireOwner, resolveAuth } from '../../../lib/server/auth/auth.ts';
+import { isSearcher, requireOwner, resolveAuth } from '../../../lib/server/auth/auth.ts';
 import { API_CORS_HEADERS } from '../../../lib/server/platform/http.ts';
 import { env, services } from '../../../lib/server/platform/services.ts';
 import { KeyError } from '../../../lib/server/cosmo/keys.ts';
 import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/notes/jobs.ts';
-import { ask } from '../../../lib/server/search/ask.ts';
+import { ask, passagesFor } from '../../../lib/server/search/ask.ts';
 import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
 import { getNotesIndex, waitUntil } from '../../../lib/server/platform/platform.ts';
@@ -118,19 +118,23 @@ export const GET: RequestHandler = async ({ url, request }) => {
  *   {action:'delete_upload', id}
  *   {action:'lecture', file, course, date}   notes from a recording in Cosmo; answers with a job id
  *   {action:'ask', question, course, notes_only, before} an answer from the notes and Cosmo's files, streamed (search/ask.ts)
+ *   {action:'passages', question, course, notes_only, limit}  what it would answer from, for the chat's models (its token may only do this)
  *   {action:'recording_batch', folder, op: lecture_notes|transcribe, course} every recording in a Cosmo folder, queued in the background (notes/batch.ts)
  */
 export const POST: RequestHandler = async ({ request }) => {
+	const type = (request.headers.get('content-type') || '').toLowerCase();
+	const body = type.includes('application/json') ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
+	const s = (k: string) => String(body[k] || '').trim();
+	const index = services().index;
+	if (body.action === 'passages' && (await isSearcher(request))) return passages();
 	const guard = await requireOwner(request);
 	if (!guard.ok) return guard.response;
-	const index = services().index;
 	const site = services().site;
 	const bucket = services().files;
 	if (!index || !site || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
 	const now = Date.now();
 	const ownerId = guard.auth.user.id;
 	const runnerSecret = env('RUNNER_SECRET') || env('RIG_RUNNER_SECRET');
-	const type = (request.headers.get('content-type') || '').toLowerCase();
 	try {
 		if (!type.includes('application/json')) {
 			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string, taken: string) => addPhoto({ site, index }, bucket, { ownerId, name, mime, bytes, course, hint, taken, runnerSecret }, now);
@@ -145,8 +149,7 @@ export const POST: RequestHandler = async ({ request }) => {
 			const h = (name: string) => decodeURIComponent(request.headers.get(name) || '');
 			return jsonResponse({ ok: true, ids: [await add(h('x-filename') || 'photo.jpg', type.split(';')[0] || 'image/jpeg', await request.arrayBuffer(), h('x-course'), h('x-note-text'), h('x-taken'))] });
 		}
-		const body = (await request.json()) as Record<string, unknown>;
-		const s = (k: string) => String(body[k] || '').trim();
+		if (body.action === 'passages') return await passages();
 		if (body.action === 'file_upload') return jsonResponse({ ok: true, ...(await fileUpload(site, bucket, s('id'), { course: s('course'), date: s('date') }, now)) });
 		if (body.action === 'delete_upload') {
 			await deleteUpload(site, bucket, s('id'));
@@ -155,7 +158,9 @@ export const POST: RequestHandler = async ({ request }) => {
 		if (body.action === 'ask') {
 			if (!s('question')) throw new KeyError('Ask something', 400);
 			const before = (Array.isArray(body.before) ? body.before : []).map((t: Record<string, unknown>) => ({ question: String(t?.question || ''), answer: String(t?.answer || '') }));
-			return new Response(ask(index, { question: s('question').slice(0, 2000), course: s('course'), notesOnly: body.notes_only === true, before }, request.signal), {
+			return new Response(ask(index, { question: s('question').slice(0, 2000), course: s('course'), notesOnly: body.notes_only === true, before }, request.signal, fetch, (q) => {
+				site.prepare('INSERT INTO questions (at, question, course, found, outcome) VALUES (?, ?, ?, ?, ?)').bind(now, q.question, q.course, JSON.stringify(q.found), q.outcome).run().catch((err) => console.error('[ask]', err));
+			}), {
 				headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' }
 			});
 		}
@@ -187,5 +192,11 @@ export const POST: RequestHandler = async ({ request }) => {
 	} catch (err) {
 		if (err instanceof KeyError) return jsonResponse({ ok: false, error: err.message }, err.status);
 		throw err;
+	}
+
+	async function passages() {
+		if (!s('question')) return jsonResponse({ ok: false, error: 'Search for something' }, 400);
+		const limit = Math.min(20, Math.max(1, Number(body.limit) || 8));
+		return jsonResponse({ ok: true, passages: await passagesFor(index, s('question').slice(0, 1000), { course: s('course').toLowerCase(), notesOnly: body.notes_only === true }, limit, process.env.PUBLIC_ORIGIN || 'https://peckhamr.com', fetch, request.signal) });
 	}
 };
