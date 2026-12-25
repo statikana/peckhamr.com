@@ -33,8 +33,7 @@ export interface MaintenanceStore extends PartStore {
 }
 
 export interface MaintenanceNeeds {
-	auth?: Database;
-	drive?: Database;
+	site?: Database;
 	notes?: Database;
 	files?: MaintenanceStore;
 	cosmo?: Pick<CosmoTree, 'sync' | 'change' | 'forgetMissing'>;
@@ -294,7 +293,7 @@ export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): P
 	await step('backup', () =>
 		backupDatabases(
 			need(bucket, 'files'),
-			{ peckhamr_auth: env.auth, peckhamr_drive: env.drive, peckhamr_notes: env.notes },
+			{ peckhamr_site: env.site, peckhamr_notes: env.notes },
 			now
 		)
 	);
@@ -303,14 +302,14 @@ export async function runMaintenance(env: MaintenanceNeeds, now = Date.now()): P
 	if (results[0].ok && results[1].ok) await step('prune_backups', () => pruneBackups(need(bucket, 'files'), now));
 	const tree = env.cosmo;
 	await step('purge_trash', () => {
-		const purge = () => purgeTrash(need(env.drive, 'drive'), need(bucket, 'files'), now);
+		const purge = () => purgeTrash(need(env.site, 'site'), need(bucket, 'files'), now);
 		return tree ? tree.change(purge) : purge();
 	});
 	if (tree) await step('forget_missing', () => tree.forgetMissing(now));
-	await step('stale_uploads', () => releaseAllStale(need(env.drive, 'drive'), need(bucket, 'files'), now));
-	await step('old_studio_jobs', () => purgeOldJobs(need(env.drive, 'drive'), need(bucket, 'files'), now));
-	await step('stale_key_records', () => pruneKeyFiles(need(env.drive, 'drive')));
-	await step('expired_auth', () => cleanupAuth(need(env.auth, 'auth'), now));
+	await step('stale_uploads', () => releaseAllStale(need(env.site, 'site'), need(bucket, 'files'), now));
+	await step('old_studio_jobs', () => purgeOldJobs(need(env.site, 'site'), need(bucket, 'files'), now));
+	await step('stale_key_records', () => pruneKeyFiles(need(env.site, 'site')));
+	await step('expired_auth', () => cleanupAuth(need(env.site, 'site'), now));
 
 	const summary = JSON.stringify({ ran_at: new Date(now).toISOString(), results }, null, 2);
 	console.log(`maintenance: ${summary}`);

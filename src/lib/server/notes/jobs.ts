@@ -85,7 +85,7 @@ export async function noteCourses(notesDb: Database): Promise<{ courses: Record<
 }
 
 export async function addPhoto(
-	dbs: { drive: Database; notes: Database },
+	dbs: { site: Database; notes: Database },
 	bucket: FileStore,
 	input: { ownerId: string; name: string; mime: string; bytes: ArrayBuffer; course: string; hint: string; taken?: string; runnerSecret: string },
 	now: number
@@ -103,12 +103,12 @@ export async function addPhoto(
 		.run();
 	const { courses, topics } = await noteCourses(dbs.notes);
 	const options = { upload: id, courses, topics, course: input.course, hint: input.hint.slice(0, 500), taken: input.taken || '' };
-	await queueJob(dbs.drive, bucket, { ownerId: input.ownerId, key: null, op: 'note_photo', name: input.name, mime: input.mime, options, saveFolderId: null, runnerSecret: input.runnerSecret }, input.bytes, now);
+	await queueJob(dbs.site, bucket, { ownerId: input.ownerId, key: null, op: 'note_photo', name: input.name, mime: input.mime, options, saveFolderId: null, runnerSecret: input.runnerSecret }, input.bytes, now);
 	return id;
 }
 
 export async function queueLecture(
-	dbs: { drive: Database; notes: Database },
+	dbs: { site: Database; notes: Database },
 	bucket: FileStore,
 	input: { ownerId: string; name: string; mime: string; from: JobInput; course: string; date: string; runnerSecret: string },
 	now: number
@@ -117,7 +117,7 @@ export async function queueLecture(
 	if (!courses[input.course]) throw new KeyError('Pick one of your courses', 400);
 	if (input.date && !isDay(input.date)) throw new KeyError('The date has to look like 2026-12-24', 400);
 	const options = { course: input.course, course_name: courses[input.course], course_code: getCourseMeta(input.course).code, date: input.date };
-	return queueJob(dbs.drive, bucket, { ownerId: input.ownerId, key: null, op: 'lecture_notes', name: input.name, mime: input.mime, options, saveFolderId: null, runnerSecret: input.runnerSecret }, input.from, now);
+	return queueJob(dbs.site, bucket, { ownerId: input.ownerId, key: null, op: 'lecture_notes', name: input.name, mime: input.mime, options, saveFolderId: null, runnerSecret: input.runnerSecret }, input.from, now);
 }
 
 const isDay = (s: string) => /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s);
@@ -143,8 +143,8 @@ const pageOf = (summary: string): (ReadPage & { error?: string }) | null => {
 };
 
 /** Called when the runner has finished (or given up on) a job. Other kinds of jobs are none of its business. */
-export async function noteJobDone(dbs: { drive: Database; notes: Database }, bucket: FileStore, jobId: string, now: number, place: Place = placeInVault): Promise<void> {
-	const job = await dbs.drive.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
+export async function noteJobDone(dbs: { site: Database; notes: Database }, bucket: FileStore, jobId: string, now: number, place: Place = placeInVault): Promise<void> {
+	const job = await dbs.site.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
 	if (!job || (job.op !== 'note_photo' && job.op !== 'lecture_notes')) return;
 	const options = JSON.parse(job.options_json || '{}') as { upload?: string; course?: string; date?: string; taken?: string };
 	const summary = JSON.parse(job.summary_json || '{}') as { note?: Partial<ReadPage>; error?: string };
@@ -155,10 +155,10 @@ export async function noteJobDone(dbs: { drive: Database; notes: Database }, buc
 		if (!out) return; // its error is on the job
 		try {
 			const { path } = await place({ kind: 'lecture', course: options.course || '', date: options.date || dayOf(job.created_at), title: String(summary.note!.title || '') }, await out.bytes());
-			await dbs.drive.prepare('UPDATE studio_jobs SET summary_json = ? WHERE id = ?').bind(JSON.stringify({ ...summary, note_path: path }), jobId).run();
-			await notifyOwner(dbs.drive, job.owner_id, { title: 'Lecture notes are ready', body: String(summary.note!.title || job.filename), url: `/cosmo#notes=${encodeURIComponent(path.replace(/^classes\//, ''))}`, tag: jobId }).catch((err) => console.warn('push', err));
+			await dbs.site.prepare('UPDATE studio_jobs SET summary_json = ? WHERE id = ?').bind(JSON.stringify({ ...summary, note_path: path }), jobId).run();
+			await notifyOwner(dbs.site, job.owner_id, { title: 'Lecture notes are ready', body: String(summary.note!.title || job.filename), url: `/cosmo#notes=${encodeURIComponent(path.replace(/^classes\//, ''))}`, tag: jobId }).catch((err) => console.warn('push', err));
 		} catch (err) {
-			await dbs.drive.prepare('UPDATE studio_jobs SET save_error = ? WHERE id = ?').bind(`The notes are ready but couldn’t be filed: ${(err as Error).message}`, jobId).run();
+			await dbs.site.prepare('UPDATE studio_jobs SET save_error = ? WHERE id = ?').bind(`The notes are ready but couldn’t be filed: ${(err as Error).message}`, jobId).run();
 		}
 		return;
 	}

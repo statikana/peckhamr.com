@@ -233,7 +233,7 @@ function touchToken(db: Database, id: string, now: number) {
  * a route opens to it only by asking this. The job calls in runner/api.ts are all it gets.
  */
 export async function isRunner(request: Request): Promise<boolean> {
-	const db = services().auth;
+	const db = services().site;
 	const key = extractBearerOrHeaderKey(request);
 	if (!db || !key.startsWith('pk_')) return false;
 	const row = await db
@@ -247,7 +247,7 @@ export async function isRunner(request: Request): Promise<boolean> {
 export async function resolveAuth(
 	request: Request
 ): Promise<AuthContext | null> {
-	const db = services().auth;
+	const db = services().site;
 	const masterKey = env('NOTES_SYNC_KEY').trim();
 	const headerKey = extractBearerOrHeaderKey(request);
 

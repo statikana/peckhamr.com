@@ -10,7 +10,7 @@ const KEY = 'nsk_test';
 async function setup() {
 	const db = openSqlite(':memory:');
 	applyMigrations(db, 'auth');
-	replaceServices({ auth: db, env: { NOTES_SYNC_KEY: KEY } });
+	replaceServices({ site: db, env: { NOTES_SYNC_KEY: KEY } });
 	const oauth = (providerId: string, email = '') =>
 		upsertOAuthIdentity(db, { provider: 'github', providerId, email, username: 'x', avatarUrl: '' }).then((r) => r.token);
 	const req = (via: string, token = '', header = 'cookie') =>

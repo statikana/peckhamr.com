@@ -30,7 +30,7 @@ describe('private metrics', () => {
 
 	beforeEach(async () => {
 		db = openSqlite(':memory:', { migrate: ['auth'] });
-		replaceServices({ auth: db, env: { NOTES_SYNC_KEY: 'master_key_abcdef' } });
+		replaceServices({ site: db, env: { NOTES_SYNC_KEY: 'master_key_abcdef' } });
 		await ensureOwnerSeed(db);
 	});
 	afterEach(() => db.close());

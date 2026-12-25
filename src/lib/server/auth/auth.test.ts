@@ -25,7 +25,7 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 	beforeEach(async () => {
 		db = openSqlite(':memory:', { migrate: ['auth'] });
 		replaceServices({
-			auth: db,
+			site: db,
 			env: { NOTES_SYNC_KEY: 'test_master_sync_key_123456', GOOGLE_CLIENT_ID: 'gid_test', GITHUB_CLIENT_ID: 'ghid_test' }
 		});
 		await ensureOwnerSeed(db);

@@ -84,7 +84,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (body?.action === 'outside') return setOutsideAccess(request, body.on === true);
 	const denied = await requireRigAccess(request);
 	if (denied) return denied;
-	const db = services().drive;
+	const db = services().site;
 	const bucket = services().files;
 	if (!db || !bucket) return plain({ ok: false, error: 'Cosmo’s storage isn’t available' }, 500);
 	const paths = Array.isArray(body?.paths) ? body.paths.filter((p): p is string => typeof p === 'string') : [];

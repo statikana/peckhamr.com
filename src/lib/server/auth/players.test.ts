@@ -7,7 +7,7 @@ import { openSqlite } from '../platform/sqlite.ts';
 test('players sign in, are known by cookie or token, and sign out', async (t) => {
 	const db = openSqlite(':memory:', { migrate: ['auth'] });
 	t.after(() => db.close());
-	replaceServices({ auth: db });
+	replaceServices({ site: db });
 	const created = await signInPlayer({
 		provider: 'google',
 		providerId: 'g-12345',

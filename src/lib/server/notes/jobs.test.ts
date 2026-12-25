@@ -10,9 +10,9 @@ const SCAN = new Uint8Array([0xff, 0xd8, 0xff, 1]).buffer;
 const page = (more: Partial<ReadPage> = {}): ReadPage => ({ kind: 'notes', course: 'quantum', sure: 'high', title: 'Homodyne', date: '', taken: '2026-12-20', text: '$x$', ...more });
 
 function setup(t: { after(fn: () => void): void }) {
-	const dbs = { drive: openSqlite(':memory:', { migrate: ['drive'] }), notes: openSqlite(':memory:', { migrate: ['notes'] }) };
+	const dbs = { site: openSqlite(':memory:', { migrate: ['drive'] }), notes: openSqlite(':memory:', { migrate: ['notes'] }) };
 	const { bucket } = tempStore();
-	t.after(() => (dbs.drive.close(), dbs.notes.close()));
+	t.after(() => (dbs.site.close(), dbs.notes.close()));
 	const sent: Array<Record<string, string>> = [];
 	let broken = '';
 	const place: Place = async (req) => {
@@ -22,11 +22,11 @@ function setup(t: { after(fn: () => void): void }) {
 	};
 	const photo = async (more: Partial<Parameters<typeof addPhoto>[2]> = {}) => {
 		const id = await addPhoto(dbs, bucket, { ownerId: 'me', name: 'IMG_1.heic', mime: 'image/heic', bytes: new ArrayBuffer(9), course: '', hint: '', runnerSecret: 's', ...more }, NOW);
-		return { id, job: (await claimJob(dbs.drive, 'rig', ['note_photo'], NOW))! };
+		return { id, job: (await claimJob(dbs.site, 'rig', ['note_photo'], NOW))! };
 	};
 	const read = async (jobId: string, note: ReadPage) => {
-		await storeOutput(dbs.drive, bucket, jobId, 'rig', SCAN, 4, 'image/jpeg');
-		await completeJob(dbs.drive, bucket, jobId, 'rig', { name: 'IMG_1.jpg', mime: 'image/jpeg' }, { note }, NOW);
+		await storeOutput(dbs.site, bucket, jobId, 'rig', SCAN, 4, 'image/jpeg');
+		await completeJob(dbs.site, bucket, jobId, 'rig', { name: 'IMG_1.jpg', mime: 'image/jpeg' }, { note }, NOW);
 		await noteJobDone(dbs, bucket, jobId, NOW, place);
 	};
 	return { dbs, bucket, sent, place, photo, read, fail: (why: string) => (broken = why) };
@@ -79,7 +79,7 @@ test('nothing is lost when the vault or the reading fails', async (t) => {
 	await fileUpload(dbs.notes, bucket, a.id, {}, NOW, place);
 
 	const b = await photo();
-	await failJob(dbs.drive, b.job.job.id, 'rig', 'Too dark', '', NOW);
+	await failJob(dbs.site, b.job.job.id, 'rig', 'Too dark', '', NOW);
 	await noteJobDone(dbs, bucket, b.job.job.id, NOW, place);
 	u = (await listUploads(dbs.notes)).find((x) => x.id === b.id)!;
 	assert.deepEqual([u.status, u.error], ['error', 'Too dark']);
@@ -95,12 +95,12 @@ test('a lecture becomes a note in its course', async (t) => {
 	for (const why of ['', 'There’s a note already']) {
 		fail(why);
 		const id = await ask('quantum');
-		const job = (await claimJob(dbs.drive, 'rig', ['lecture_notes'], NOW))!;
+		const job = (await claimJob(dbs.site, 'rig', ['lecture_notes'], NOW))!;
 		assert.equal(job.ticket.limits.gpu, true);
-		await storeOutput(dbs.drive, bucket, id, 'rig', new ArrayBuffer(8), 8, 'application/zip');
-		await completeJob(dbs.drive, bucket, id, 'rig', { name: 'l.zip', mime: 'application/zip' }, { note: { title: 'Noise' } }, NOW);
+		await storeOutput(dbs.site, bucket, id, 'rig', new ArrayBuffer(8), 8, 'application/zip');
+		await completeJob(dbs.site, bucket, id, 'rig', { name: 'l.zip', mime: 'application/zip' }, { note: { title: 'Noise' } }, NOW);
 		await noteJobDone(dbs, bucket, id, NOW, place);
-		const row = (await dbs.drive.prepare('SELECT summary_json, save_error FROM studio_jobs WHERE id = ?').bind(id).first<{ summary_json: string; save_error: string }>())!;
+		const row = (await dbs.site.prepare('SELECT summary_json, save_error FROM studio_jobs WHERE id = ?').bind(id).first<{ summary_json: string; save_error: string }>())!;
 		if (why) assert.match(row.save_error, /ready but couldn’t be filed: There’s a note/);
 		else assert.equal(JSON.parse(row.summary_json).note_path, 'classes/quantum/notes/x.md');
 	}

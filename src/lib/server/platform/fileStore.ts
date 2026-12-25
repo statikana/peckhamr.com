@@ -1,7 +1,7 @@
 /**
  * The file store: ordinary files in ordinary folders under `root`, each at the path its key names.
  *
- *   <key>                  a stored file, e.g. backups/2026-12-24/peckhamr_drive.sql.gz
+ *   <key>                  a stored file, e.g. backups/2026-12-24/peckhamr_site.sql.gz
  *   .incoming/             files being written, renamed into place once they're whole
  *   .parts/<upload id>/    an upload in parts: `key`, `part-bytes`, `whole` (the file being put
  *                          together, each part written at its place) and `<n>.md5` per part received

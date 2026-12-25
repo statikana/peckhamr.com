@@ -48,7 +48,7 @@ function fail(err: unknown): Response {
 }
 
 function bindings() {
-	const db = services().drive;
+	const db = services().site;
 	const bucket = services().files;
 	if (!db || !bucket) throw new KeyError('Storage not available', 500);
 	const tree = services().cosmo;

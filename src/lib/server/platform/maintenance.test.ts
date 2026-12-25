@@ -119,19 +119,19 @@ test('backups land under the day, gzipped, and old days are pruned', async () =>
 	const db = driveDb();
 	await addFile(db, 'a', '', 0);
 	const now = Date.parse('2026-12-13T09:17:00Z');
-	const done = await backupDatabases(bucket, { peckhamr_drive: db }, now);
-	const key = `${BACKUP_PREFIX}2026-12-13/peckhamr_drive.sql.gz`;
+	const done = await backupDatabases(bucket, { peckhamr_site: db }, now);
+	const key = `${BACKUP_PREFIX}2026-12-13/peckhamr_site.sql.gz`;
 	assert.ok(objects.has(key));
-	assert.equal(done.peckhamr_drive.rows > 0, true);
+	assert.equal(done.peckhamr_site.rows > 0, true);
 	const text = gunzipSync(objects.get(key) as Uint8Array).toString('utf8');
 	assert.ok(text.includes(`INSERT INTO "drive_files"`));
 
-	await bucket.put(`${BACKUP_PREFIX}2026-11-12/peckhamr_drive.sql.gz`, 'old');
-	await bucket.put(`${BACKUP_PREFIX}2026-11-13/peckhamr_drive.sql.gz`, 'edge');
+	await bucket.put(`${BACKUP_PREFIX}2026-11-12/peckhamr_site.sql.gz`, 'old');
+	await bucket.put(`${BACKUP_PREFIX}2026-11-13/peckhamr_site.sql.gz`, 'edge');
 	await bucket.put('drive/owner/a', 'user file');
 	const removed = await pruneBackups(bucket, now, 30);
 	assert.deepEqual(removed, ['2026-11-12']);
-	assert.ok(objects.has(`${BACKUP_PREFIX}2026-11-13/peckhamr_drive.sql.gz`), '30 days back is kept');
+	assert.ok(objects.has(`${BACKUP_PREFIX}2026-11-13/peckhamr_site.sql.gz`), '30 days back is kept');
 	assert.ok(objects.has(key));
 	assert.ok(objects.has('drive/owner/a'), 'never touches Drive files');
 });
@@ -189,8 +189,7 @@ test('expired auth rows are removed, live ones kept', async () => {
 test('runMaintenance runs every step and records the outcome', async () => {
 	const { bucket, objects, aborted } = fakeStore();
 	const drive = driveDb();
-	const auth = openSqlite(':memory:');
-	applyMigrations(auth, 'auth');
+	applyMigrations(drive, 'auth');
 	const notes = openSqlite(':memory:');
 	applyMigrations(notes, 'notes');
 	const now = Date.parse('2026-12-13T09:17:00Z');
@@ -203,7 +202,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 		.run();
 
 	const results = await runMaintenance(
-		{ auth, drive, notes, files: bucket },
+		{ site: drive, notes, files: bucket },
 		now
 	);
 	assert.deepEqual(
@@ -219,7 +218,7 @@ test('runMaintenance runs every step and records the outcome', async () => {
 			['expired_auth', true]
 		]
 	);
-	for (const name of ['peckhamr_auth', 'peckhamr_drive', 'peckhamr_notes'])
+	for (const name of ['peckhamr_site', 'peckhamr_notes'])
 		assert.ok(objects.has(`${BACKUP_PREFIX}2026-12-13/${name}.sql.gz`), name);
 	assert.deepEqual(aborted, ['up-stale']);
 	assert.ok(String(objects.get(LAST_RUN_KEY)).includes('"ran_at"'));
@@ -228,9 +227,8 @@ test('runMaintenance runs every step and records the outcome', async () => {
 test('a failing backup skips pruning but still runs cleanup', async () => {
 	const { bucket } = fakeStore();
 	const drive = driveDb();
-	const auth = openSqlite(':memory:');
-	applyMigrations(auth, 'auth');
-	const results = await runMaintenance({ auth, drive, files: bucket }, Date.now());
+	applyMigrations(drive, 'auth');
+	const results = await runMaintenance({ site: drive, files: bucket }, Date.now());
 	assert.equal(results[0].ok, false);
 	assert.ok(!results.some((r) => r.step === 'prune_backups'));
 	assert.ok(results.find((r) => r.step === 'expired_auth')?.ok);
@@ -241,14 +239,14 @@ test('verify_backup restores the day\'s dumps and catches broken ones', async ()
 	const db = driveDb();
 	await addFile(db, 'a', '', 0);
 	const now = Date.parse('2026-12-13T09:17:00Z');
-	const done = await backupDatabases(bucket, { peckhamr_drive: db }, now);
+	const done = await backupDatabases(bucket, { peckhamr_site: db }, now);
 	const ok = await verifyBackups(bucket, now);
-	assert.equal(ok.peckhamr_drive.rows, done.peckhamr_drive.rows);
-	assert.ok(ok.peckhamr_drive.tables > 0);
+	assert.equal(ok.peckhamr_site.rows, done.peckhamr_site.rows);
+	assert.ok(ok.peckhamr_site.tables > 0);
 
 	await assert.rejects(verifyBackups(bucket, Date.parse('2026-12-14T09:17:00Z')), /no backups/);
 
-	const key = `${BACKUP_PREFIX}2026-12-13/peckhamr_drive.sql.gz`;
+	const key = `${BACKUP_PREFIX}2026-12-13/peckhamr_site.sql.gz`;
 	await bucket.put(key, await gzip('-- peckhamr backup: rows=5 tables=1\nCREATE TABLE t (a);\nINSERT INTO t VALUES (1);'));
 	await assert.rejects(verifyBackups(bucket, now), /restored 1 rows, the backup recorded 5/);
 
@@ -259,18 +257,17 @@ test('verify_backup restores the day\'s dumps and catches broken ones', async ()
 test('old backups are kept when today\'s don\'t verify', async () => {
 	const { bucket, objects } = fakeStore();
 	const drive = driveDb();
-	const auth = openSqlite(':memory:');
-	applyMigrations(auth, 'auth');
+	applyMigrations(drive, 'auth');
 	const notes = openSqlite(':memory:');
 	applyMigrations(notes, 'notes');
 	const now = Date.parse('2026-12-13T09:17:00Z');
-	await bucket.put(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`, 'old');
+	await bucket.put(`${BACKUP_PREFIX}2026-10-01/peckhamr_site.sql.gz`, 'old');
 	// A stray broken file in today's folder makes verification fail.
 	await bucket.put(`${BACKUP_PREFIX}2026-12-13/zz_broken.sql.gz`, await gzip('not sql at all'));
-	const results = await runMaintenance({ auth, drive, notes, files: bucket }, now);
+	const results = await runMaintenance({ site: drive, notes, files: bucket }, now);
 	assert.equal(results.find((r) => r.step === 'verify_backup')?.ok, false);
 	assert.ok(!results.some((r) => r.step === 'prune_backups'));
-	assert.ok(objects.has(`${BACKUP_PREFIX}2026-10-01/peckhamr_drive.sql.gz`));
+	assert.ok(objects.has(`${BACKUP_PREFIX}2026-10-01/peckhamr_site.sql.gz`));
 });
 
 test('text with NUL characters survives a dump and restore', async () => {

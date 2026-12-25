@@ -66,7 +66,7 @@ const isOnline = (db: Database, op: string, now: number) => runnerOnline(db, op 
 
 export const GET: RequestHandler = async ({ url, request }) => {
 	try {
-		const db = services().drive;
+		const db = services().site;
 		const bucket = services().files;
 		if (!db || !bucket) throw new KeyError('Storage not available', 500);
 		const now = Date.now();
@@ -115,7 +115,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 
 export const POST: RequestHandler = async ({ url, request }) => {
 	try {
-		const db = services().drive;
+		const db = services().site;
 		const bucket = services().files;
 		if (!db || !bucket) throw new KeyError('Storage not available', 500);
 		const now = Date.now();
@@ -187,7 +187,7 @@ export const PUT: RequestHandler = (event) => POST(event);
 
 export const DELETE: RequestHandler = async ({ url, request }) => {
 	try {
-		const db = services().drive;
+		const db = services().site;
 		const now = Date.now();
 		const who = await caller(request, url, db, now);
 		const job = await getJob(db, (url.searchParams.get('job') || '').trim(), who.ownerId, who.key);

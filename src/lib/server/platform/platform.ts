@@ -1,9 +1,10 @@
 /**
- * The site's runtime resources: the three SQLite databases (migrated when first opened), the
+ * The site's runtime resources: the two SQLite databases (migrated when first opened), the
  * file bucket, the static files and background tasks.
  *
  * Data lives in $PECKHAMR_DATA (/var/lib/peckhamr on the rig), else ./.data for local dev:
- *   db/{auth,drive,notes}.sqlite         the databases
+ *   db/site.sqlite                       accounts, keys, Cosmo's index and jobs (migrations: auth/, drive/)
+ *   db/notes.sqlite                      the vault's class notes, course plans, note photos (notes/)
  *   files/                               note images, uploads, Studio jobs, nightly dumps
  *   cosmo/                               Cosmo Drive's files, a real folder ($COSMO_ROOT; /srv/cosmo on the rig)
  *
@@ -18,12 +19,13 @@ import { CosmoStore, CosmoTree } from '../cosmo/tree.ts';
 import type { FileStore } from './fileStore.ts';
 import { NotesIndex } from '../notes/vaultIndex.ts';
 import { OWNER_USER_ID } from '../auth/owner.ts';
-import { DOMAINS, type MigrationDomain } from './migrations.ts';
+import type { MigrationDomain } from './migrations.ts';
+import { mergeIntoSite } from './mergeSite.ts';
 import { applyMigrations, openSqlite, type SqliteDatabase } from './sqlite.ts';
 
 interface Runtime {
 	dataDir: string;
-	dbs: Partial<Record<MigrationDomain, SqliteDatabase>>;
+	dbs: Partial<Record<DatabaseName, SqliteDatabase>>;
 	bucket?: FileStore;
 	tree?: CosmoTree;
 	notes?: NotesIndex | null;
@@ -45,22 +47,30 @@ export function dataDir(): string {
 	return runtime().dataDir;
 }
 
+/** The database files, and the migration folders each one holds. */
+export const DATABASES = { site: ['auth', 'drive'], notes: ['notes'] } as const satisfies Record<string, readonly MigrationDomain[]>;
+export type DatabaseName = keyof typeof DATABASES;
+
 /** Open (and migrate, the first time) one of the site's databases. */
-export function getDb(domain: MigrationDomain): SqliteDatabase {
+export function getDb(name: DatabaseName): SqliteDatabase {
 	const rt = runtime();
-	const open = rt.dbs[domain];
+	const open = rt.dbs[name];
 	if (open) return open;
-	mkdirSync(join(rt.dataDir, 'db'), { recursive: true });
-	const db = openSqlite(join(rt.dataDir, 'db', `${domain}.sqlite`));
-	const ran = applyMigrations(db, domain);
-	if (ran.length) console.log(`[peckhamr] ${domain}: applied ${ran.join(', ')}`);
-	rt.dbs[domain] = db;
+	const dir = join(rt.dataDir, 'db');
+	mkdirSync(dir, { recursive: true });
+	if (name === 'site') mergeIntoSite(dir);
+	const db = openSqlite(join(dir, `${name}.sqlite`));
+	for (const domain of DATABASES[name]) {
+		const ran = applyMigrations(db, domain);
+		if (ran.length) console.log(`[peckhamr] ${name}: applied ${domain}/${ran.join(`, ${domain}/`)}`);
+	}
+	rt.dbs[name] = db;
 	return db;
 }
 
 /** Open every database now, so a bad migration stops the server at startup. */
 export function openAll(): void {
-	for (const domain of DOMAINS) getDb(domain);
+	for (const name of Object.keys(DATABASES) as DatabaseName[]) getDb(name);
 	getBucket();
 }
 
@@ -76,7 +86,7 @@ export function cosmoRoot(): string {
 /** Cosmo's folder, and what keeps the drive database in step with it. */
 export function getTree(): CosmoTree {
 	const rt = runtime();
-	return (rt.tree ??= new CosmoTree(cosmoRoot(), getDb('drive'), getBucket(), OWNER_USER_ID));
+	return (rt.tree ??= new CosmoTree(cosmoRoot(), getDb('site'), getBucket(), OWNER_USER_ID));
 }
 
 /** Class notes from the vault's folder, $VAULT_ROOT. Null where there is none (local dev, usually). */

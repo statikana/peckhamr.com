@@ -68,7 +68,7 @@ if (process.env.RIG_ALERTS === '1') {
 		busy = true;
 		try {
 			const now = Date.now();
-			const { messages, sent } = await checkAlerts(getDb('drive'), await readRig(now), await readMaintenance(), now);
+			const { messages, sent } = await checkAlerts(getDb('site'), await readRig(now), await readMaintenance(), now);
 			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
 		} catch (err) {
 			console.error('[peckhamr] alert check failed:', err);

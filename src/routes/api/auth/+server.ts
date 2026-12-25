@@ -40,7 +40,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	if (action === 'me') {
 		const auth = await resolveAuth(request);
 		const includeDevices = url.searchParams.get('include_devices') === '1';
-		const db = services().auth;
+		const db = services().site;
 
 		let identities = undefined;
 		let sessions = undefined;
@@ -86,7 +86,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 };
 
 export const POST: RequestHandler = async ({ request, url }) => {
-	const db = services().auth;
+	const db = services().site;
 	await ensureOwnerSeed(db);
 
 	let body: Record<string, unknown> = {};

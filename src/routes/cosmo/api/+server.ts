@@ -59,7 +59,7 @@ const POST_ACTIONS = new Map<string, Action>(
 /** An empty folder id means all of My Drive, which none of these may be aimed at. */
 const NEEDS_ID = new Set(['rename', 'move', 'star', 'trash', 'restore', 'delete_forever']);
 
-const call = (request: Request, url: URL) => ({ db: services().drive, files: services().files, tree: services().cosmo, now: Date.now(), url, request, body: {} as Record<string, any> });
+const call = (request: Request, url: URL) => ({ db: services().site, files: services().files, tree: services().cosmo, now: Date.now(), url, request, body: {} as Record<string, any> });
 
 export const OPTIONS: RequestHandler = async () => new Response(null, { status: 204, headers: API_CORS_HEADERS });
 

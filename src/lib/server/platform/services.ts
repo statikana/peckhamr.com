@@ -7,8 +7,9 @@ import type { CosmoTree } from '../cosmo/tree.ts';
 import { getBucket, getDb, getTree } from './platform.ts';
 
 export interface Services {
-	auth: Database;
-	drive: Database;
+	/** Accounts, sign-ins and keys, and Cosmo's index, links and jobs (site.sqlite). */
+	site: Database;
+	/** The vault's class notes, course plans and note photos (notes.sqlite). */
 	notes: Database;
 	/** Uploads, Studio jobs and nightly dumps, and Cosmo's files by their key. */
 	files: FileStore;
@@ -19,8 +20,7 @@ export interface Services {
 }
 
 const real: Services = {
-	get auth() { return getDb('auth'); },
-	get drive() { return getDb('drive'); },
+	get site() { return getDb('site'); },
 	get notes() { return getDb('notes'); },
 	get files() { return getBucket(); },
 	get cosmo() { return getTree(); },

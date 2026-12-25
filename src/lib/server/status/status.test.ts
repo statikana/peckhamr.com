@@ -16,7 +16,7 @@ function withFiles(files: Record<string, string>) {
 			return key in files ? { text: async () => files[key], uploaded: new Date(NOW - 1000) } : null;
 		}
 	};
-	replaceServices({ drive: db, files: bucket as unknown as FileStore, env: { OLLAMA_URL: 'http://127.0.0.1:1' } });
+	replaceServices({ site: db, files: bucket as unknown as FileStore, env: { OLLAMA_URL: 'http://127.0.0.1:1' } });
 	return db;
 }
 

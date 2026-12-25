@@ -86,7 +86,7 @@ On the rig:
 |---|---|---|
 | `/srv/cosmo` | 4 TB hard disk (one volume, `rig-hdd`, over two partitions: 3.4 TiB) | Cosmo Drive's files, as ordinary files in ordinary folders |
 | `/srv/vault` | NVMe | The Obsidian vault, the truth for notes. The site reads its class notes and nothing else ([setup](https://github.com/statikana/nixos/blob/master/modules/rig/vault/default.nix)). `notes.sqlite` is an index of it and can be rebuilt |
-| `/var/lib/peckhamr/db/{auth,drive,notes}.sqlite` | NVMe | The three databases. Also there: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/magic.nix)), and `magic.sqlite`, the old TypeScript engine's database, kept but no longer opened |
+| `/var/lib/peckhamr/db/{site,notes}.sqlite` | NVMe | The two databases: `site` has accounts, sign-ins, keys and Cosmo's index and jobs; `notes` has the vault's index, course plans and note photos. `auth.sqlite` and `drive.sqlite` are the pair `site` was made from on 2026-12-25, kept but no longer opened. Also there: `magic-service.sqlite`, a nightly copy of Magic's own database (`/var/lib/magic`, [magic.nix](https://github.com/statikana/nixos/blob/master/modules/rig/magic.nix)), and `magic.sqlite`, the old TypeScript engine's database, kept but no longer opened |
 | `/var/lib/peckhamr/files/` | The same hard disk | Ordinary files in ordinary folders ([`fileStore.ts`](../src/lib/server/platform/fileStore.ts)): `backups/` (database dumps), `studio-jobs/`, `note-uploads/`. `.parts/` holds uploads in progress, `.incoming/` files being written. `.before-plain-folders/` is the index of the hashed layout used until 2026-12-24 |
 
 The mounts are declared in `~/nixos/hosts/rig/disk.nix`. The site won't start without them, so a missing disk can't look like an empty drive.
@@ -95,7 +95,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 
 ## Cosmo's folder
 
-`/srv/cosmo` is the truth. The site, SSH (`ssh rig`, as `ryan`) and the laptop's `~/Cosmo` may all change it, and `drive.sqlite` follows within a minute, or as soon as someone opens the folder in Cosmo ([`cosmo/tree.ts`](../src/lib/server/cosmo/tree.ts)).
+`/srv/cosmo` is the truth. The site, SSH (`ssh rig`, as `ryan`) and the laptop's `~/Cosmo` may all change it, and the site's database follows within a minute, or as soon as someone opens the folder in Cosmo ([`cosmo/tree.ts`](../src/lib/server/cosmo/tree.ts)).
 
 - A file moved or renamed outside the site keeps its share links, star and searchable text.
 - A file deleted outside the site skips the trash. If it comes back to the same place within 30 days, its links do too.
@@ -134,9 +134,9 @@ To restore a database, on the laptop:
 
 ```bash
 ls ~/backups/peckhamr/files/backups/                              # one folder a day
-gunzip -c ~/backups/peckhamr/files/backups/<date>/peckhamr_drive.sql.gz > drive.sql
-nix run nixpkgs#sqlite -- drive.sqlite < drive.sql
-scp drive.sqlite root@rig:/tmp/
+gunzip -c ~/backups/peckhamr/files/backups/<date>/peckhamr_site.sql.gz > site.sql
+nix run nixpkgs#sqlite -- site.sqlite < site.sql
+scp site.sqlite root@rig:/tmp/
 ```
 
 Then on the rig, as root:
@@ -144,8 +144,8 @@ Then on the rig, as root:
 ```bash
 systemctl stop peckhamr
 cd /var/lib/peckhamr/db
-mkdir -p /root/replaced && mv drive.sqlite* /root/replaced/      # the old -wal and -shm files must go too
-install -o peckhamr -g peckhamr -m 640 /tmp/drive.sqlite drive.sqlite
+mkdir -p /root/replaced && mv site.sqlite* /root/replaced/       # the old -wal and -shm files must go too
+install -o peckhamr -g peckhamr -m 640 /tmp/site.sqlite site.sqlite
 systemctl start peckhamr
 ```
 

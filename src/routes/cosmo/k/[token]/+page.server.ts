@@ -8,7 +8,7 @@ import { KeyError, getKey, keyInfo, listKeyFiles, type KeyFile, type KeyInfo } f
  */
 export const load: PageServerLoad = async ({ params, setHeaders }) => {
 	setHeaders({ 'cache-control': 'no-store' });
-	const db = services().drive;
+	const db = services().site;
 	if (!db) return { info: null as KeyInfo | null, files: [] as KeyFile[], error: 'Storage not available' };
 	try {
 		const now = Date.now();

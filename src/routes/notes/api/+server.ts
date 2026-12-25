@@ -122,16 +122,16 @@ export const POST: RequestHandler = async ({ request }) => {
 	const guard = await requireOwner(request);
 	if (!guard.ok) return guard.response;
 	const notes = services().notes;
-	const drive = services().drive;
+	const site = services().site;
 	const bucket = services().files;
-	if (!notes || !drive || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
+	if (!notes || !site || !bucket) return jsonResponse({ ok: false, error: 'Storage not available' }, 500);
 	const now = Date.now();
 	const ownerId = guard.auth.user.id;
 	const runnerSecret = env('RUNNER_SECRET') || env('RIG_RUNNER_SECRET');
 	const type = (request.headers.get('content-type') || '').toLowerCase();
 	try {
 		if (!type.includes('application/json')) {
-			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string, taken: string) => addPhoto({ drive, notes }, bucket, { ownerId, name, mime, bytes, course, hint, taken, runnerSecret }, now);
+			const add = (name: string, mime: string, bytes: ArrayBuffer, course: string, hint: string, taken: string) => addPhoto({ site, notes }, bucket, { ownerId, name, mime, bytes, course, hint, taken, runnerSecret }, now);
 			if (type.includes('multipart/form-data')) {
 				const form = await request.formData();
 				const files = form.getAll('file').filter((f): f is File => f instanceof File);
@@ -159,10 +159,10 @@ export const POST: RequestHandler = async ({ request }) => {
 		}
 		if (body.action === 'lecture') {
 			const tree = services().cosmo;
-			const f = await drive.prepare('SELECT name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(s('file'), ownerId).first<{ name: string; mime_type: string; r2_key: string }>();
+			const f = await site.prepare('SELECT name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(s('file'), ownerId).first<{ name: string; mime_type: string; r2_key: string }>();
 			if (!tree || !f?.r2_key.startsWith(COSMO_KEY)) throw new KeyError('That recording isn’t in Cosmo', 404);
 			const from = { path: tree.abs(f.r2_key.slice(COSMO_KEY.length)) };
-			return jsonResponse({ ok: true, id: await queueLecture({ drive, notes }, bucket, { ownerId, name: f.name, mime: f.mime_type, from, course: s('course'), date: s('date'), runnerSecret }, now) });
+			return jsonResponse({ ok: true, id: await queueLecture({ site, notes }, bucket, { ownerId, name: f.name, mime: f.mime_type, from, course: s('course'), date: s('date'), runnerSecret }, now) });
 		}
 		return jsonResponse({ ok: false, error: 'Unknown action. Notes are edited in Obsidian' }, 400);
 	} catch (err) {

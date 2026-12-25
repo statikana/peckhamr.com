@@ -42,7 +42,7 @@ export interface RigAccess {
  */
 export async function rigAccess(request: Request, now = Date.now()): Promise<RigAccess> {
 	const via = viaOf(request);
-	const db = services().auth;
+	const db = services().site;
 	const auth = await resolveAuth(request);
 	const isOwner = !!auth?.isOwner && auth.authMethod !== 'api_token';
 	// Only the owner learns whether the switch is on and where the Tailscale address is.
@@ -79,7 +79,7 @@ export async function setOutsideAccess(request: Request, on: boolean, now = Date
 	const access = await rigAccess(request, now);
 	if (access.needs === 'sign-in' || access.needs === 'owner') return plain({ ok: false, error: REFUSED[access.needs][0] }, REFUSED[access.needs][1]);
 	if (on && access.via !== 'tailnet') return plain({ ok: false, error: 'Outside access can only be turned on from a Tailscale device' }, 403);
-	const db = services().auth;
+	const db = services().site;
 	if (!db) return plain({ ok: false, error: 'Sign-in storage isn’t available' }, 500);
 	const until = on ? now + OUTSIDE_MS : 0;
 	await db

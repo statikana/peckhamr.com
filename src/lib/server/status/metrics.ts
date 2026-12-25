@@ -33,7 +33,7 @@ export async function grantMetricsAccess(sessionToken: string,
 	email: string
 ): Promise<boolean> {
 	if (!sessionToken || !isMetricsEmailAllowed(email)) return false;
-	const db = services().auth;
+	const db = services().site;
 	if (!db) return false;
 	const now = Date.now();
 	await db
@@ -54,7 +54,7 @@ export type MetricsAccess =
 export async function checkMetricsAccess(
 	request: Request
 ): Promise<MetricsAccess> {
-	const db = services().auth;
+	const db = services().site;
 	const auth = await resolveAuth(request);
 	// Only browser sessions count; master keys / API tokens never unlock the dashboard.
 	if (!auth || auth.authMethod !== 'session' || !auth.sessionToken || !db) {
@@ -125,7 +125,7 @@ export async function recordHit(
 	/** Where the visitor is, from Cloudflare (hooks.server.ts). */
 	cf: IncomingRequestCfProperties = {}
 ): Promise<boolean> {
-	const db = services().auth;
+	const db = services().site;
 	const path = clip(payload.path, 512);
 	if (!path.startsWith('/') || path.startsWith(METRICS_PATH)) return false;
 
@@ -205,7 +205,7 @@ export interface DashboardOptions {
 type Row = Record<string, unknown>;
 
 export async function getDashboard(opts: DashboardOptions) {
-	const db = services().auth;
+	const db = services().site;
 	if (!db) throw new Error('AUTH_DB binding missing');
 
 	const days = RANGES[opts.range];

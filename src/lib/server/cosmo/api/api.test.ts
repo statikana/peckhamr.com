@@ -15,13 +15,16 @@ const auth = { 'X-Auth-Key': KEY };
 async function cosmo(t: { after(fn: () => void): void }) {
 	const dir = mkdtempSync(join(tmpdir(), 'cosmo-api-'));
 	const root = join(dir, 'cosmo');
-	const [drive, users, notes] = (['drive', 'auth', 'notes'] as const).map((d) => openSqlite(':memory:', { migrate: [d] }));
+	const site = openSqlite(':memory:', { migrate: ['auth', 'drive'] });
+	const notes = openSqlite(':memory:', { migrate: ['notes'] });
+	const drive = site;
+	const users = site;
 	const files = new CosmoStore(join(dir, 'files'), root);
 	const tree = new CosmoTree(root, drive, files, OWNER_USER_ID);
 	await ensureOwnerSeed(users);
-	replaceServices({ drive, auth: users, notes, files, cosmo: tree, env: { NOTES_SYNC_KEY: KEY } });
+	replaceServices({ site, notes, files, cosmo: tree, env: { NOTES_SYNC_KEY: KEY } });
 	t.after(() => {
-		for (const db of [drive, users, notes]) db.close();
+		for (const db of [site, notes]) db.close();
 		rmSync(dir, { recursive: true });
 	});
 	const send = (handler: unknown, query: string, init: RequestInit = {}) => {
