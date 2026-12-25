@@ -18,7 +18,7 @@ import { env, services } from '../../../lib/server/platform/services.ts';
 import { KeyError } from '../../../lib/server/cosmo/keys.ts';
 import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/notes/jobs.ts';
-import { askNotes } from '../../../lib/server/notes/ask.ts';
+import { ask } from '../../../lib/server/search/ask.ts';
 import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
 import { getNotesIndex, waitUntil } from '../../../lib/server/platform/platform.ts';
@@ -117,7 +117,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
  *   {action:'file_upload', id, course, date} files a page that was waiting
  *   {action:'delete_upload', id}
  *   {action:'lecture', file, course, date}   notes from a recording in Cosmo; answers with a job id
- *   {action:'ask', question, course, before} an answer from the notes, streamed (notes/ask.ts)
+ *   {action:'ask', question, course, notes_only, before} an answer from the notes and Cosmo's files, streamed (search/ask.ts)
  *   {action:'recording_batch', folder, op: lecture_notes|transcribe, course} every recording in a Cosmo folder, queued in the background (notes/batch.ts)
  */
 export const POST: RequestHandler = async ({ request }) => {
@@ -155,7 +155,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		if (body.action === 'ask') {
 			if (!s('question')) throw new KeyError('Ask something', 400);
 			const before = (Array.isArray(body.before) ? body.before : []).map((t: Record<string, unknown>) => ({ question: String(t?.question || ''), answer: String(t?.answer || '') }));
-			return new Response(askNotes(index, { question: s('question').slice(0, 2000), course: s('course'), before }, request.signal), {
+			return new Response(ask(index, { question: s('question').slice(0, 2000), course: s('course'), notesOnly: body.notes_only === true, before }, request.signal), {
 				headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' }
 			});
 		}

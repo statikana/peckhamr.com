@@ -13,6 +13,7 @@
 		copies,
 		onclose,
 		onstep,
+		at = 0,
 		actions
 	}: {
 		entry: RigEntry;
@@ -23,6 +24,8 @@
 		copies: string;
 		onclose: () => void;
 		onstep: (by: 1 | -1) => void;
+		/** Open it here: a PDF at this page, a recording at this second. */
+		at?: number;
 		actions: Snippet;
 	} = $props();
 
@@ -101,11 +104,11 @@
 			<img {src} alt={entry.name} onerror={() => (broken = true)} />
 		{:else if kind === 'video'}
 			<!-- svelte-ignore a11y_media_has_caption -->
-			<video {src} controls playsinline preload="metadata" onerror={() => (broken = true)}></video>
+			<video src={at ? `${src}#t=${at}` : src} controls playsinline preload="metadata" onerror={() => (broken = true)}></video>
 		{:else if kind === 'audio'}
-			<audio {src} controls preload="metadata" onerror={() => (broken = true)}></audio>
+			<audio src={at ? `${src}#t=${at}` : src} controls preload="metadata" onerror={() => (broken = true)}></audio>
 		{:else if kind === 'pdf'}
-			<iframe {src} title={entry.name}></iframe>
+			<iframe src={at ? `${src}#page=${at}` : src} title={entry.name}></iframe>
 		{:else if error}
 			<p class="note">{error}</p>
 		{:else if text === ''}

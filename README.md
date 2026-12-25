@@ -17,7 +17,7 @@ Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<a
 |---|---|
 | `/`, `/resume` | Portfolio home with an embedded terminal, and the resume |
 | `/cosmo` | File drive over a real folder: share and upload links, API keys for Studio and TeX, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
-| `/notes` | Class notes from the Obsidian vault on the rig, public and read-only. In Cosmo they're under Notes, with questions answered from them (the rig's model), photos of pages and lecture notes |
+| `/notes` | Class notes from the Obsidian vault on the rig, public and read-only. In Cosmo they're under Notes, with photos of pages and lecture notes, and Ask, which answers from the notes and everything in Cosmo (the rig's model) |
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` opens it too; `/media` redirects) |
 | `/tex` | LaTeX editor: live preview, PDF builds on the server |
 | `/courses` | UMich course planner, with a public JSON API under `/courses/api` |
@@ -59,8 +59,9 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | How code reaches them (`services().site`, `services().index`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
 | Cookies and JSON answers / hashes and random ids | `src/lib/server/platform/http.ts` / `src/lib/server/platform/crypto.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
-| Search and Ask over everything: reading Cosmo's files (PDFs by page, slides, Word, text, transcripts) / the passages they and the notes become | `src/lib/server/search/documents.ts`, `extract.ts` / `search/store.ts` (in `index.sqlite`) |
-| Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/ask.ts` / `src/lib/server/notes/jobs.ts` |
+| Ask, over the notes and everything in Cosmo: the view / its steps (search by words and meaning, ranking, answering) / reading files into passages | `src/lib/search/AskView.svelte` / `src/lib/server/search/ask.ts` (`hybrid.ts`, `vectors.ts`, `rerank.ts`) / `documents.ts`, `extract.ts` (stored by `store.ts` in `index.sqlite`) |
+| How good Ask's search is, on real questions (in Cosmo: `Homelab/ask-eval.json`) | `node scripts/search-eval.ts index.sqlite questions.json` with `OLLAMA_URL` at the rig |
+| Class notes: the view `/notes` and Cosmo share / their index of the vault / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/jobs.ts` |
 | Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/api/` |
 | Cosmo's folder, and keeping the database in step with it | `src/lib/server/cosmo/tree.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/cosmo/ownerUploads.ts` / `src/lib/server/cosmo/keys.ts` |

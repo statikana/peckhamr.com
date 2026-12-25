@@ -28,16 +28,17 @@ export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1) ||
  * Where the app is, kept after the #. Browsers never send that part, so paths on the rig reach
  * neither Cloudflare nor the visit counter.
  *
- *   (nothing)  #folder=ID  #file=ID  #recent  #starred  #shared  #trash   Cosmo
- *   #notes     #notes=quantum/notes/x.md&h=Heading  #ask  #pages         class notes
+ *   (nothing)  #folder=ID  #file=ID[&at=12: that page, or second]  #recent  #starred  #shared  #trash   Cosmo
+ *   #notes     #notes=quantum/notes/x.md&h=Heading  #ask  #pages         class notes, and Ask over everything
  *   #rig       #/mnt/steam/Games                                         the rig's disks
  */
 export type Place =
 	| { at: 'drive'; folder: string }
-	| { at: 'file'; id: string }
+	/** `spot`: the page or slide, or the second of a recording, to open it at. */
+	| { at: 'file'; id: string; spot?: number }
 	| { at: 'recent' | 'starred' | 'shared' | 'trash' }
 	| { at: 'notes'; note?: string; heading?: string }
-	/** Questions about the notes, and photos of pages on their way into them. */
+	/** Questions about everything, and photos of pages on their way into the notes. */
 	| { at: 'ask' | 'pages' }
 	| { at: 'rig'; path: string };
 
@@ -45,7 +46,7 @@ export function toHash(p: Place): string {
 	if (p.at === 'rig') return p.path ? `#${p.path.split('/').map(encodeURIComponent).join('/')}` : '#rig';
 	if (p.at === 'drive') return p.folder ? `#folder=${encodeURIComponent(p.folder)}` : '#';
 	if (p.at === 'notes') return p.note ? `#notes=${p.note.split('/').map(encodeURIComponent).join('/')}${p.heading ? `&h=${encodeURIComponent(p.heading)}` : ''}` : '#notes';
-	if (p.at === 'file') return `#file=${encodeURIComponent(p.id)}`;
+	if (p.at === 'file') return `#file=${encodeURIComponent(p.id)}${p.spot ? `&at=${p.spot}` : ''}`;
 	return `#${p.at}`;
 }
 export function fromHash(hash: string): Place {
@@ -60,7 +61,10 @@ export function fromHash(hash: string): Place {
 		}
 		if (h === 'recent' || h === 'starred' || h === 'shared' || h === 'trash') return { at: h };
 		if (h.startsWith('folder=')) return { at: 'drive', folder: decodeURIComponent(h.slice(7)) };
-		if (h.startsWith('file=')) return { at: 'file', id: decodeURIComponent(h.slice(5)) };
+		if (h.startsWith('file=')) {
+			const [id, spot] = h.slice(5).split('&at=');
+			return { at: 'file', id: decodeURIComponent(id), ...(Number(spot) > 0 ? { spot: Math.floor(Number(spot)) } : {}) };
+		}
 	} catch {
 		// a mangled address: start at the top
 	}

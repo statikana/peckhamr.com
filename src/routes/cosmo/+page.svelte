@@ -28,7 +28,7 @@
 	import TreeNode from '../../lib/cosmo/rig/TreeNode.svelte';
 	import { bytes, count, fromHash, toHash, when, type Place, type RigPlace, type SortKey } from '../../lib/cosmo/rig/paths';
 	import { loadEntries, loadPlaces } from '../../lib/cosmo/rig/rigApi';
-	import AskNotes from '../../lib/notes/AskNotes.svelte';
+	import AskView from '../../lib/search/AskView.svelte';
 	import LectureDialog from '../../lib/notes/LectureDialog.svelte';
 	import LectureBatchDialog from '../../lib/notes/LectureBatchDialog.svelte';
 	import NotePages from '../../lib/notes/NotePages.svelte';
@@ -91,6 +91,7 @@
 	async function arrive() {
 		const to = fromHash(location.hash);
 		if (to.at === 'file') {
+			spot = to.spot ?? 0;
 			const here = files.find((f) => f.id === to.id);
 			if (here) return void (preview = here);
 			const d = await fetch(`/cosmo/api?action=locate&id=${encodeURIComponent(to.id)}`).then((r) => r.json()).catch(() => null);
@@ -216,6 +217,8 @@
 
 	let list = $state<ReturnType<typeof FileList>>();
 	let preview = $state.raw<DriveFile | null>(null);
+	/** Where the preview opens: a page, or a second of a recording. From its address (Ask's sources have one). */
+	let spot = $state(0);
 
 	function open(item: Item) {
 		if (isFolder(item.key)) {
@@ -226,6 +229,7 @@
 		if (preview) {
 			// Stepping through files: Back should leave the folder, not replay each one.
 			history.replaceState(history.state, '', toHash({ at: 'file', id: f.id }));
+			spot = 0;
 			preview = f;
 		} else {
 			stepped = true;
@@ -512,7 +516,7 @@
 		e.preventDefault();
 	}
 
-	const TITLES = { recent: 'Recent', starred: 'Starred', shared: 'Links and keys', trash: 'Trash', notes: 'Notes', ask: 'Ask your notes', pages: 'Photos of pages' } as const;
+	const TITLES = { recent: 'Recent', starred: 'Starred', shared: 'Links and keys', trash: 'Trash', notes: 'Notes', ask: 'Ask', pages: 'Photos of pages' } as const;
 	const NOTES = [
 		['notes', 'Notes'],
 		['ask', 'Ask'],
@@ -610,7 +614,7 @@
 					{/snippet}
 				</NotesView>
 			{:else if place.at === 'ask'}
-				<div class="cv"><AskNotes href={noteHref} /></div>
+				<div class="cv"><AskView href={noteHref} fileHref={(id, spot) => toHash({ at: 'file', id, spot })} /></div>
 			{:else if place.at === 'pages'}
 				<div class="cv"><NotePages href={noteHref} {toast} /></div>
 			{:else}
@@ -751,6 +755,7 @@
 								copies={p.folder_id ? `${pathOf(p.folder_id)}/${p.name}` : p.name}
 								onclose={closePreview}
 								onstep={(by) => list?.step(by)}
+								at={spot}
 							>
 								{#snippet actions()}
 									<button type="button" class="cv-btn main" onclick={() => download([p.id])}>Download</button>
