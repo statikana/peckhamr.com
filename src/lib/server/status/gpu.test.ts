@@ -52,6 +52,10 @@ test('the queue says what runs, what waits and for how long', async () => {
 	assert.deepEqual(q.running.map((j) => [j.id, j.pct, j.what, j.left_s]), [['now', 25, 'Listening', 900]], 'at its own pace: 5 minutes for a quarter');
 	assert.deepEqual(q.waiting.map((j) => [j.id, j.left_s]), [['mine', 10], ['b2', 50], ['b1', 50]], 'batches wait behind the rest; the usual time of their kind');
 	assert.equal(q.left_s, 900 + 10 + 50 + 50);
+	await add('b0', 'transcribe', 'converted', { batch: 1 });
+	await add('bad', 'transcribe', 'error', { batch: 1 });
+	await add('last week', 'transcribe', 'converted', { batch: 1, updated: NOW - 7 * 86_400_000 });
+	assert.deepEqual((await readQueue(db, NOW)).batches, [{ op: 'transcribe', done: 2, total: 4, left_s: 100 }]);
 
 	await releaseJob(db, 'now', 'rig', NOW);
 	const back = await db.prepare("SELECT status, attempts, claimed_by, summary_json FROM studio_jobs WHERE id = 'now'").first();

@@ -94,6 +94,19 @@ export async function queueReadings(
 	return queued;
 }
 
+/** How far it is with everything there is to read now. Null when all of it has been read. */
+export async function readingProgress(dbs: { site: Database; index: Database }): Promise<{ done: number; total: number; left_s: number } | null> {
+	const [pages, recent] = await Promise.all([
+		dbs.index.prepare('SELECT (SELECT COUNT(*) FROM page_texts) AS done, (SELECT COALESCE(SUM(pages), 0) FROM indexed_files) AS total').first<{ done: number; total: number }>(),
+		dbs.site
+			.prepare("SELECT (updated_at - claimed_at) / 1000.0 AS s, json_extract(options_json, '$.last') - json_extract(options_json, '$.first') + 1 AS pages FROM studio_jobs WHERE op = 'read_pages' AND status = 'converted' AND claimed_at > 0 ORDER BY updated_at DESC LIMIT 40")
+			.all<{ s: number; pages: number }>()
+	]);
+	if (!pages || pages.done >= pages.total) return null;
+	const [took, read] = recent.results.reduce(([s, n], r) => [s + r.s, n + r.pages], [0, 0]);
+	return { ...pages, left_s: (pages.total - pages.done) * (read ? took / read : 4) };
+}
+
 /** Called when the runner has finished a job: keeps what was read. Other kinds of jobs are none of its business. */
 export async function keepPages(dbs: { site: Database; index: Database }, bucket: FileStore, jobId: string): Promise<void> {
 	const job = await dbs.site.prepare("SELECT options_json, output_r2_key FROM studio_jobs WHERE id = ? AND op = 'read_pages' AND status = 'converted'").bind(jobId).first<{ options_json: string; output_r2_key: string }>();

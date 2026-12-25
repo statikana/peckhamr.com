@@ -5,12 +5,14 @@
 	import { bytes, JOBS, pct, takes } from './format';
 
 	/** The 4090: how busy it is, what's on it, what waits for it, and keeping it free for a while. */
-	let { card, ollama, state, now, error = '' }: { card: NonNullable<StatusReport['rig']>['gpu']; ollama: StatusReport['ollama']; state: GpuState; now: number; error?: string } = $props();
+	let { card, ollama, state, reading, now, error = '' }: { card: NonNullable<StatusReport['rig']>['gpu']; ollama: StatusReport['ollama']; state: GpuState; reading: StatusReport['reading']; now: number; error?: string } = $props();
 
 	const nameOf = (j: GpuJob) => `${JOBS[j.op] ?? j.op}: ${j.name}`;
 	const clock = (t: number) => new Date(t).toLocaleString('en-US', { ...(t - now > 12 * 3600_000 ? { weekday: 'short' } : {}), hour: 'numeric', minute: '2-digit' });
 	/** "Lecture notes ×24, Transcript ×2" */
 	const kinds = $derived([...state.waiting.reduce((m, j) => m.set(j.op, (m.get(j.op) ?? 0) + 1), new Map<string, number>())].map(([op, n]) => `${JOBS[op] ?? op} ×${n}`).join(', '));
+	/** What takes hours: one bar each. */
+	const long = $derived([...state.batches.filter((b) => b.total > 1).map((b) => ({ ...b, what: JOBS[b.op] ?? b.op })), ...(reading ? [{ ...reading, what: 'Reading every page for Ask' }] : [])]);
 	const batch = $derived(state.waiting.filter((j) => j.batch).length);
 </script>
 
@@ -57,6 +59,14 @@
 		<p class="muted">{ollama.ok ? 'Nothing. Local AI loads a model on the first question.' : "Nothing, and Ollama isn't answering."}</p>
 	{/if}
 
+	{#if long.length}
+		<h3>Long runs</h3>
+		{#each long as l (l.what)}
+			<p class="long"><span>{l.what}</span><span class="muted">{l.done.toLocaleString('en-US')} of {l.total.toLocaleString('en-US')}, {takes(l.left_s)}</span></p>
+			<div class="meter"><div style:width="{pct(l.done, l.total)}%"></div></div>
+		{/each}
+	{/if}
+
 	{#if state.waiting.length}
 		<h3>{state.waiting.length} waiting, done in {takes(state.left_s)}</h3>
 		<details>
@@ -88,6 +98,7 @@
 	button:hover { background: var(--mp-bg-subtle); }
 	button.quiet { min-height: 0; padding: 0 0.5rem; border: 0; font-weight: 400; color: var(--mp-text-muted); }
 	input { grid-column: 1 / -1; min-width: 0; min-height: 2.1rem; padding: 0.3rem 0.8rem; border: 1px solid var(--mp-border-strong); border-radius: 999px; background: none; color: var(--mp-text); font: inherit; font-size: 1rem; }
+	.long { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.8rem; margin: 0.6rem 0 0; font-size: 0.82rem; }
 	.keep { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
 	summary { font-size: 0.82rem; cursor: pointer; }
 	details ul { margin-top: 0.6rem; max-height: 14rem; overflow-y: auto; }

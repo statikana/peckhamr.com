@@ -13,6 +13,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readAlerts, type OpenProblem } from './alerts.ts';
+import { readingProgress } from '../search/pages.ts';
 import { readHold, readQueue, type GpuState } from './gpu.ts';
 import { series, uptime, type Point, type Uptime } from './history.ts';
 import { cost, wattsNow, type Watts } from './power.ts';
@@ -58,6 +59,8 @@ export interface StatusReport {
 	runner: { name: string; last_seen: number; online: boolean } | null;
 	/** Who has the GPU and what waits for it. */
 	gpu: GpuState;
+	/** Reading every page of Cosmo's PDFs for Ask (search/pages.ts); null once that's done. */
+	reading: Awaited<ReturnType<typeof readingProgress>>;
 	/** Jobs of the last 24 hours, by kind and how they ended. */
 	jobs: Array<{ op: string; status: string; n: number }>;
 	maintenance: { at: number; ok: boolean; steps: Array<{ step: string; ok: boolean; error?: string }> } | null;
@@ -196,10 +199,11 @@ async function readNetwork(db: Database, now: number): Promise<StatusReport['net
 export async function getStatus(now = Date.now()): Promise<StatusReport> {
 	const db = services().site;
 	const rig = await readRig(now);
-	const [ollama, runner, gpu, jobs, maintenance, databases, power, network, up, alerts, unusedKeys] = await Promise.all([
+	const [ollama, runner, gpu, reading, jobs, maintenance, databases, power, network, up, alerts, unusedKeys] = await Promise.all([
 		readOllama(),
 		readRunner(db, now),
 		readGpu(db, now),
+		readingProgress(services()).catch(() => null),
 		readJobs(db, now),
 		readMaintenance(),
 		readDatabases(),
@@ -215,6 +219,7 @@ export async function getStatus(now = Date.now()): Promise<StatusReport> {
 		ollama,
 		runner,
 		gpu,
+		reading,
 		jobs,
 		maintenance,
 		databases,

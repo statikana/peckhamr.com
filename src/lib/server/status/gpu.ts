@@ -36,6 +36,8 @@ export interface GpuState {
 	waiting: GpuJob[];
 	/** Until the last one is done, if nothing else comes. */
 	left_s: number;
+	/** Batches, by kind: how many are done (in the last day) of how many. */
+	batches: Array<{ op: string; done: number; total: number; left_s: number }>;
 }
 
 const file = (name: string, fallback: string) => env(name) || fallback;
@@ -77,7 +79,7 @@ interface Row {
 export async function readQueue(db: Database, now: number): Promise<Omit<GpuState, 'hold'>> {
 	const ops = Object.keys(GUESS_S);
 	const marks = ops.map(() => '?').join(', ');
-	const [open, done] = await Promise.all([
+	const [open, done, ended] = await Promise.all([
 		db
 			.prepare(`SELECT id, op, filename, status, summary_json, claimed_at, batch FROM studio_jobs WHERE status IN ('queued', 'running') AND op IN (${marks}) ORDER BY status DESC, batch, created_at`)
 			.bind(...ops)
@@ -85,7 +87,8 @@ export async function readQueue(db: Database, now: number): Promise<Omit<GpuStat
 		db
 			.prepare(`SELECT op, (updated_at - claimed_at) / 1000.0 AS s FROM studio_jobs WHERE status = 'converted' AND claimed_at > 0 AND updated_at > claimed_at AND op IN (${marks}) ORDER BY updated_at DESC LIMIT 300`)
 			.bind(...ops)
-			.all<{ op: string; s: number }>()
+			.all<{ op: string; s: number }>(),
+		db.prepare("SELECT op, COUNT(*) AS n FROM studio_jobs WHERE batch = 1 AND status IN ('converted', 'error') AND updated_at > ? GROUP BY op").bind(now - 86_400_000).all<{ op: string; n: number }>()
 	]);
 	const typical = (op: string) => {
 		const took = done.results.filter((d) => d.op === op).slice(0, 25).map((d) => d.s).sort((a, b) => a - b);
@@ -100,5 +103,9 @@ export async function readQueue(db: Database, now: number): Promise<Omit<GpuStat
 		return { status: r.status, job: { id: r.id, op: r.op, name: r.filename, pct, what, left_s: left, batch: !!r.batch } };
 	});
 	const of = (status: string) => jobs.filter((j) => j.status === status).map((j) => j.job);
-	return { running: of('running'), waiting: of('queued'), left_s: jobs.reduce((s, j) => s + j.job.left_s, 0) };
+	const batches = [...Map.groupBy(jobs.filter((j) => j.job.batch && j.job.op !== 'read_pages'), (j) => j.job.op)].map(([op, list]) => {
+		const past = ended.results.find((e) => e.op === op)?.n ?? 0;
+		return { op, done: past, total: past + list.length, left_s: list.reduce((s, j) => s + j.job.left_s, 0) };
+	});
+	return { running: of('running'), waiting: of('queued'), left_s: jobs.reduce((s, j) => s + j.job.left_s, 0), batches };
 }

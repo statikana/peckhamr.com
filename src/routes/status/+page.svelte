@@ -131,7 +131,7 @@
 				{/if}
 			</section>
 
-			<GpuCard card={rig?.gpu} ollama={st.ollama} state={st.gpu} now={st.now} error={form?.gpu} />
+			<GpuCard card={rig?.gpu} ollama={st.ollama} state={st.gpu} reading={st.reading} now={st.now} error={form?.gpu} />
 
 			<section class="card">
 				<h2>Power</h2>
