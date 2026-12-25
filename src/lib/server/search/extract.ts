@@ -31,7 +31,7 @@ export function fileKind(name: string, mime: string): FileKind | null {
 }
 
 /** Goes into each file's stamp (documents.ts): raise it when reading changes, and every file is read again. */
-export const READ_VERSION = 5;
+export const READ_VERSION = 6;
 
 /**
  * Text people don't see: LaTeXiT stores each equation's source in the PDF as text
@@ -184,15 +184,21 @@ export function stretches(cues: Array<[number, string]>, seconds = 120): Piece[]
 }
 
 /**
- * A page as the model read it, which has the formulas, the handwriting and the figures. If much of the
- * page's own text is missing there, that comes along: it can't be misread.
+ * A page as the model read it, which has the formulas, the handwriting and the figures, and with it
+ * the lines of the page's own text that aren't in there. The model can misread a name or a number;
+ * the file itself can't. If much is missing, all of the own text comes along.
  */
 export function fuller(own: string, read: string): string {
 	if (!read) return own;
-	const words = (s: string) => s.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
-	const mine = words(tidy(own));
+	const words = (s: string) => s.toLowerCase().match(/\p{L}{4,}|\d{2,}/gu) ?? [];
+	const mine = tidy(own).replace(/(\p{Ll})-\n(\p{Ll})/gu, '$1$2');
 	const has = new Set(words(tidy(read)));
-	return mine.length > 8 && mine.filter((w) => !has.has(w)).length > 0.3 * mine.length ? `${read}\n\n${own}` : read;
+	const missing = (s: string) => words(s).filter((w) => !has.has(w));
+	const all = words(mine);
+	if (all.length > 8 && missing(mine).length > 0.3 * all.length) return `${read}\n\n${own}`;
+	// A formula in the file's own text is a row of loose signs: only lines of words are worth having.
+	const lost = mine.split('\n').filter((l) => missing(l).length && words(l).join('').length > 0.5 * l.replace(/\s/g, '').length);
+	return lost.length ? `${read}\n\nExactly as in the file: ${lost.join(' / ')}` : read;
 }
 
 /** The passages of one file, and how many pages it has (PDFs only). Recordings and pictures come with their text already read. */

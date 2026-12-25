@@ -35,6 +35,9 @@ test('a page as it was read, and its own words where the reading lost them', () 
 	assert.equal(fuller('ψ∗ψ dx', '$\\psi^*\\psi\\,dx$'), '$\\psi^*\\psi\\,dx$');
 	assert.equal(fuller(own, `# Gauss's law\n${own}\nFigure: a sphere.`), `# Gauss's law\n${own}\nFigure: a sphere.`);
 	assert.equal(fuller(own, 'Figure: a sphere.'), `Figure: a sphere.\n\n${own}`);
+	const page = 'EECS 498 Introduction to Quantum Photonics\nInstructor: Zheshen Zhang (zszh)\nOffice hours Wednesday in the EECS building, room 2305\nψ∗ψ dx∫ iħ';
+	assert.equal(fuller(page, page.replace('Zheshen', 'Zhen Shen').replace('ψ∗ψ dx∫ iħ', '$\\int\\psi^*\\psi dx$')).split('\n\n').at(-1), 'Exactly as in the file: Instructor: Zheshen Zhang (zszh)', 'a misread name is kept as it is');
+	assert.equal(fuller('The quan-\ntum state', 'The quantum state'), 'The quantum state');
 });
 
 test('every page is read once, in the background, and then the file is found by what was on it', async (t) => {
