@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { afterNavigate } from '$app/navigation';
 	import { onMount, type Component } from 'svelte';
 	import '../../lib/courses/courses.css';
 	import CourseDetailDrawer from '../../lib/courses/components/CourseDetailDrawer.svelte';
@@ -1841,6 +1842,12 @@
 		if (mermaidReady && flowchart?.mermaid) {
 			renderMermaidDiagram(flowchart.mermaid, theme);
 		}
+	});
+
+	// /courses/?course=EECS 280 (from the launcher) opens that course.
+	afterNavigate(({ to }) => {
+		const code = to?.url.searchParams.get('course');
+		if (code) void inspectCourse(code);
 	});
 
 	onMount(async () => {

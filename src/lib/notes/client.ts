@@ -1,9 +1,9 @@
 /** Getting class notes from /notes/api, and their addresses. */
 import type { NoteLinks } from '../cosmo/markdown';
 import type { CourseOverview } from '../server/notes/overview';
-import { makeResolver } from './links';
+import { makeResolver } from './links.ts';
 import type { NoteSummaryItem } from './organization';
-import { LECTURE_DATA, resolveNotePath } from './sections';
+import { LECTURE_DATA, resolveNotePath } from './sections.ts';
 
 export type Note = NoteSummaryItem & { content: string };
 export interface NoteHit {

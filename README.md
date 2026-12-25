@@ -54,7 +54,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 
 | Piece | Where |
 |---|---|
-| The tool launcher on every page (add new apps to its `TOOLS`) | `src/lib/ToolLauncher.svelte`, icons in `src/lib/bloom/ToolIcon.svelte` |
+| The tool launcher on every page (add new apps to its `TOOLS`), and its search over everything | `src/lib/ToolLauncher.svelte`, `src/lib/launcherSearch.ts`, icons in `src/lib/bloom/ToolIcon.svelte` |
 | Databases, file bucket, background tasks | `src/lib/server/platform/platform.ts` |
 | How code reaches them (`services().site`, `services().index`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
 | Cookies and JSON answers / hashes and random ids | `src/lib/server/platform/http.ts` / `src/lib/server/platform/crypto.ts` |

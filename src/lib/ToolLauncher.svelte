@@ -1,12 +1,14 @@
 <script lang="ts">
 	/**
 	 * The tool launcher, on every page (src/routes/+layout.svelte): the apps as tiles, and one search
-	 * over apps, Cosmo's files and class notes. A sheet from the bottom on phones, a dialog elsewhere.
+	 * over everything: apps, what Cosmo's files say, notes, courses, and Ask (launcherSearch.ts). A sheet from the bottom on phones, a dialog elsewhere.
 	 * On touch screens the keyboard stays away until the search field is tapped.
 	 */
-	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import ToolIcon, { type ToolIconName } from './bloom/ToolIcon.svelte';
+	import { isQuestion, PLACES, searchEverything, type Named, type Result } from './launcherSearch';
+	import { markWords } from './notes/client';
+	import { asker } from './search/asker.svelte';
 
 	interface Tool {
 		id: ToolIconName;
@@ -15,18 +17,6 @@
 		keywords: string;
 		href: string;
 		tint: string;
-	}
-
-	interface Result {
-		id: string;
-		label: string;
-		hint: string;
-		icon: ToolIconName;
-		/** Heading above the first result of its kind. */
-		group?: string;
-		meta?: string;
-		href?: string;
-		action?: () => void;
 	}
 
 	let {
@@ -71,10 +61,11 @@
 
 	const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 	/** Lower is better: name starts with it, name contains it, described by it; -1 = no match. */
-	function rank(t: { label: string; hint: string; keywords: string; id: string }, q: string): number {
+	function rank(t: Named, q: string): number {
 		if (plain(t.label).startsWith(q)) return 0;
 		if (plain(t.label).includes(q) || t.id.includes(q)) return 1;
-		return `${t.keywords} ${plain(t.hint)}`.includes(q) ? 2 : -1;
+		const all = `${plain(t.label)} ${t.keywords} ${plain(t.hint)}`;
+		return q.split(/\s+/).every((w) => all.includes(w)) ? 2 : -1;
 	}
 
 	const toolMatches = $derived.by<Result[]>(() => {
@@ -88,117 +79,54 @@
 			icon: (theme === 'dark' ? 'sun' : 'moon') as ToolIconName,
 			action: () => onToggleTheme?.()
 		};
-		return [...TOOLS.map((t) => ({ ...t, icon: t.id })), ...extras.map((t) => ({ ...t, icon: t.id })), themeRow]
+		return [...[...TOOLS, ...extras].map((t): Named => ({ ...t, icon: t.id })), ...(isOwner ? PLACES : []), themeRow as Named]
 			.map((t) => ({ t, r: rank(t, q) }))
 			.filter((x) => x.r >= 0)
 			.sort((a, b) => a.r - b.r)
 			.map((x) => x.t);
 	});
 
-	// ---- Search inside Cosmo (owner only) and Notes, after the tool matches ----
-	let remote = $state<Result[]>([]);
+	// ---- Everything else, after the tool matches ----
+	let remote = $state.raw<Result[]>([]);
 	let searching = $state(false);
-	/** Turned off after the Drive API says this visitor isn't the owner. */
-	let driveAllowed = true;
-	let searchSeq = 0;
 
-	const results = $derived<Result[]>([...toolMatches, ...remote]);
+	const askRow = $derived<Result[]>(
+		isOwner && query.trim().length > 2
+			? [{ id: 'ask-this', label: `Ask "${query.trim()}"`, hint: 'An answer from your notes and files, with its sources', icon: 'search', group: 'Ask', href: '/cosmo/#ask', action: () => void asker.ask(query, '') }]
+			: []
+	);
+	// A question is for Ask first. Anything else is probably something to open.
+	const results = $derived<Result[]>(isQuestion(query) ? [...askRow, ...toolMatches, ...remote] : [...toolMatches, ...remote, ...askRow]);
 	const hasQuery = $derived(query.trim().length > 0);
-
-	function oneLine(text: string, max = 110): string {
-		const t = String(text || '').replace(/\s+/g, ' ').trim();
-		return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-	}
-
-	function fmtSize(bytes: number): string {
-		if (!bytes) return '';
-		const units = ['B', 'KB', 'MB', 'GB'];
-		let v = bytes;
-		let i = 0;
-		while (v >= 1024 && i < units.length - 1) {
-			v /= 1024;
-			i++;
-		}
-		return `${v < 10 && i ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
-	}
-
-	async function searchDrive(q: string): Promise<Result[]> {
-		if (!driveAllowed) return [];
-		try {
-			const res = await fetch(`/cosmo/api?action=list&q=${encodeURIComponent(q)}`, { credentials: 'same-origin' });
-			if (res.status === 401 || res.status === 403) {
-				driveAllowed = false;
-				return [];
-			}
-			if (!res.ok) return [];
-			const data = (await res.json()) as {
-				folders?: Array<{ id: string; name: string }>;
-				files?: Array<{ id: string; name: string; folder_id: string; size_bytes: number; match_snippet?: string; description?: string }>;
-			};
-			const folders = (data.folders || []).slice(0, 3).map<Result>((f) => ({
-				id: `folder:${f.id}`,
-				label: f.name,
-				meta: 'folder',
-				hint: 'Folder in Cosmo',
-				icon: 'cosmo',
-				group: 'In Cosmo',
-				href: `/cosmo/?folder=${encodeURIComponent(f.id)}`
-			}));
-			const files = (data.files || []).slice(0, 6).map<Result>((f) => ({
-				id: `file:${f.id}`,
-				label: f.name,
-				meta: fmtSize(f.size_bytes),
-				hint: oneLine(f.match_snippet || f.description || '') || 'File in Cosmo',
-				icon: 'file',
-				group: 'In Cosmo',
-				href: `/cosmo/?folder=${encodeURIComponent(f.folder_id || '')}&file=${encodeURIComponent(f.id)}`
-			}));
-			return [...folders, ...files];
-		} catch {
-			return [];
-		}
-	}
-
-	async function searchNotes(q: string): Promise<Result[]> {
-		try {
-			const res = await fetch(`/notes/api?action=search&q=${encodeURIComponent(q)}`);
-			if (!res.ok) return [];
-			const data = (await res.json()) as { hits?: Array<{ path: string; course: string; title: string; snippet: string }> };
-			return (data.hits || []).slice(0, 5).map<Result>((h) => ({
-				id: `note:${h.path}`,
-				label: h.title,
-				meta: h.course,
-				hint: oneLine(h.snippet),
-				icon: 'notes',
-				group: 'In Notes',
-				href: `/notes/?note=${encodeURIComponent(h.path)}`
-			}));
-		} catch {
-			return [];
-		}
-	}
+	/** The words worth marking in a result: not "the". */
+	const telling = $derived(query.split(/\s+/).filter((w) => w.length > 3).join(' ') || query);
 
 	$effect(() => {
 		const q = query.trim();
-		const seq = ++searchSeq;
+		const owner = isOwner;
 		if (!open || q.length < 2) {
 			remote = [];
 			searching = false;
 			return;
 		}
 		searching = true;
+		const stop = new AbortController();
 		const timer = setTimeout(async () => {
-			const [drive, notes] = await Promise.all([searchDrive(q), searchNotes(q)]);
-			if (seq !== searchSeq) return;
-			remote = [...drive, ...notes];
+			const found = await searchEverything(q, owner, stop.signal);
+			if (stop.signal.aborted) return;
+			remote = found;
 			searching = false;
-		}, 220);
-		return () => clearTimeout(timer);
+		}, 200);
+		return () => {
+			clearTimeout(timer);
+			stop.abort();
+		};
 	});
 
 	$effect(() => {
-		if (hasQuery) selectedIdx = 0;
-		else selectedIdx = -1;
+		void query;
+		selectedIdx = hasQuery ? 0 : -1;
+		bodyEl?.scrollTo(0, 0);
 	});
 	$effect(() => {
 		if (hasQuery && selectedIdx >= results.length) selectedIdx = Math.max(0, results.length - 1);
@@ -217,17 +145,8 @@
 		query = '';
 		remote = [];
 		tall = false;
-		dialog.showModal(); // keeps focus inside, and gives it back afterwards
-		void tick().then(() => (isTouch() ? sheetEl : inputEl)?.focus());
-		if (!askedOwner) {
-			askedOwner = true;
-			fetch('/api/auth?action=me', { cache: 'no-store' })
-				.then((r) => r.json() as Promise<{ isOwner?: boolean }>)
-				.then((me) => (isOwner = !!me.isOwner))
-				.catch(() => {});
-		}
 
-		// Stay inside what the on-screen keyboard leaves visible.
+		// Stay inside what the on-screen keyboard leaves visible. Set before it shows, or it moves after.
 		const vv = window.visualViewport;
 		const fit = () => {
 			dialog.style.setProperty('--top', `${vv?.offsetTop ?? 0}px`);
@@ -236,6 +155,21 @@
 		fit();
 		vv?.addEventListener('resize', fit);
 		vv?.addEventListener('scroll', fit);
+
+		// The sheet is still below the screen when it gets the focus. Without preventScroll (and
+		// overflow: clip) the browser scrolls it into view, against its own way up.
+		const first = isTouch() ? sheetEl : inputEl;
+		for (const el of [sheetEl, inputEl]) if (el) el.autofocus = el === first;
+		dialog.showModal(); // keeps focus inside, and gives it back afterwards
+		first?.focus({ preventScroll: true });
+		if (!askedOwner) {
+			askedOwner = true;
+			fetch('/api/auth?action=me', { cache: 'no-store' })
+				.then((r) => r.json() as Promise<{ isOwner?: boolean }>)
+				.then((me) => (isOwner = !!me.isOwner))
+				.catch(() => {});
+		}
+
 		return () => {
 			vv?.removeEventListener('resize', fit);
 			vv?.removeEventListener('scroll', fit);
@@ -247,9 +181,10 @@
 	}
 
 	function pick(e: MouseEvent, item?: Result) {
-		if (item?.action) item.action();
 		// A click that opens a new tab leaves this one as it is.
-		if (!(e.ctrlKey || e.metaKey || e.shiftKey)) close();
+		if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+		item?.action?.();
+		close();
 	}
 
 	// ---- Keyboard ----
@@ -350,7 +285,7 @@
 	<span class="row-icon"><ToolIcon name={item.icon} size={20} /></span>
 	<span class="row-main">
 		<span class="row-label">{item.label}</span>
-		<span class="row-hint">{item.hint}</span>
+		<span class="row-hint">{#each markWords(item.hint, item.group && item.group !== 'Ask' ? telling : '') as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>
 	</span>
 	{#if item.meta}<span class="row-meta">{item.meta}</span>{/if}
 {/snippet}
@@ -373,8 +308,8 @@
 					bind:this={inputEl}
 					bind:value={query}
 					type="search"
-					placeholder="Search tools, files, notes"
-					aria-label="Search tools, files and notes"
+					placeholder={isOwner ? 'Search everything, or ask' : 'Search everything'}
+					aria-label="Search everything"
 					role="combobox"
 					aria-expanded={hasQuery}
 					aria-controls="launcher-results"
@@ -428,7 +363,7 @@
 					{/each}
 				</div>
 				<p class="note" role="status">
-					{#if searching}Searching files and notes…{:else if !results.length}Nothing matches "{query.trim()}".{/if}
+					{#if searching}Searching everything…{:else if !results.length}Nothing matches "{query.trim()}".{/if}
 				</p>
 			{/if}
 		</div>
@@ -459,7 +394,7 @@
 		background: transparent;
 		color: var(--ink);
 		font-family: var(--sans);
-		overflow: hidden;
+		overflow: clip; /* hidden can still be scrolled by the browser */
 	}
 	.launcher[open] {
 		display: flex;
@@ -654,6 +589,11 @@
 	}
 	.row-meta {
 		flex: none;
+	}
+	mark {
+		border-radius: 3px;
+		background: color-mix(in srgb, var(--mp-yellow) 32%, transparent);
+		color: inherit;
 	}
 	.note {
 		margin: 0;
