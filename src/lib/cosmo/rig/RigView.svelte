@@ -398,5 +398,5 @@
 	.place:disabled { opacity: 0.55; cursor: default; }
 	.place strong { font-size: 1rem; color: var(--mp-text); }
 	.meter { height: 6px; margin-top: 0.4rem; border-radius: 999px; background: var(--mp-bg-subtle); overflow: hidden; }
-	.meter span { display: block; height: 100%; background: var(--grad); }
+	.meter span { display: block; height: 100%; background: var(--hot); }
 </style>

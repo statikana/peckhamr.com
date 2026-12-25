@@ -1613,35 +1613,35 @@
 				startOnLoad: false,
 				securityLevel: 'strict',
 				htmlLabels: true,
-				// 'base' + Bloom palette (category node colors come from engine classDefs).
+				// 'base' + the site's palette (category node colors come from engine classDefs).
 				theme: 'base',
 				themeVariables:
 					activeTheme === 'dark'
 						? {
 								fontFamily: "'Inter Tight', -apple-system, sans-serif",
-								background: '#15111a',
-								primaryColor: '#2a2232',
-								primaryTextColor: '#f7eefc',
-								primaryBorderColor: '#4d4157',
-								lineColor: '#a497ad',
-								textColor: '#dcd2e4',
-								clusterBkg: 'rgba(180, 156, 255, 0.08)',
-								clusterBorder: '#392f42',
-								edgeLabelBackground: '#15111a',
-								titleColor: '#f7eefc'
+								background: '#221f22',
+								primaryColor: '#2d2a2e',
+								primaryTextColor: '#fcfcfa',
+								primaryBorderColor: '#524e53',
+								lineColor: '#a09ea0',
+								textColor: '#e2e1de',
+								clusterBkg: 'rgba(171, 157, 242, 0.08)',
+								clusterBorder: '#3a373b',
+								edgeLabelBackground: '#221f22',
+								titleColor: '#fcfcfa'
 							}
 						: {
 								fontFamily: "'Inter Tight', -apple-system, sans-serif",
-								background: '#fff8f3',
+								background: '#faf4f2',
 								primaryColor: '#ffffff',
-								primaryTextColor: '#2a2233',
-								primaryBorderColor: '#dccbd4',
-								lineColor: '#8a7f91',
-								textColor: '#4a4052',
-								clusterBkg: 'rgba(236, 228, 255, 0.45)',
-								clusterBorder: '#e3d7f5',
-								edgeLabelBackground: '#fff8f3',
-								titleColor: '#2a2233'
+								primaryTextColor: '#2d2a2e',
+								primaryBorderColor: '#c7bcb6',
+								lineColor: '#918889',
+								textColor: '#403c41',
+								clusterBkg: 'rgba(228, 222, 242, 0.45)',
+								clusterBorder: '#ded5d0',
+								edgeLabelBackground: '#faf4f2',
+								titleColor: '#2d2a2e'
 							},
 				flowchart: {
 					useMaxWidth: false,
@@ -1853,9 +1853,8 @@
 	onMount(async () => {
 		try {
 			const savedTheme = localStorage.getItem('peckhamr-theme');
-			if (savedTheme === 'dark' || savedTheme === 'light') {
-				applyTheme(savedTheme);
-			}
+			if (savedTheme === 'dark' || savedTheme === 'light') applyTheme(savedTheme);
+			else theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 			const savedProg = localStorage.getItem(STORAGE_PROGRAM);
 			if (savedProg) selectedProgram = savedProg;
 			const savedDone = localStorage.getItem(STORAGE_COMPLETED);

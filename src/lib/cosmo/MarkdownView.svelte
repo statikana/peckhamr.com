@@ -6,7 +6,7 @@
 
 	/**
 	 * A Markdown file, rendered (default) or as source. Used by the drive preview, share links and,
-	 * with `notes`, class notes: links between them and their pictures work, and there is no source view.
+	 * with `notes`, class notes and the blog: links between them and their pictures work, and there is no source view.
 	 */
 	let {
 		source,
@@ -43,7 +43,7 @@
 					if ((data.attrName === 'class' || data.attrName === 'id') && !OWN_NAME.test(data.attrValue)) data.keepAttr = false;
 				});
 				purify.addHook('afterSanitizeAttributes', (node) => {
-					if (node.tagName === 'A' && !/^(#|\/notes\/)/.test(node.getAttribute('href') ?? '#')) {
+					if (node.tagName === 'A' && !/^(#|\/(notes|blog|work)\/)/.test(node.getAttribute('href') ?? '#')) {
 						node.setAttribute('target', '_blank');
 						node.setAttribute('rel', 'noopener noreferrer nofollow');
 					}

@@ -1,0 +1,12 @@
+/* What the pages to read have in common: a post, a thing's own page, the list of posts. */
+.read-page { max-width: 46rem; margin: 0 auto; padding: clamp(1rem, 4vw, 2.5rem) var(--gutter) 5rem; box-sizing: border-box; }
+.read-page h1 { margin: 0; font: 400 clamp(2.2rem, 6vw, 3rem)/1.1 var(--serif); overflow-wrap: anywhere; }
+.read-page .when { margin: 0.5rem 0 0; color: var(--soft); }
+.read-page .text { margin-top: 2rem; }
+.read-page .text .md { font-size: 1.05rem; line-height: 1.7; }
+.read-page .sub { margin: 3rem 0 0.4rem; font: 400 1.7rem/1.1 var(--serif); }
+.read-page .links { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; margin: 1.1rem 0 0; }
+.read-page .links a, .read-page .when a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--hot); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+.read-page .links a:hover, .read-page .when a:hover { color: var(--hot); }
+/* Only Ryan sees these. */
+.read-page .mine { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 2.5rem 0 0; color: var(--soft); font-size: 0.95rem; }

@@ -4,19 +4,19 @@
 	import ToolsButton from './ToolsButton.svelte';
 
 	/**
-	 * Shared Bloom header for every sub-page: "RP." home mark, a serif page title,
+	 * The header of every page: "RP." home mark, a serif page title,
 	 * the page's own controls (children), then the tools button and the theme toggle.
 	 */
 	let {
-		title,
+		title = '',
 		accent = '',
 		children,
 		sticky = false,
 		flush = false
 	}: {
-		/** Page name, rendered in the serif face. */
-		title: string;
-		/** Optional italic gradient word after the title (e.g. "studio"). */
+		/** Page name, rendered in the serif face. Pages to read have their own heading instead. */
+		title?: string;
+		/** Optional colored italic word after the title (e.g. "studio"). */
 		accent?: string;
 		children?: Snippet;
 		sticky?: boolean;
@@ -28,8 +28,10 @@
 <header class="site-bar" class:sticky class:flush>
 	<div class="sb-id">
 		<a class="b-mark" href="/" aria-label="Back to peckhamr.com">RP<span>.</span></a>
-		<span class="sb-sep" aria-hidden="true"></span>
-		<span class="sb-title">{title}{#if accent}&nbsp;<em class="b-grad">{accent}</em>{/if}</span>
+		{#if title}
+			<span class="sb-sep" aria-hidden="true"></span>
+			<span class="sb-title">{title}{#if accent}&nbsp;<em class="b-grad">{accent}</em>{/if}</span>
+		{/if}
 	</div>
 	{#if children}
 		<div class="sb-actions">{@render children()}</div>

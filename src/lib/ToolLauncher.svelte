@@ -36,9 +36,10 @@
 		{ id: 'courses', label: 'Courses', hint: 'UMich degree planner', keywords: 'degree audit flowchart roadmap minors eecs schedule', href: '/courses', tint: 't4' },
 		{ id: 'tex', label: 'TeX', hint: 'LaTeX editor and PDFs', keywords: 'compile katex math paper overleaf', href: '/tex', tint: 't3' },
 		{ id: 'magic', label: 'Magic', hint: 'Commander with friends', keywords: 'mtg edh arena deck game multiplayer', href: '/magic', tint: 't1' },
+		{ id: 'blog', label: 'Blog', hint: 'What Ryan writes', keywords: 'posts writing projects', href: '/blog', tint: 't3' },
 		{ id: 'terminal', label: 'Terminal', hint: 'The site as a shell', keywords: 'cli bash command', href: '/terminal', tint: 't4' },
 		{ id: 'keys', label: 'Links and keys', hint: 'What you share, and API keys', keywords: 'token access permissions', href: '/cosmo/#shared', tint: 't5' },
-		{ id: 'home', label: 'Home', hint: 'About Ryan', keywords: 'main index portfolio peckham about', href: '/', tint: 't2' }
+		{ id: 'home', label: 'Home', hint: 'About Ryan', keywords: 'main index projects peckham about', href: '/', tint: 't2' }
 	];
 	const RESUME: Tool = { id: 'resume', label: 'Résumé', hint: 'View or download the PDF', keywords: 'resume cv', href: '/resume', tint: 't3' };
 	const STATUS: Tool = { id: 'status', label: 'Status', hint: "The rig's health and alerts", keywords: 'gpu disk services temperature notifications', href: '/status', tint: 't3' };
@@ -429,7 +430,7 @@
 		max-height: 100%;
 		border-radius: 28px;
 		background: var(--card-solid);
-		box-shadow: 0 40px 90px -40px rgba(42, 34, 51, 0.6);
+		box-shadow: 0 40px 90px -40px rgba(45, 42, 46, 0.6);
 		overflow: hidden;
 		outline: none;
 		transition: transform 0.22s ease, opacity 0.16s ease;

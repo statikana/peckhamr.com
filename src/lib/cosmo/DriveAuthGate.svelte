@@ -510,7 +510,7 @@
 		border-radius: 32px;
 		background: var(--card);
 		padding: clamp(1.6rem, 4vw, 2.4rem);
-		box-shadow: 0 30px 70px -45px rgba(42, 34, 51, 0.55);
+		box-shadow: 0 30px 70px -45px rgba(45, 42, 46, 0.55);
 	}
 	.gate-badge {
 		border: none;
@@ -540,14 +540,14 @@
 		background: var(--t2);
 	}
 	.oauth-btn.primary {
-		background: var(--grad);
+		background: var(--hot);
 		color: #fff;
 	}
 	:global([data-theme='dark']) .oauth-btn.primary {
-		color: #1a1320;
+		color: #19181a;
 	}
 	.oauth-btn.primary:hover {
-		background: var(--grad);
+		background: var(--hot);
 		filter: brightness(1.06);
 	}
 	.oauth-glyph {

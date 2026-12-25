@@ -41,7 +41,7 @@
 	.window {
 		overflow: hidden;
 		background: var(--card-solid);
-		box-shadow: 0 30px 70px -40px rgba(42, 34, 51, 0.55);
+		box-shadow: 0 30px 70px -40px rgba(45, 42, 46, 0.55);
 	}
 	.chrome {
 		display: flex;

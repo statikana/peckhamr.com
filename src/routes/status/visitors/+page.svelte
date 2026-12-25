@@ -213,8 +213,8 @@
 	.controls { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 	.seg { display: flex; gap: 0.15rem; padding: 0.22rem; border-radius: 999px; background: var(--card); }
 	.seg a { padding: 0.38rem 0.8rem; border-radius: 999px; font-size: 0.82rem; font-weight: 600; color: var(--body); text-decoration: none; }
-	.seg a.active { background: var(--grad); color: #fff; }
-	:global([data-theme='dark']) .seg a.active { color: #1a1320; }
+	.seg a.active { background: var(--hot); color: #fff; }
+	:global([data-theme='dark']) .seg a.active { color: #19181a; }
 	.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; }
 	.kpi span { display: block; font-family: var(--serif); font-size: 2.8rem; font-weight: 400; line-height: 1; color: var(--mp-text); }
 	.kpi small { font-size: 0.75rem; color: var(--mp-text-muted); }
@@ -223,7 +223,7 @@
 	.bar { flex: 1; height: 100%; position: relative; min-width: 2px; }
 	.bar div { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 6px 6px 0 0; }
 	.views { background: var(--mp-accent-secondary); opacity: 0.35; }
-	.uniq { background: var(--grad); left: 25% !important; right: 25% !important; }
+	.uniq { background: var(--hot); left: 25% !important; right: 25% !important; }
 	.axis { display: flex; justify-content: space-between; font-size: 0.7rem; margin-top: 0.3rem; }
 	.legend { font-size: 0.75rem; margin: 0.5rem 0 0; }
 	.sw { display: inline-block; width: 10px; height: 10px; border-radius: 6px; margin: 0 0.2rem 0 0.6rem; }
@@ -245,6 +245,6 @@
 	.ellip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 	.mono { font-variant-numeric: tabular-nums; }
 	.denied { max-width: 480px; margin: 4rem auto; text-align: center; }
-	.btn { display: inline-block; margin-top: 0.5rem; padding: 0.7rem 1.2rem; border-radius: 999px; background: var(--grad); color: #fff; font-weight: 600; text-decoration: none; }
+	.btn { display: inline-block; margin-top: 0.5rem; padding: 0.7rem 1.2rem; border-radius: 999px; background: var(--hot); color: #fff; font-weight: 600; text-decoration: none; }
 	.btn:hover { filter: brightness(1.06); }
 </style>

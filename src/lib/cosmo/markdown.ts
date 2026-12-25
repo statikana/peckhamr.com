@@ -45,12 +45,12 @@ export interface NoteLinks {
 	/** [2] in an answer: the source it names. */
 	cite?(n: number): string | null;
 }
-/** For notes: their own pages and pictures too. */
+/** For notes and the blog: their own pages and pictures too. */
 export const SANITIZE_NOTES = {
 	...SANITIZE,
 	ALLOWED_ATTR: [...SANITIZE.ALLOWED_ATTR, 'width'],
 	ADD_URI_SAFE_ATTR: [...SANITIZE.ADD_URI_SAFE_ATTR, 'width'],
-	ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|#|\/notes\/(?:api\?action=asset&path=|\?note=))/i
+	ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|#|\/notes\/(?:api\?action=asset&path=|\?note=)|\/blog\/|\/work\/)/i
 };
 
 const CALLOUT = /^\[!([\w-]+)\]([-+]?)[ \t]*([^\n]*)\n?/;

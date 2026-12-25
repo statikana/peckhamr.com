@@ -215,3 +215,16 @@ test('a document in Cosmo: saved only over what its editor saw, built with its f
 	assert.deepEqual(list.files.map((f: { name: string }) => f.name).sort(), ['hw1.pdf', 'hw1.tex', 'plot.png', 'unrelated.pdf']);
 	assert.equal(readFileSync(join(c.root, 'Homework/hw1.pdf'), 'utf8'), 'second');
 });
+
+test('what the blog’s editor sends: a new file in Blog, a save against what it saw, a name from the title', async (t) => {
+	const c = await cosmo(t);
+	const file = await c.upload('Untitled.md', 'one', { 'x-folder-name': 'Blog', 'content-type': 'text/markdown' });
+	const picture = await c.upload('drone-1.jpg', 'jpg', { 'x-folder-name': 'Blog', 'content-type': 'image/jpeg' });
+	assert.equal(picture.folder_id ?? picture.files?.[0].folder_id, file.folder_id, 'the same folder both times');
+	const save = (text: string, seen: string) => c.upload('', text, { 'content-type': 'text/markdown', 'x-replace-id': file.id, 'x-if-sha256': seen });
+	assert.equal((await save('two', await sha256Hex('one'))).ok, true);
+	assert.match((await save('three', await sha256Hex('one'))).error, /^It changed/);
+	assert.equal((await c.do('rename', { id: file.id, name: 'First flight.md' })).ok, true);
+	assert.equal(readFileSync(join(c.root, 'Blog/First flight.md'), 'utf8'), 'two');
+	assert.equal(existsSync(join(c.root, 'Blog/Untitled.md')), false);
+});

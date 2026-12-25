@@ -21,6 +21,7 @@ export type Named = Result & { keywords: string };
 
 /** Places inside the apps, only for the owner. They turn up when searched for, not among the tiles. */
 export const PLACES: Named[] = [
+	{ id: 'write', label: 'New post', hint: 'On the blog, about a project or anything', keywords: 'write blog', icon: 'blog', href: '/blog/write' },
 	{ id: 'ask', label: 'Ask', hint: 'Questions about your notes and files', keywords: 'ai question answer model chat', icon: 'search', href: '/cosmo/#ask' },
 	{ id: 'pages', label: 'Photos of pages', hint: 'Handwriting on its way into the notes', keywords: 'scan upload picture handwritten', icon: 'notes', href: '/cosmo/#pages' },
 	{ id: 'recent', label: 'Recent files', hint: 'In Cosmo', keywords: 'latest new', icon: 'cosmo', href: '/cosmo/#recent' },

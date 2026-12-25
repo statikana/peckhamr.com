@@ -1,19 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
-	import { page } from '$app/state';
 	import favicon from '/src/assets/favicon.ico';
 	import ToolLauncher from '../lib/ToolLauncher.svelte';
-	import BloomBackground from '../lib/bloom/BloomBackground.svelte';
 	import AuthNotice from '../lib/bloom/AuthNotice.svelte';
 	import { FONT_FACES_HTML, PRELOAD_FONTS } from '../lib/bloom/fonts';
 	import '../lib/bloom/bloom.css';
 
 	let { children } = $props();
 
-	// Working apps get a still background; content pages get the animated one.
-	const CALM_PREFIXES = ['/notes', '/cosmo', '/studio', '/courses', '/magic', '/status'];
-	const calm = $derived(CALM_PREFIXES.some((p) => page.url.pathname.startsWith(p)));
 	let launcherOpen = $state(false);
 	let theme = $state<'light' | 'dark'>('light');
 
@@ -55,7 +50,7 @@
 	function applyThemeColorMeta(next: 'light' | 'dark') {
 		try {
 			const meta = document.getElementById('theme-color-meta');
-			if (meta) meta.setAttribute('content', next === 'dark' ? '#15111a' : '#fff8f3');
+			if (meta) meta.setAttribute('content', next === 'dark' ? '#221f22' : '#faf4f2');
 		} catch {}
 	}
 
@@ -129,7 +124,6 @@
 
 <!-- Global design system lives in src/lib/bloom/bloom.css -->
 
-<BloomBackground {calm} />
 <AuthNotice />
 {@render children()}
 <ToolLauncher bind:open={launcherOpen} {theme} onToggleTheme={toggleGlobalTheme} />

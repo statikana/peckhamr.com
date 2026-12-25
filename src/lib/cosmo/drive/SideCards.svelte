@@ -48,6 +48,6 @@
 	button { justify-self: start; padding: 0.4rem 0.75rem; border: 1px solid var(--mp-border-strong); border-radius: 8px; background: none; color: var(--mp-text); font: 600 0.76rem var(--ui-font); cursor: pointer; }
 	button:hover:enabled { border-color: var(--mp-accent); }
 	.meter { height: 6px; border-radius: 999px; background: var(--mp-bg-subtle); overflow: hidden; }
-	.meter div { height: 100%; background: var(--grad); }
+	.meter div { height: 100%; background: var(--hot); }
 	@media (max-width: 860px) { textarea { font-size: 1rem; } }
 </style>

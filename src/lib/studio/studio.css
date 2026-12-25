@@ -21,7 +21,7 @@
 
 	.btn { padding: 0.55rem 1.05rem; border: 0; border-radius: 999px; background: var(--card); color: var(--mp-text); font: 600 0.85rem var(--ui-font); cursor: pointer; }
 	.btn:hover { background: var(--t2); }
-	.btn.accent { background: var(--grad); color: #fff; }
+	.btn.accent { background: var(--hot); color: #fff; }
 	.btn.accent:hover { filter: brightness(1.06); }
 	.btn.rec { background: var(--t1); color: var(--mp-red); }
 	.btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -38,5 +38,5 @@
 	.stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.4rem; width: 100%; }
 	.stage-bar .muted { margin-right: auto; }
 }
-[data-theme='dark'] .studio .btn.accent { color: #1a1320; }
+[data-theme='dark'] .studio .btn.accent { color: #19181a; }
 @media (max-width: 520px) { .studio .ctrl-grid { grid-template-columns: minmax(0, 1fr); } }

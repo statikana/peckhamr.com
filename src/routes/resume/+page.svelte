@@ -520,7 +520,7 @@
         position: relative;
         background-color: #ffffff;
         border-radius: 18px;
-        box-shadow: 0 30px 70px -36px rgba(42, 34, 51, 0.5), 0 2px 8px rgba(42, 34, 51, 0.06);
+        box-shadow: 0 30px 70px -36px rgba(45, 42, 46, 0.5), 0 2px 8px rgba(45, 42, 46, 0.06);
         overflow: hidden;
         flex-shrink: 0;
     }

@@ -11,11 +11,12 @@ Personal site and app platform: SvelteKit 3, Svelte 5 and TypeScript, self-hoste
 
 ## Apps
 
-Routes are in `src/routes/<app>`, logic in `src/lib/<app>`, server code in `src/lib/server/<area>` (`platform`, `auth`, `cosmo`, `notes`, `runner`, `studio`, `status`, `rig`).
+Routes are in `src/routes/<app>`, logic in `src/lib/<app>`, server code in `src/lib/server/<area>` (`platform`, `auth`, `cosmo`, `notes`, `blog`, `runner`, `studio`, `status`, `rig`).
 
 | Path | What |
 |---|---|
-| `/`, `/resume` | Portfolio home with an embedded terminal, and the resume |
+| `/`, `/resume` | Home: who Ryan is, with projects and experiences. Each project and experience opens a page of its own (`/work/<id>`). And the resume |
+| `/blog` | Posts, kept as Markdown files in Cosmo's `Blog` folder. A post can be about projects and experiences, and then shows on their pages too. Written at `/blog/write` (or in any editor), only for the owner; a draft until it has a `published` day |
 | `/cosmo` | File drive over a real folder: share and upload links, API keys for Studio and TeX, previews, search inside files, shared clipboard. Also browses the rig's own disks, read-only, for the owner over Tailscale ([access rules](docs/operations.md#rig-files)) |
 | `/notes` | Class notes from the Obsidian vault on the rig, public and read-only. In Cosmo they're under Notes, with photos of pages and lecture notes, and Ask, which answers from the notes and everything in Cosmo (the rig's model) |
 | `/studio` | Convert, trim, OCR and transcribe media (`/convert` and `/media` lead here) |
@@ -55,6 +56,9 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Piece | Where |
 |---|---|
 | The tool launcher on every page (add new apps to its `TOOLS`), and its search over everything | `src/lib/ToolLauncher.svelte`, `src/lib/launcherSearch.ts`, icons in `src/lib/bloom/ToolIcon.svelte` |
+| The site's colors (Monokai Pro, light and dark) and shared styles | `src/lib/bloom/bloom.css` |
+| Home: its words, and the projects and experiences with their ids / the page | `src/lib/home/content.ts` / `src/routes/+page.svelte` |
+| The blog: a post's file format and links / finding them in Cosmo, and who may see what / the editor | `src/lib/blog/post.ts` / `src/lib/server/blog/posts.ts` / `src/routes/blog/write/+page.svelte` |
 | Databases, file bucket, background tasks | `src/lib/server/platform/platform.ts` |
 | How code reaches them (`services().site`, `services().index`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
 | Cookies and JSON answers / hashes and random ids | `src/lib/server/platform/http.ts` / `src/lib/server/platform/crypto.ts` |

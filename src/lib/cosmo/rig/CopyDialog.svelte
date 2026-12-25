@@ -105,7 +105,7 @@
 	label { display: grid; gap: 0.35rem; font-weight: 600; }
 	select { width: 100%; padding: 0.55rem; border-radius: var(--r-sm); border: 1px solid var(--mp-border-strong); background: var(--mp-bg); color: var(--mp-text); font: 1rem var(--ui-font); }
 	.meter { height: 8px; border-radius: 999px; background: var(--mp-bg-subtle); overflow: hidden; }
-	.meter div { height: 100%; background: var(--grad); }
+	.meter div { height: 100%; background: var(--hot); }
 	.small { margin: 0.5rem 0 0; font-size: 0.78rem; overflow-wrap: anywhere; min-height: 1.1em; }
 	.faint { color: var(--mp-text-muted); }
 	.err { color: var(--mp-red); }

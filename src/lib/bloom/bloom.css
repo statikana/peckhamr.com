@@ -1,11 +1,9 @@
 /*
- * Bloom: site-wide design system (imported once by src/routes/+layout.svelte).
+ * The site's design system (imported once by src/routes/+layout.svelte), in Monokai Pro's colors:
+ * its light filter, and its darkest one for dark.
  *
- * 1. Bloom tokens (--serif, --sans, --ink, --hot, --t1..t5, background blot colors …)
- * 2. Legacy --mp-* tokens remapped onto the Bloom palette, so every page that
- *    was built on the old Monokai tokens (notes, cosmo, media, courses, résumé,
- *    stats, terminal, launcher) picks up Bloom colors automatically.
- * 3. Base element styles and shared atoms (.b-btn, .b-card, .b-sticker, …).
+ * 1. Tokens: --mp-* are Monokai Pro's own; --ink, --hot, --t1..t5 and so on are what they do here
+ * 2. Base element styles and shared atoms (.b-btn, .b-card, .b-mark, ...)
  *
  * Fonts (Instrument Serif, Inter Tight) are self-hosted and injected by the
  * layout via src/lib/bloom/fonts.ts.
@@ -20,107 +18,84 @@
 	--body-font: var(--sans);
 	/* Interface chrome (buttons, labels, toolbars). Real code keeps --mono-font. */
 	--ui-font: var(--sans);
-
-	--b-bg: #fff8f3;
-	--ink: #2a2233;
-	--body: #4a4052;
-	--soft: #8a7f91;
-	--line: rgba(42, 34, 51, 0.12);
-	--card: rgba(255, 255, 255, 0.84);
-	--card-solid: #ffffff;
-	--hot: #ff4f86;
-	--hot-2: #8a63ff;
-	--grad: linear-gradient(100deg, var(--hot), var(--hot-2));
-	--t1: #ffe3d6;
-	--t2: #ece4ff;
-	--t3: #dcf6e8;
-	--t4: #dcefff;
-	--t5: #fff1c9;
-	--b-c0: #ffb3c9;
-	--b-c1: #c7b5ff;
-	--b-c2: #ffd59e;
-	--b-c3: #a8e6cf;
-	--b-c4: #a9d4ff;
-	--b-wash-opacity: 0.32;
-	--b-blot-opacity: 0.75;
 	--gutter: clamp(1rem, 4vw, 2.5rem);
 	--r-sm: 10px;
 	--r-md: 16px;
 	--r-lg: 24px;
 
-	/* Legacy names (Monokai era) → Bloom values. Text accents are darkened
-	   enough for small text on the cream background (≥ 4.5:1). */
-	--mp-bg: #fff8f3;
-	--mp-bg-elevated: #ffffff;
-	--mp-bg-subtle: #f7eeeb;
-	--mp-bg-hover: #fbf1ed;
-	--mp-border: #ecdfe2;
-	--mp-border-subtle: #f3e8ea;
-	--mp-border-strong: #dccbd4;
-	--mp-text: #2a2233;
-	--mp-text-body: #4a4052;
-	--mp-text-muted: #7f7486;
-	--mp-text-faint: #a397a8;
-	--mp-red: #d6336c;
-	--mp-orange: #c55a1e;
-	--mp-yellow: #9a6a00;
-	--mp-green: #19875a;
-	--mp-cyan: #3d63d6;
-	--mp-purple: #7048e8;
-	--mp-accent: #d6336c;
-	--mp-accent-secondary: #7048e8;
-	--mp-btn-bg: #2a2233;
-	--mp-btn-fg: #fff8f3;
-	--mp-btn-hover: #ff4f86;
+	--mp-bg: #faf4f2;
+	--mp-bg-elevated: #fffcfa;
+	--mp-bg-subtle: #eae2de;
+	--mp-bg-hover: #efe8e4;
+	--mp-border: #ded5d0;
+	--mp-border-subtle: #e7dfdb;
+	--mp-border-strong: #c7bcb6;
+	--mp-text: #2d2a2e;
+	--mp-text-body: #403c41;
+	--mp-text-muted: #6c6364;
+	--mp-text-faint: #918889;
+	/* A little darker than Monokai's own, so small text reads on the background (4.5:1). */
+	--mp-red: #cc3563;
+	--mp-orange: #b84c14;
+	--mp-yellow: #8f5d00;
+	--mp-green: #1d7a4f;
+	--mp-cyan: #177996;
+	--mp-purple: #6851a8;
+	--mp-accent: var(--mp-red);
+	--mp-accent-secondary: var(--mp-cyan);
+	--mp-btn-bg: #2d2a2e;
+	--mp-btn-fg: #faf4f2;
+	--mp-btn-hover: var(--mp-red);
 	--mp-btn-hover-fg: #ffffff;
+
+	--b-bg: var(--mp-bg);
+	--ink: var(--mp-text);
+	--body: var(--mp-text-body);
+	--soft: var(--mp-text-muted);
+	--line: var(--mp-border);
+	--card: var(--mp-bg-elevated);
+	--card-solid: var(--mp-bg-elevated);
+	--hot: var(--mp-red);
+	--hot-2: var(--mp-purple);
+	--on-hot: #ffffff;
+	--t1: #f8dfd1;
+	--t2: #e4def2;
+	--t3: #d9ebdb;
+	--t4: #d5e8ed;
+	--t5: #f6e6c0;
 }
 
 :root[data-theme='dark'] {
-	--b-bg: #15111a;
-	--ink: #f7eefc;
-	--body: #dcd2e4;
-	--soft: #a497ad;
-	--line: rgba(247, 238, 252, 0.12);
-	--card: rgba(33, 27, 40, 0.86);
-	--card-solid: #211b28;
-	--hot: #ff8db1;
-	--hot-2: #b49cff;
-	--t1: rgba(255, 141, 110, 0.16);
-	--t2: rgba(180, 156, 255, 0.17);
-	--t3: rgba(110, 220, 170, 0.14);
-	--t4: rgba(120, 180, 255, 0.15);
-	--t5: rgba(255, 210, 110, 0.14);
-	--b-c0: #b0336a;
-	--b-c1: #5b3fb8;
-	--b-c2: #9a5a1c;
-	--b-c3: #1f7a5c;
-	--b-c4: #245d9e;
-	--b-wash-opacity: 0.22;
-	--b-blot-opacity: 0.5;
+	--mp-bg: #221f22;
+	--mp-bg-elevated: #19181a;
+	--mp-bg-subtle: #2d2a2e;
+	--mp-bg-hover: #29262a;
+	--mp-border: #3a373b;
+	--mp-border-subtle: #312e32;
+	--mp-border-strong: #524e53;
+	--mp-text: #fcfcfa;
+	--mp-text-body: #e2e1de;
+	--mp-text-muted: #a09ea0;
+	--mp-text-faint: #7d7a7d;
+	--mp-red: #ff6188;
+	--mp-orange: #fc9867;
+	--mp-yellow: #ffd866;
+	--mp-green: #a9dc76;
+	--mp-cyan: #78dce8;
+	--mp-purple: #ab9df2;
+	--mp-accent: var(--mp-yellow);
+	--mp-btn-bg: var(--mp-yellow);
+	--mp-btn-fg: #19181a;
+	--mp-btn-hover: #ffe28a;
+	--mp-btn-hover-fg: #19181a;
 
-	--mp-bg: #15111a;
-	--mp-bg-elevated: #211b28;
-	--mp-bg-subtle: #2a2232;
-	--mp-bg-hover: #261f2d;
-	--mp-border: #392f42;
-	--mp-border-subtle: #2e2636;
-	--mp-border-strong: #4d4157;
-	--mp-text: #f7eefc;
-	--mp-text-body: #dcd2e4;
-	--mp-text-muted: #a497ad;
-	--mp-text-faint: #7f7488;
-	--mp-red: #ff8db1;
-	--mp-orange: #ffb08a;
-	--mp-yellow: #ffd97a;
-	--mp-green: #8fe3b5;
-	--mp-cyan: #9db8ff;
-	--mp-purple: #b49cff;
-	--mp-accent: #ff8db1;
-	--mp-accent-secondary: #b49cff;
-	--mp-btn-bg: #ff8db1;
-	--mp-btn-fg: #1a1320;
-	--mp-btn-hover: #ffa8c4;
-	--mp-btn-hover-fg: #1a1320;
+	--card: #2d2a2e;
+	--on-hot: #19181a;
+	--t1: #41322d;
+	--t2: #35323f;
+	--t3: #343b2f;
+	--t4: #2e3a3d;
+	--t5: #413a2b;
 }
 
 /* -------------------------------------------------------------------- base */
@@ -135,8 +110,7 @@ body {
 	font-family: var(--sans);
 	font-size: 17px;
 	color: var(--ink);
-	/* Transparent so the fixed Bloom background (z-index -1) shows through. */
-	background: transparent;
+	background: var(--b-bg);
 }
 a {
 	color: var(--mp-cyan);
@@ -147,16 +121,8 @@ a {
 }
 
 /* ------------------------------------------------------------------- atoms */
-.b-serif {
-	font-family: var(--serif);
-	font-weight: 400;
-}
 .b-grad {
-	background: var(--grad);
-	-webkit-background-clip: text;
-	background-clip: text;
-	color: transparent;
-	padding-right: 0.06em;
+	color: var(--hot);
 }
 .b-kicker {
 	margin: 0;
@@ -165,47 +131,6 @@ a {
 	letter-spacing: 0.14em;
 	text-transform: uppercase;
 	color: var(--soft);
-}
-.b-h1 {
-	margin: 0;
-	font-family: var(--serif);
-	font-weight: 400;
-	font-size: clamp(2.6rem, 7vw, 4.8rem);
-	line-height: 0.95;
-	letter-spacing: -0.03em;
-}
-.b-h2 {
-	margin: 0;
-	font-family: var(--serif);
-	font-weight: 400;
-	font-size: clamp(2.4rem, 5.5vw, 4rem);
-	letter-spacing: -0.02em;
-	line-height: 1;
-}
-.b-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.55rem;
-	padding: 0.45rem 0.9rem;
-	font-size: 0.84rem;
-	color: var(--body);
-	border-radius: 999px;
-	background: var(--card);
-}
-.b-dot {
-	width: 0.5rem;
-	height: 0.5rem;
-	border-radius: 50%;
-	background: #34c77b;
-	animation: b-pulse 2.4s ease-out infinite;
-}
-@keyframes b-pulse {
-	0% {
-		box-shadow: 0 0 0 0 rgba(52, 199, 123, 0.55);
-	}
-	100% {
-		box-shadow: 0 0 0 10px rgba(52, 199, 123, 0);
-	}
 }
 .b-btn {
 	display: inline-flex;
@@ -218,40 +143,20 @@ a {
 	color: var(--ink);
 	background: var(--card);
 	cursor: pointer;
-	transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 .b-btn:hover {
-	transform: translateY(-2px);
-	box-shadow: 0 10px 24px -12px rgba(42, 34, 51, 0.45);
+	filter: brightness(0.95);
+}
+[data-theme='dark'] .b-btn:hover {
+	filter: brightness(1.12);
 }
 .b-btn.solid {
-	background: var(--grad);
-	color: #fff;
-}
-[data-theme='dark'] .b-btn.solid {
-	color: #1a1320;
+	background: var(--hot);
+	color: var(--on-hot);
 }
 .b-btn.small {
 	padding: 0.45rem 0.85rem;
 	font-size: 0.82rem;
-}
-.b-sticker {
-	display: inline-block;
-	padding: 0.25rem 0.65rem;
-	border-radius: 999px;
-	font-size: 0.74rem;
-	font-weight: 500;
-	color: var(--ink);
-	background: var(--card-solid);
-	box-shadow: 0 3px 0 rgba(0, 0, 0, 0.08);
-	transform: rotate(-3deg);
-	white-space: nowrap;
-}
-.b-sticker:nth-child(2n) {
-	transform: rotate(2.5deg);
-}
-.b-sticker:nth-child(3n) {
-	transform: rotate(-1deg);
 }
 .b-card {
 	border-radius: 28px;
@@ -272,67 +177,6 @@ a {
 .t5 {
 	background: var(--t5);
 }
-.b-dark {
-	background: #2a2233;
-	color: #fff8f3;
-}
-[data-theme='dark'] .b-dark {
-	background: #f3e9fa;
-	color: #1a1320;
-}
-.b-gradcard {
-	background: var(--grad);
-	color: #fff;
-}
-[data-theme='dark'] .b-gradcard {
-	color: #1a1320;
-}
-.b-links {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.9rem;
-	font-size: 0.88rem;
-	font-weight: 600;
-}
-.b-links a {
-	color: var(--hot);
-}
-.b-dark .b-links a,
-.b-gradcard .b-links a {
-	color: inherit;
-	border-bottom: 1px solid currentColor;
-}
-.b-rich a {
-	color: inherit;
-	text-decoration: underline;
-	text-underline-offset: 2px;
-}
-.b-ticker {
-	overflow: hidden;
-	margin: 0 calc(-1 * var(--gutter));
-	padding: 0.9rem 0;
-	mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-}
-.b-track {
-	display: flex;
-	gap: 1.5rem;
-	width: max-content;
-	font-family: var(--serif);
-	font-size: clamp(1.3rem, 2.6vw, 1.9rem);
-	white-space: nowrap;
-	animation: b-scroll 46s linear infinite;
-}
-.b-track .star {
-	color: var(--hot-2);
-	font-size: 0.7em;
-	align-self: center;
-}
-@keyframes b-scroll {
-	to {
-		transform: translateX(-50%);
-	}
-}
-
 /* Compact site bar used by sub-pages (src/lib/bloom/SiteBar.svelte). */
 .b-mark {
 	font-family: var(--serif);
@@ -347,9 +191,5 @@ a {
 @media (prefers-reduced-motion: reduce) {
 	html {
 		scroll-behavior: auto;
-	}
-	.b-track,
-	.b-dot {
-		animation: none;
 	}
 }

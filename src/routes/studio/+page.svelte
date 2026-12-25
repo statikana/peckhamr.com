@@ -149,8 +149,8 @@
 	.pills { display: inline-flex; gap: 0.2rem; padding: 0.25rem; border-radius: 999px; background: var(--card); }
 	.pills button { padding: 0.4rem 0.9rem; border: 0; border-radius: 999px; background: none; color: var(--body); font: 0.85rem var(--ui-font); cursor: pointer; }
 	.pills button:hover { color: var(--mp-text); }
-	.pills .active, .pills .active:hover { background: var(--grad); color: #fff; font-weight: 600; }
-	:global([data-theme='dark']) .pills .active { color: #1a1320; }
+	.pills .active, .pills .active:hover { background: var(--hot); color: #fff; font-weight: 600; }
+	:global([data-theme='dark']) .pills .active { color: #19181a; }
 
 	.status { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.8rem; border: 0; border-radius: 999px; background: var(--card); color: var(--mp-text-muted); font: 0.74rem var(--ui-font); cursor: pointer; }
 	.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--mp-red); }

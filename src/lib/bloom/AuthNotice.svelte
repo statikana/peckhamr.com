@@ -73,7 +73,7 @@
 		color: var(--ink);
 		font-family: var(--sans);
 		font-size: 0.9rem;
-		box-shadow: 0 24px 60px -30px rgba(42, 34, 51, 0.6);
+		box-shadow: 0 24px 60px -30px rgba(45, 42, 46, 0.6);
 	}
 	.icon {
 		display: grid;
@@ -82,7 +82,7 @@
 		width: 1.6rem;
 		height: 1.6rem;
 		border-radius: 50%;
-		background: var(--grad);
+		background: var(--hot);
 		color: #fff;
 		font-weight: 700;
 	}

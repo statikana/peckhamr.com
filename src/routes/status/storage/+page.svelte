@@ -129,7 +129,7 @@
 	.twice { margin: 1.1rem 0 0.5rem; }
 	.whole { display: flex; gap: 3px; height: 2.4rem; margin-bottom: 1.2rem; }
 	.whole div { position: relative; flex-basis: 0; min-width: 2.4rem; border-radius: 8px; background: var(--mp-bg-subtle); overflow: hidden; }
-	.whole i { position: absolute; inset: 0 auto 0 0; background: var(--grad); opacity: 0.35; }
+	.whole i { position: absolute; inset: 0 auto 0 0; background: var(--hot); opacity: 0.35; }
 	.whole span { position: absolute; inset: 0; display: grid; place-items: center start; padding: 0 0.5rem; font-size: 0.74rem; color: var(--mp-text); white-space: nowrap; overflow: hidden; }
 	.whole .off { opacity: 0.5; }
 	article { padding-top: 0.9rem; margin-top: 0.9rem; border-top: 1px solid var(--mp-border); }
@@ -140,7 +140,7 @@
 	.row, summary { position: relative; display: flex; justify-content: space-between; gap: 0.8rem; padding: 0.35rem 0.5rem; border-radius: 6px; overflow: hidden; }
 	summary { cursor: pointer; }
 	summary span::after { content: ' ›'; color: var(--mp-text-faint); }
-	.row i, summary i { position: absolute; inset: 0 auto 0 0; background: var(--grad); opacity: 0.16; }
+	.row i, summary i { position: absolute; inset: 0 auto 0 0; background: var(--hot); opacity: 0.16; }
 	.row span, summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	b { font-weight: 600; white-space: nowrap; color: var(--mp-text); }
 	details ul { padding: 0.2rem 0 0.5rem 1.2rem; }

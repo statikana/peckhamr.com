@@ -3196,7 +3196,7 @@
 
 	.action-btn.active,
 	.mini-btn.active {
-		background: var(--grad);
+		background: var(--hot);
 		color: #fff;
 	}
 
@@ -3209,7 +3209,7 @@
 [data-theme='dark'] .courses-shell {
 	.action-btn.active,
 	.mini-btn.active {
-		color: #1a1320;
+		color: #19181a;
 	}
 }
 
