@@ -101,3 +101,9 @@ export function jsonResponse(
 	}
 	return new Response(JSON.stringify(data), { status, headers });
 }
+
+/** Names a file in a response. Headers only carry Latin letters, so other characters go in the second form. */
+export function disposition(kind: 'inline' | 'attachment', name: string): string {
+	const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+	return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+}

@@ -2,7 +2,7 @@
 import { Readable } from 'node:stream';
 import { cosmoZip } from '../zip.ts';
 import { zipStream } from '../../platform/zipStream.ts';
-import { disposition } from '../../rig/files.ts';
+import { disposition } from '../../platform/http.ts';
 import { streamFile } from '../../platform/streamFile.ts';
 import { no, ok, type Action } from './call.ts';
 

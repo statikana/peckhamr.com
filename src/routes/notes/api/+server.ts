@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import type { RequestHandler } from '@sveltejs/kit';
 import { normalizeNotePath } from '../../../lib/notes/organization.ts';
 import { isSearcher, requireOwner, resolveAuth } from '../../../lib/server/auth/auth.ts';
-import { API_CORS_HEADERS } from '../../../lib/server/platform/http.ts';
+import { API_CORS_HEADERS, disposition } from '../../../lib/server/platform/http.ts';
 import { env, services } from '../../../lib/server/platform/services.ts';
 import { KeyError } from '../../../lib/server/cosmo/keys.ts';
 import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
@@ -25,7 +25,6 @@ import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
 import { courseOverview } from '../../../lib/server/notes/overview.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
 import { getNotesIndex, waitUntil } from '../../../lib/server/platform/platform.ts';
-import { disposition } from '../../../lib/server/rig/files.ts';
 
 export const trailingSlash = 'ignore';
 

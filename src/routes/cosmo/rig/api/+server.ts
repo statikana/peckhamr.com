@@ -5,7 +5,8 @@ import { services } from '../../../../lib/server/platform/services.ts';
 import { COSMO_KEY } from '../../../../lib/server/cosmo/tree.ts';
 import { isSnapshot, pathIn, versionName, versionsOf } from '../../../../lib/server/cosmo/versions.ts';
 import { copyToCosmo, type RigSource } from '../../../../lib/server/rig/copy.ts';
-import { bodyOf, disposition, fileHeaders, plain, requireRigAccess, rigGet, rigJson, RigOffline, setOutsideAccess } from '../../../../lib/server/rig/files.ts';
+import { disposition } from '../../../../lib/server/platform/http.ts';
+import { bodyOf, fileHeaders, plain, requireRigAccess, rigGet, rigJson, RigOffline, setOutsideAccess } from '../../../../lib/server/rig/files.ts';
 
 const JSON_OPS = new Set(['places', 'list', 'info']);
 const STREAM_OPS = new Set(['search', 'sizes']);

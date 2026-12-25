@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { servedType } from '../../cosmo/rig/fileTypes.ts';
 import { ownerSignInTime, resolveAuth } from '../auth/auth.ts';
 import { OWNER_NAME } from '../auth/owner.ts';
+import { disposition } from '../platform/http.ts';
 import { services } from '../platform/services.ts';
 import { note, STRANGER } from '../status/activity.ts';
 
@@ -134,11 +135,6 @@ export async function rigJson<T>(path: string, params: Array<[string, string]>):
 /** The answer as a web stream. Cancelling it (the visitor left) stops the work on the rig too. */
 export function bodyOf(res: IncomingMessage): ReadableStream {
 	return Readable.toWeb(res) as unknown as ReadableStream;
-}
-
-export function disposition(kind: 'inline' | 'attachment', name: string): string {
-	const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
-	return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
 }
 
 /**

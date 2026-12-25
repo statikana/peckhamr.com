@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { FileStore, keyAfterConversion } from './fileStore.ts';
+import { streamFile } from './streamFile.ts';
 
 function withStore(fn: (b: FileStore, dir: string) => Promise<void>) {
 	return async () => {
@@ -164,3 +165,10 @@ test('keys after the conversion', () => {
 	assert.equal(keyAfterConversion('_backups/last-run.json'), 'backups/last-run.json');
 	assert.equal(keyAfterConversion('studio-jobs/a/in'), 'studio-jobs/a/in');
 });
+
+test('a file with any name can be sent', withStore(async (b) => {
+	await b.put('a.pdf', 'pages');
+	const r = await streamFile(b, 'a.pdf', 'Lindow’s "intro" 日本.pdf', 'application/pdf', new Request('http://x/'), true);
+	assert.equal(r.status, 200);
+	assert.match(r.headers.get('content-disposition') ?? '', /^attachment; filename="Lindow_s _intro_ __.pdf"; filename\*=UTF-8''Lindow%E2%80%99s/);
+}));

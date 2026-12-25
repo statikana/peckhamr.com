@@ -1,4 +1,4 @@
-import { API_CORS_HEADERS, jsonResponse } from './http.ts';
+import { API_CORS_HEADERS, disposition, jsonResponse } from './http.ts';
 
 function parseRangeHeader(rangeHeader: string | null, totalSize: number): { offset: number; length: number; end: number } | null {
 	if (!rangeHeader || totalSize <= 0) return null;
@@ -42,11 +42,9 @@ export async function streamFile(
 		return jsonResponse({ ok: false, error: 'File object missing in storage' }, 404);
 	}
 
-	const disp = asAttachment ? 'attachment' : 'inline';
-	const encoded = encodeURIComponent(filename);
 	const headers = new Headers({
 		'Content-Type': mimeType || 'application/octet-stream',
-		'Content-Disposition': `${disp}; filename="${filename.replace(/"/g, '')}"; filename*=UTF-8''${encoded}`,
+		'Content-Disposition': disposition(asAttachment ? 'attachment' : 'inline', filename),
 		'Accept-Ranges': 'bytes',
 		'Cache-Control': 'private, max-age=300',
 		ETag: `"${obj.etag}"`,
