@@ -40,7 +40,7 @@ export interface RigAccess {
  * has the switch on (it can be turned on only over Tailscale and turns itself off after 12 hours),
  * and only for a session that signed in with Google or GitHub in the last 12 hours.
  *
- * API tokens never count, though they act as the owner elsewhere: the TeX runner has one.
+ * API tokens never count, though a full one acts as the owner elsewhere: they lie in files and shortcuts.
  */
 export async function rigAccess(request: Request, now = Date.now()): Promise<RigAccess> {
 	const via = viaOf(request);
