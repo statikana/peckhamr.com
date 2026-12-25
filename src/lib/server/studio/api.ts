@@ -349,11 +349,14 @@ export async function saveJobResult(
 	return { savedFileId: fileId, error: '' };
 }
 
-/** Words read out of a file that's in Cosmo make it searchable. */
+/**
+ * Words read out of a file that's in Cosmo make it searchable: a transcription, OCR, or the transcript
+ * a lecture's notes were made from (so the recording isn't transcribed a second time for search).
+ */
 export async function keepText(db: Database, jobId: string, now: number): Promise<void> {
 	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
 	const fileId = job && (JSON.parse(job.options_json || '{}') as { cosmo_file?: string }).cosmo_file;
-	if (!fileId || (job.op !== 'transcribe' && job.op !== 'ocr')) return;
+	if (!fileId || !['transcribe', 'ocr', 'lecture_notes'].includes(job.op)) return;
 	const text = String(summaryOf(job).transcript || '').slice(0, 400_000);
 	await db
 		.prepare(

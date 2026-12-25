@@ -110,14 +110,15 @@ export async function addPhoto(
 export async function queueLecture(
 	dbs: { site: Database; notes: Database },
 	bucket: FileStore,
-	input: { ownerId: string; name: string; mime: string; from: JobInput; course: string; date: string; runnerSecret: string },
+	/** cosmoFileId: the recording in Cosmo, which then gets the transcript as its search text (keepText). */
+	input: { ownerId: string; name: string; mime: string; from: JobInput; course: string; date: string; runnerSecret: string; cosmoFileId?: string },
 	now: number
 ): Promise<string> {
 	const { courses } = await noteCourses(dbs.notes);
 	if (!courses[input.course]) throw new KeyError('Pick one of your courses', 400);
 	if (input.date && !isDay(input.date)) throw new KeyError('The date has to look like 2026-12-24', 400);
 	const options = { course: input.course, course_name: courses[input.course], course_code: getCourseMeta(input.course).code, date: input.date };
-	return queueJob(dbs.site, bucket, { ownerId: input.ownerId, key: null, op: 'lecture_notes', name: input.name, mime: input.mime, options, saveFolderId: null, runnerSecret: input.runnerSecret }, input.from, now);
+	return queueJob(dbs.site, bucket, { ownerId: input.ownerId, key: null, op: 'lecture_notes', name: input.name, mime: input.mime, options, saveFolderId: null, runnerSecret: input.runnerSecret, cosmoFileId: input.cosmoFileId }, input.from, now);
 }
 
 const isDay = (s: string) => /^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s);

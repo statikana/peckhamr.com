@@ -162,7 +162,7 @@ export const POST: RequestHandler = async ({ request }) => {
 			const f = await site.prepare('SELECT name, mime_type, r2_key FROM drive_files WHERE id = ? AND owner_id = ? AND trashed_at = 0').bind(s('file'), ownerId).first<{ name: string; mime_type: string; r2_key: string }>();
 			if (!tree || !f?.r2_key.startsWith(COSMO_KEY)) throw new KeyError('That recording isn’t in Cosmo', 404);
 			const from = { path: tree.abs(f.r2_key.slice(COSMO_KEY.length)) };
-			return jsonResponse({ ok: true, id: await queueLecture({ site, notes }, bucket, { ownerId, name: f.name, mime: f.mime_type, from, course: s('course'), date: s('date'), runnerSecret }, now) });
+			return jsonResponse({ ok: true, id: await queueLecture({ site, notes }, bucket, { ownerId, name: f.name, mime: f.mime_type, from, course: s('course'), date: s('date'), runnerSecret, cosmoFileId: s('file') }, now) });
 		}
 		return jsonResponse({ ok: false, error: 'Unknown action. Notes are edited in Obsidian' }, 400);
 	} catch (err) {

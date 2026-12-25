@@ -107,6 +107,19 @@ test('a lecture becomes a note in its course', async (t) => {
 	assert.deepEqual(sent, [{ kind: 'lecture', course: 'quantum', date: '2026-11-09', title: 'Noise' }]);
 });
 
+test('a lecture made from a recording in Cosmo leaves its transcript as the file\'s search text', async (t) => {
+	const { dbs, bucket, place } = setup(t);
+	await addNote(dbs.notes, 'quantum/topics/A.md');
+	await dbs.site.prepare("INSERT INTO drive_files (id, owner_id, name, mime_type, r2_key, created_at, updated_at) VALUES ('fil_rec', 'me', 'l.mp4', 'video/mp4', 'cosmo:Lectures/l.mp4', 1, 1)").run();
+	const id = await queueLecture(dbs, bucket, { ownerId: 'me', name: 'l.mp4', mime: 'video/mp4', from: new ArrayBuffer(3), course: 'quantum', date: '2026-11-09', runnerSecret: 's', cosmoFileId: 'fil_rec' }, NOW);
+	await claimJob(dbs.site, 'rig', ['lecture_notes'], NOW);
+	await storeOutput(dbs.site, bucket, id, 'rig', new ArrayBuffer(8), 8, 'application/zip');
+	await completeJob(dbs.site, bucket, id, 'rig', { name: 'l.zip', mime: 'application/zip' }, { note: { title: 'Noise' }, transcript: 'today we squeeze light' }, NOW);
+	await noteJobDone(dbs, bucket, id, NOW, place);
+	const text = await dbs.site.prepare("SELECT source, text FROM drive_file_text WHERE file_id = 'fil_rec'").first<{ source: string; text: string }>();
+	assert.deepEqual({ ...text }, { source: 'transcript', text: 'today we squeeze light' });
+});
+
 test('the day of a page: written if believable, else the camera, else nobody knows', () => {
 	const day = (date: string, taken: string) => pageDay({ date, taken }, NOW);
 	assert.equal(day('2026-12-18', '2026-12-20'), '2026-12-18');
