@@ -51,11 +51,11 @@ test('every page is read once, in the background, and then the file is found by 
 	const queue = (free = true) => queueReadings(dbs, bucket, tree, { ownerId: 'me', runnerSecret: 's' }, NOW, async () => free);
 	const find = async (word: string) => (await dbs.index.prepare('SELECT p.source, p.place FROM passage_words w JOIN passages p ON p.id = w.rowid WHERE passage_words MATCH ?').bind(word).all<{ source: string; place: string }>()).results.map((r) => `${r.source} ${r.place}`);
 	/** The rig's turn: reads whatever is next. */
-	const work = async (say: (page: number) => string) => {
+	const work = async (say: (page: number, name: string) => string) => {
 		const job = await claimJob(dbs.site, 'rig', ['read_pages'], NOW);
 		if (!job) return null;
 		const { first, last } = JSON.parse(String((job.ticket.options as { studio: string }).studio)) as { first: number; last: number };
-		const out = new TextEncoder().encode(JSON.stringify(Array.from({ length: last - first + 1 }, (_, i) => [first + i, say(first + i)])));
+		const out = new TextEncoder().encode(JSON.stringify(Array.from({ length: last - first + 1 }, (_, i) => [first + i, say(first + i, job.job.filename)])));
 		await storeOutput(dbs.site, bucket, job.job.id, 'rig', out.buffer as ArrayBuffer, out.byteLength, 'application/json');
 		await completeJob(dbs.site, bucket, job.job.id, 'rig', { name: 'p.json', mime: 'application/json' }, { pages: last - first + 1 }, NOW);
 		await keepPages(dbs, bucket, job.job.id);
@@ -71,11 +71,14 @@ test('every page is read once, in the background, and then the file is found by 
 	assert.equal(await queue(false), 0, 'a game has the GPU');
 	assert.equal(await queue(), 3, 'the deck in two parts, and the picture');
 	assert.equal(await queue(), 0);
-	assert.ok(await work((n) => `$\\oint E\\,dl$ page ${n}`));
-	await sync();
+	const say = (n: number, name: string) => (name === 'board.jpg' ? 'Capacitor circuit on the board' : n === 22 ? 'Handwritten: Lenz opposes the change' : `$\\oint E\\,dl$ page ${n}`);
+	assert.equal(await work(say), 'board.jpg 1-1', 'what search knows least about comes first');
+	assert.equal(await work(say), 'deck.pdf 1-20');
+	assert.equal((await sync()).indexed, 1);
 	assert.equal((await find('oint')).length, 0, 'not before all of it is read');
-	while (await work((n) => (n === 22 ? 'Handwritten: Lenz opposes the change' : n === 1 ? 'Capacitor circuit on the board' : `$\\oint E\\,dl$ page ${n}`)));
-	assert.deepEqual(await sync(), { indexed: 2, removed: 0, failed: 0, left: 0 });
+	assert.equal(await work(say), 'deck.pdf 21-23');
+	assert.equal(await work(say), null);
+	assert.deepEqual(await sync(), { indexed: 1, removed: 0, failed: 0, left: 0 });
 	assert.deepEqual(await find('lenz'), ['file:f1 p. 22'], 'handwriting on a page without text');
 	assert.deepEqual(await find('capacitor'), ['file:f2 '], 'a picture is found by what is on it');
 	assert.equal((await find('oint')).length, 22);

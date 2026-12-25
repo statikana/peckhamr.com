@@ -4,7 +4,7 @@
  * PDFs, and its pictures (`read_pages` in ~/statikana/rig-runner, about 2.5 s a page). documents.ts
  * puts a file into the index again once all of it has been read.
  *
- * It happens in the background: a few jobs at a time, behind everything else, and none while a game or
+ * It happens in the background: some minutes' worth at a time, behind everything else, and none while a game or
  * a reservation has the GPU, or someone is using the chat or the coding agent.
  */
 import { COSMO_KEY, type CosmoTree } from '../cosmo/tree.ts';
@@ -14,7 +14,8 @@ import { queueJob } from '../studio/api.ts';
 import { fileKind, MAX_FILE_BYTES } from './extract.ts';
 
 export const PAGES_PER_JOB = 20;
-const AT_ONCE = 3;
+/** Pages in line at a time: some minutes of work, because this is asked once a minute. */
+const IN_LINE = 150;
 const DAY = 86_400_000;
 
 /** A file as it is now: when this changes, its pages are read again. */
@@ -56,18 +57,22 @@ export async function queueReadings(
 ): Promise<number> {
 	// One that failed gets another try the next day.
 	const jobs = (await dbs.site.prepare("SELECT options_json, status FROM studio_jobs WHERE op = 'read_pages' AND (status IN ('queued', 'running') OR (status = 'error' AND updated_at > ?))").bind(now - DAY).all<{ options_json: string; status: string }>()).results;
-	let room = AT_ONCE - jobs.filter((j) => j.status !== 'error').length;
-	if (room <= 0) return 0;
+	const parts = jobs.map((j) => ({ ...(JSON.parse(j.options_json) as { cosmo_file: string; stamp: string; first: number; last: number }), waiting: j.status !== 'error' }));
+	let room = IN_LINE - parts.reduce((s, p) => s + (p.waiting ? p.last - p.first + 1 : 0), 0);
+	if (room < PAGES_PER_JOB) return 0;
 	const partOf = (id: string, stamp: string, first: number) => `${id} ${stamp} ${first}`;
-	const taken = new Set(jobs.map((j) => JSON.parse(j.options_json) as { cosmo_file: string; stamp: string; first: number }).map((o) => partOf(o.cosmo_file, o.stamp, o.first)));
+	const taken = new Set(parts.map((p) => partOf(p.cosmo_file, p.stamp, p.first)));
 	const [files, counted, read] = await Promise.all([
 		dbs.site
 			.prepare("SELECT id, name, mime_type, size_bytes, updated_at, r2_key FROM drive_files WHERE trashed_at = 0 AND r2_key LIKE 'cosmo:%' ORDER BY updated_at DESC")
 			.all<{ id: string; name: string; mime_type: string; size_bytes: number; updated_at: number; r2_key: string }>(),
-		dbs.index.prepare('SELECT file_id, pages FROM indexed_files WHERE pages > 0').all<{ file_id: string; pages: number }>(),
+		dbs.index.prepare('SELECT file_id, pages, passages FROM indexed_files WHERE pages > 0').all<{ file_id: string; pages: number; passages: number }>(),
 		pagesRead(dbs.index)
 	]);
 	const pagesOf = new Map(counted.results.map((r) => [r.file_id, r.pages]));
+	// Where search knows least comes first: pictures, scans, slides with little text.
+	const known = new Map(counted.results.map((r) => [r.file_id, r.passages / r.pages]));
+	files.results.sort((a, b) => (known.get(a.id) ?? 0) - (known.get(b.id) ?? 0));
 
 	let queued = 0;
 	for (const f of files.results) {
@@ -82,7 +87,8 @@ export async function queueReadings(
 			const options = { first, last: Math.min(pages, first + PAGES_PER_JOB - 1), stamp };
 			await queueJob(dbs.site, bucket, { ownerId: input.ownerId, key: null, op: 'read_pages', name: f.name, mime: f.mime_type, options, saveFolderId: null, runnerSecret: input.runnerSecret, cosmoFileId: f.id, batch: true }, { path: tree.abs(f.r2_key.slice(COSMO_KEY.length)) }, now);
 			queued++;
-			if (!--room) return queued;
+			room -= options.last - first + 1;
+			if (room <= 0) return queued;
 		}
 	}
 	return queued;
