@@ -147,11 +147,14 @@ test('old Studio jobs and their files are purged after a week', async () => {
 	const { db, bucket, has } = await setup();
 	const opts = buildJobOptions('convert', 'audio/mpeg', 'a.mp3', 'wav', {});
 	const old = await queueJob(db, bucket, { ownerId: 'owner', key: null, op: 'convert', name: 'a.mp3', mime: 'audio/mpeg', options: opts, saveFolderId: null, runnerSecret: 's' }, new ArrayBuffer(1), NOW);
+	const waiting = await queueJob(db, bucket, { ownerId: 'owner', key: null, op: 'convert', name: 'c.mp3', mime: 'audio/mpeg', options: opts, saveFolderId: null, runnerSecret: 's' }, new ArrayBuffer(1), NOW);
 	const fresh = await queueJob(db, bucket, { ownerId: 'owner', key: null, op: 'convert', name: 'b.mp3', mime: 'audio/mpeg', options: opts, saveFolderId: null, runnerSecret: 's' }, new ArrayBuffer(1), NOW + 8 * 86400_000);
+	await db.prepare("UPDATE studio_jobs SET status = 'converted' WHERE id = ?").bind(old).run();
 	assert.equal(await purgeOldJobs(db, bucket, NOW + 8 * 86400_000), 1);
 	assert.ok(!(await has(`studio-jobs/${old}/in`)));
 	assert.ok(await has(`studio-jobs/${fresh}/in`));
-	assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM studio_jobs').first<{ n: number }>())?.n, 1);
+	assert.ok(await has(`studio-jobs/${waiting}/in`), 'a job still waiting its turn is kept, however old');
+	assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM studio_jobs').first<{ n: number }>())?.n, 2);
 });
 
 test('a file from Cosmo is copied for the job, so cleaning up never touches the original', async () => {
@@ -165,6 +168,7 @@ test('a file from Cosmo is copied for the job, so cleaning up never touches the 
 	assert.ok(await verifyTicket(t, 's'));
 	assert.deepEqual([t.input.bytes, t.input.sha256, t.limits.gpu], [5, createHash('sha256').update('sound').digest('hex'), true]);
 	assert.equal(JSON.parse(t.options.studio).speed, 1.25, 'settings with fractions survive the ticket');
+	await db.prepare("UPDATE studio_jobs SET status = 'converted' WHERE id = ?").bind(id).run();
 	await purgeOldJobs(db, bucket, NOW + 8 * 86400_000);
 	assert.ok(!(await has(row!.input_r2_key)) && existsSync(original));
 });

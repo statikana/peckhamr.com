@@ -30,10 +30,11 @@
 	import { loadEntries, loadPlaces } from '../../lib/cosmo/rig/rigApi';
 	import AskNotes from '../../lib/notes/AskNotes.svelte';
 	import LectureDialog from '../../lib/notes/LectureDialog.svelte';
+	import LectureBatchDialog from '../../lib/notes/LectureBatchDialog.svelte';
 	import NotePages from '../../lib/notes/NotePages.svelte';
 	import NotesView from '../../lib/notes/NotesView.svelte';
 	import { convertedName, mediaKindOf } from '../../lib/studio/convertFile';
-	import type { NoteHref } from '../../lib/notes/client';
+	import { api as notesApi, type NoteHref } from '../../lib/notes/client';
 	import '../../lib/cosmo/view.css';
 	import type { PageData } from './$types';
 
@@ -251,6 +252,7 @@
 	let keyDialog = $state.raw<{ target: KeyTarget; preset: Preset; pickFolder: boolean; editing: KeyRow | null } | null>(null);
 	let converting = $state.raw<DriveFile | null>(null);
 	let lecture = $state.raw<DriveFile | null>(null);
+	let lectureBatch = $state.raw<{ id: string; name: string } | null>(null);
 	const dialogOpen = $derived(!!(menu || addMenu || ask || keyDialog || converting || lecture || accounts));
 
 	const nameOf = (id: string) => byId.get(id)?.name ?? allFolders.find((f) => f.id === id)?.name ?? '';
@@ -416,6 +418,17 @@
 
 	const JOB_WORDS = { ocr: 'Reading', transcribe: 'Transcribing', convert: 'Converting', lecture: 'Making notes from' } as const;
 	/** Lecture notes take an hour or so; the job is remembered, so the page can be closed meanwhile. */
+	/** Transcripts for every recording in a folder, for search and Ask. */
+	async function transcribeAll(folder: { id: string; name: string }) {
+		menu = null;
+		try {
+			const d = await notesApi<{ queuing: string[]; skipped: Array<{ name: string; why: string }> }>({}, { action: 'recording_batch', folder: folder.id, op: 'transcribe' });
+			toast(d.queuing.length ? `${d.queuing.length} recording${d.queuing.length === 1 ? '' : 's'} in ${folder.name} in line to be transcribed, after everything else on the rig.` : `Every recording in ${folder.name} has a transcript, or one on the way.`, 'ok');
+		} catch (err) {
+			toast((err as Error).message, 'err');
+		}
+	}
+
 	async function makingNotes(id: string, name: string) {
 		if (!jobs.online) toast('The rig isn’t taking jobs right now. This one waits until it does.', 'info');
 		try {
@@ -785,6 +798,10 @@
 			{#if one}
 				<button type="button" role="menuitem" onclick={() => share(one.id)}>Share</button>
 				{#if !file}<button type="button" role="menuitem" onclick={() => share(one.id, 'upload')}>Link for others to upload here</button>{/if}
+				{#if !file}
+					<button type="button" role="menuitem" onclick={() => ((lectureBatch = { id: one.id, name: one.name }), (menu = null))}>Make lecture notes for every recording</button>
+					<button type="button" role="menuitem" onclick={() => transcribeAll({ id: one.id, name: one.name })}>Transcribe every recording</button>
+				{/if}
 				{#if file && canConvert(file)}<button type="button" role="menuitem" onclick={() => (converting = file)}>Convert</button>{/if}
 				{#if file && canStudio(file)}<a role="menuitem" href={studioUrl(file)}>Edit in Studio</a>{/if}
 				{#if file && rigOpFor(file)}
@@ -824,6 +841,9 @@
 	</Dialog>
 {/if}
 
+{#if lectureBatch}
+	<LectureBatchDialog folder={lectureBatch} path={pathOf(lectureBatch.id)} ondone={(m) => ((lectureBatch = null), toast(m, 'ok'))} onclose={() => (lectureBatch = null)} />
+{/if}
 {#if lecture}
 	{@const f = lecture}
 	<LectureDialog file={f} folder={pathOf(f.folder_id)} onqueued={(id) => makingNotes(id, f.name)} onclose={() => (lecture = null)} />

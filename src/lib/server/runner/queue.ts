@@ -12,7 +12,8 @@
  * 'running' past its time limit plus a grace period goes back to the queue, up to MAX_ATTEMPTS.
  * Studio's jobs report progress every few seconds, so for them a few silent minutes are enough.
  */
-import { RUNNER_TYPES, type Ticket } from './ticket.ts';
+import { RUNNER_TYPES, signTicket, TICKET_TTL_MS, type Ticket } from './ticket.ts';
+import { env } from '../platform/services.ts';
 import { keepText, saveJobResult, type JobRow } from '../studio/api.ts';
 
 export const MAX_ATTEMPTS = 3;
@@ -102,6 +103,19 @@ export async function cancelJob(db: Database, id: string, now: number): Promise<
 	return !!res.meta.changes;
 }
 
+/**
+ * A ticket about to run out is signed again as the job is claimed: a job that waited its turn
+ * behind a long batch is still one the site asked for. Same job, same limits, new dates.
+ */
+async function freshTicket(db: Database, id: string, ticket: Ticket, now: number): Promise<Ticket> {
+	const secret = env('RIG_RUNNER_SECRET');
+	if (!secret || ticket.expires_at - now > 3600_000) return ticket;
+	const { sig: _old, ...payload } = ticket;
+	const fresh = await signTicket({ ...payload, issued_at: now, expires_at: now + TICKET_TTL_MS }, secret);
+	await db.prepare('UPDATE studio_jobs SET ticket = ? WHERE id = ?').bind(JSON.stringify(fresh), id).run();
+	return fresh;
+}
+
 export async function claimJob(db: Database, runner: string, types: string[], now: number): Promise<Claimed | null> {
 	const known = types.filter((t) => t in RUNNER_TYPES);
 	if (!known.length) return null;
@@ -111,7 +125,7 @@ export async function claimJob(db: Database, runner: string, types: string[], no
 	const candidates = await db
 		.prepare(
 			`SELECT id FROM studio_jobs WHERE status = 'queued' AND ticket <> '' AND op IN (${placeholders})
-			 ORDER BY created_at ASC LIMIT 5`
+			 ORDER BY batch ASC, created_at ASC LIMIT 5`
 		)
 		.bind(...known)
 		.all<{ id: string }>();
@@ -126,7 +140,7 @@ export async function claimJob(db: Database, runner: string, types: string[], no
 		if (!won.meta.changes) continue; // another runner took it
 		const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(c.id).first<JobRow & { ticket: string }>();
 		if (!job) continue;
-		return { job: { id: job.id, op: job.op, filename: job.filename, mime_type: job.mime_type }, ticket: JSON.parse(job.ticket) as Ticket };
+		return { job: { id: job.id, op: job.op, filename: job.filename, mime_type: job.mime_type }, ticket: await freshTicket(db, job.id, JSON.parse(job.ticket) as Ticket, now) };
 	}
 	return null;
 }

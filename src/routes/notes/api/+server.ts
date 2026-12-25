@@ -19,8 +19,9 @@ import { KeyError } from '../../../lib/server/cosmo/keys.ts';
 import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/notes/jobs.ts';
 import { askNotes } from '../../../lib/server/notes/ask.ts';
+import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
-import { getNotesIndex } from '../../../lib/server/platform/platform.ts';
+import { getNotesIndex, waitUntil } from '../../../lib/server/platform/platform.ts';
 import { disposition } from '../../../lib/server/rig/files.ts';
 
 export const trailingSlash = 'ignore';
@@ -117,6 +118,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
  *   {action:'delete_upload', id}
  *   {action:'lecture', file, course, date}   notes from a recording in Cosmo; answers with a job id
  *   {action:'ask', question, course, before} an answer from the notes, streamed (notes/ask.ts)
+ *   {action:'recording_batch', folder, op: lecture_notes|transcribe, course} every recording in a Cosmo folder, queued in the background (notes/batch.ts)
  */
 export const POST: RequestHandler = async ({ request }) => {
 	const guard = await requireOwner(request);
@@ -156,6 +158,23 @@ export const POST: RequestHandler = async ({ request }) => {
 			return new Response(askNotes(notes, { question: s('question').slice(0, 2000), course: s('course'), before }, request.signal), {
 				headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' }
 			});
+		}
+		if (body.action === 'recording_batch') {
+			const tree = services().cosmo;
+			if (!tree) throw new KeyError('Cosmo isn’t available', 503);
+			const op = s('op') === 'transcribe' ? 'transcribe' : 'lecture_notes';
+			const job = { ownerId, folderId: s('folder'), op, course: s('course'), runnerSecret } as const;
+			// Answer with the plan at once; queueing copies and hashes every recording, which takes minutes.
+			const plan = await queueRecordingBatch({ site, notes }, bucket, tree, job, now, true);
+			if (plan.queued.length) {
+				waitUntil(
+					queueRecordingBatch({ site, notes }, bucket, tree, job, now).then(
+						(r) => console.log(`[notes] batch ${op}: ${r.queued.length} queued, ${r.skipped.length} skipped`),
+						(err) => console.error('[notes] batch failed:', err)
+					)
+				);
+			}
+			return jsonResponse({ ok: true, queuing: plan.queued.map((q) => q.name), skipped: plan.skipped });
 		}
 		if (body.action === 'lecture') {
 			const tree = services().cosmo;

@@ -145,6 +145,8 @@ export interface QueueInput {
 	cosmoFileId?: string;
 	/** Signs the job for the rig runner. */
 	runnerSecret?: string;
+	/** Part of a batch: waits behind every job that isn't (claimJob). */
+	batch?: boolean;
 }
 
 /** Decides where a result may be saved. Throws when saving was asked for but isn't allowed. */
@@ -197,10 +199,10 @@ export async function queueJob(db: Database, bucket: FileStore, input: QueueInpu
 	await db
 		.prepare(
 			`INSERT INTO studio_jobs
-			 (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id, key_token, op, save_folder_id, ticket)
-			 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`
+			 (id, filename, mime_type, options_json, input_r2_key, status, created_at, updated_at, owner_id, key_token, op, save_folder_id, ticket, batch)
+			 VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`
 		)
-		.bind(id, input.name, input.mime, JSON.stringify({ ...input.options, ...(input.cosmoFileId ? { cosmo_file: input.cosmoFileId } : {}) }), r2Key, now, now, input.ownerId, input.key?.token || '', input.op, input.saveFolderId, ticket)
+		.bind(id, input.name, input.mime, JSON.stringify({ ...input.options, ...(input.cosmoFileId ? { cosmo_file: input.cosmoFileId } : {}) }), r2Key, now, now, input.ownerId, input.key?.token || '', input.op, input.saveFolderId, ticket, input.batch ? 1 : 0)
 		.run();
 	return id;
 }
@@ -371,7 +373,8 @@ export async function keepText(db: Database, jobId: string, now: number): Promis
 /** Nightly: delete Studio job files and rows older than JOB_RETENTION_MS. */
 export async function purgeOldJobs(db: Database, bucket: { delete(keys: string | string[]): Promise<void> }, now: number): Promise<number> {
 	const old = await db
-		.prepare('SELECT id, input_r2_key, output_r2_key FROM studio_jobs WHERE created_at < ? LIMIT 500')
+		// Only finished ones: a job can wait longer than this behind a big batch.
+		.prepare("SELECT id, input_r2_key, output_r2_key FROM studio_jobs WHERE created_at < ? AND status NOT IN ('queued', 'running') LIMIT 500")
 		.bind(now - JOB_RETENTION_MS)
 		.all<{ id: string; input_r2_key: string; output_r2_key: string }>();
 	const rows = old.results || [];
