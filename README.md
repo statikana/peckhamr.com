@@ -63,7 +63,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | How good Ask's search is, on real questions (in Cosmo: `Homelab/ask-eval.json`) | `node scripts/search-eval.ts index.sqlite questions.json` with `OLLAMA_URL` at the rig |
 | Class notes: the view `/notes` and Cosmo share / their index of the vault / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/jobs.ts` |
 | Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/api/` |
-| Cosmo's folder, and keeping the database in step with it | `src/lib/server/cosmo/tree.ts` |
+| Cosmo's folder, and keeping the database in step with it / the same file twice | `src/lib/server/cosmo/tree.ts` / `duplicates.ts` |
 | Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/cosmo/ownerUploads.ts` / `src/lib/server/cosmo/keys.ts` |
 | SQLite wrapper and file store | `src/lib/server/platform/sqlite.ts`, `src/lib/server/platform/fileStore.ts` |
 | Sign-in (Google, GitHub) and sessions | `src/lib/server/auth/oauth.ts`, `src/lib/server/auth/auth.ts` |

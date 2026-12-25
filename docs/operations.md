@@ -155,7 +155,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 | Copy | When | Kept |
 |---|---|---|
 | SQL dump of `site.sqlite`, in `files/backups/<date>/` (`index.sqlite` rebuilds itself) | Nightly, 09:17 UTC | 30 days |
-| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop, and `/srv/cosmo` to `~/backups/cosmo` | Daily, when both are on. Skipped if the rig's hard disk isn't mounted. Big files (over 100 MB, then 10 MB) are left out if they'd leave the laptop under 15 GB free | Latest only |
+| All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop, and `/srv/cosmo` to `~/backups/cosmo` | Daily, when both are on. Skipped if the rig's hard disk isn't mounted. Without `files/studio-jobs/` (work in progress, kept a week). Big files (over 100 MB, then 10 MB) are left out if they'd leave the laptop under 15 GB free | Latest only |
 
 The nightly run ([`maintenance.ts`](../src/lib/server/platform/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.
 

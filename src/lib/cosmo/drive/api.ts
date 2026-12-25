@@ -27,6 +27,12 @@ export interface DriveFile {
 	match_snippet?: string;
 	text_source?: string;
 }
+/** The same file somewhere else in Cosmo (server/cosmo/duplicates.ts). */
+export interface Twin {
+	id: string;
+	name: string;
+	folder_id: string;
+}
 export interface SharedClipboard {
 	text: string;
 	updated_at: number;

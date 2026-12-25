@@ -1,8 +1,10 @@
 /** What Cosmo shows: a folder, Recent, Starred, the trash, or a search. */
 import { readClipboard } from '../clipboard.ts';
+import { findDuplicates, twinsOf } from '../duplicates.ts';
 import { viewKeysByTarget } from '../keys.ts';
 import { cosmoRoom } from '../room.ts';
 import { folderContents } from '../folderContents.ts';
+import { services } from '../../platform/services.ts';
 import { ok, type Call } from './call.ts';
 
 type Row = Record<string, unknown>;
@@ -75,7 +77,7 @@ export async function list(call: Call): Promise<Response> {
 	const { folders, files } = q ? await search(call, q, order) : await view(call, name, folderId, order);
 	const inFolder = !q && folderId && !['recent', 'starred', 'trash'].includes(name);
 
-	const [crumbs, allFolders, shares, used, trashed, clipboard, contents, room] = await Promise.all([
+	const [crumbs, allFolders, shares, used, trashed, clipboard, contents, room, same] = await Promise.all([
 		inFolder ? breadcrumbs(db, ownerId, folderId) : [],
 		db.prepare('SELECT id, parent_id, name, color FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 ORDER BY LOWER(name) ASC').bind(ownerId).all<Row>(),
 		viewKeysByTarget(db, ownerId, now),
@@ -84,7 +86,8 @@ export async function list(call: Call): Promise<Response> {
 		readClipboard(db),
 		// What each folder holds (direct children; subfolders count as items). Not for the trash view.
 		name === 'trash' ? new Map() : folderContents(db, ownerId, folders.map((f) => String(f.id))),
-		cosmoRoom(store)
+		cosmoRoom(store),
+		name === 'trash' ? [] : findDuplicates(db, services().index)
 	]);
 
 	return ok({
@@ -96,6 +99,8 @@ export async function list(call: Call): Promise<Response> {
 		folder_share_token: folderId ? shares.get(`folder:${folderId}`) || '' : '',
 		folders: folders.map((f) => ({ ...f, share_token: shares.get(`folder:${f.id}`) || '', contents: contents.get(String(f.id)) || null })),
 		files: files.map((f) => ({ ...f, share_token: shares.get(`file:${f.id}`) || '' })),
+		/** Files shown here that are somewhere else too: id -> where. */
+		same: twinsOf(same, files.map((f) => String(f.id))),
 		all_folders: allFolders.results,
 		storage: {
 			used_bytes: Number(used?.bytes || 0),

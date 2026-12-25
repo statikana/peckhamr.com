@@ -29,6 +29,7 @@ import { playerOf } from '../../src/lib/server/auth/players.ts';
 import { cosmoRoot, dataDir, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
 import { services } from '../../src/lib/server/platform/services.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
+import { syncHashes } from '../../src/lib/server/cosmo/duplicates.ts';
 import { syncDocuments } from '../../src/lib/server/search/documents.ts';
 import { embedPending } from '../../src/lib/server/search/vectors.ts';
 import { noteVersion } from '../../src/lib/server/status/activity.ts';
@@ -61,6 +62,7 @@ const syncDocs = async () => {
 		if (r.indexed || r.removed || r.failed) log(`documents: ${r.indexed} read, ${r.removed} gone, ${r.failed} unreadable${r.left ? `, ${r.left} to go` : ''}`);
 		const v = await embedPending(services().index);
 		if (v.made) log(`vectors: ${v.made} made${v.left ? `, ${v.left} to go` : ''}`);
+		await syncHashes(services().site, services().index, getTree());
 	} catch (err) {
 		console.error('[peckhamr] document index failed:', err);
 	} finally {

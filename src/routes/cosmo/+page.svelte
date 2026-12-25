@@ -7,6 +7,7 @@
 	import AccountDevicesModal from '../../lib/cosmo/AccountDevicesModal.svelte';
 	import ConvertModal from '../../lib/cosmo/ConvertModal.svelte';
 	import Dialog from '../../lib/cosmo/Dialog.svelte';
+	import DuplicatesDialog from '../../lib/cosmo/DuplicatesDialog.svelte';
 	import DriveAuthGate from '../../lib/cosmo/DriveAuthGate.svelte';
 	import FileList, { type Item } from '../../lib/cosmo/FileList.svelte';
 	import LinkList from '../../lib/cosmo/LinkList.svelte';
@@ -14,7 +15,7 @@
 	import Menu from '../../lib/cosmo/Menu.svelte';
 	import FolderTree from '../../lib/cosmo/drive/FolderTree.svelte';
 	import SideCards from '../../lib/cosmo/drive/SideCards.svelte';
-	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type SharedClipboard, type DriveFile, type DriveFolder, type Storage } from '../../lib/cosmo/drive/api';
+	import { driveAction, fileUrl, folderPaths, highlightParts, pastedFile, type SharedClipboard, type DriveFile, type DriveFolder, type Storage, type Twin } from '../../lib/cosmo/drive/api';
 	import { RigJobs, rigOpFor, type RigOp } from '../../lib/cosmo/drive/rigJobs.svelte';
 	import { uploads, type Batch } from '../../lib/cosmo/drive/uploads.svelte';
 	import { TextIndex, toIndexItem } from '../../lib/cosmo/drive/textIndex.svelte';
@@ -161,6 +162,7 @@
 			allFolders = d.all_folders ?? [];
 			crumbs = d.breadcrumbs ?? [];
 			folderShared = !!d.folder_share_token;
+			twins = d.same ?? {};
 			if (d.storage) storage = d.storage;
 			if (d.clipboard) clipboard = d.clipboard;
 			// Changed, moved or gone since it was opened.
@@ -257,7 +259,11 @@
 	let converting = $state.raw<DriveFile | null>(null);
 	let lecture = $state.raw<DriveFile | null>(null);
 	let lectureBatch = $state.raw<{ id: string; name: string } | null>(null);
-	const dialogOpen = $derived(!!(menu || addMenu || ask || keyDialog || converting || lecture || accounts));
+	/** Files here that are somewhere else in Cosmo too, and where. */
+	let twins = $state.raw<Record<string, Twin[]>>({});
+	const copies = $derived(files.filter((f) => twins[f.id]));
+	let sorting = $state(false);
+	const dialogOpen = $derived(!!(menu || addMenu || ask || keyDialog || converting || lecture || accounts || sorting));
 
 	const nameOf = (id: string) => byId.get(id)?.name ?? allFolders.find((f) => f.id === id)?.name ?? '';
 	const what = (ids: string[]) => (ids.length === 1 ? `"${nameOf(ids[0])}"` : `${ids.length} items`);
@@ -741,6 +747,7 @@
 								<button type="button" class="cv-btn" onclick={() => picked.clear()}>Clear</button>
 							{:else}
 								<span>{place.at === 'shared' ? count(keys.length, 'link') : summary}</span>
+								{#if copies.length && place.at !== 'shared'}<button type="button" class="cv-aside" onclick={() => (sorting = true)}>{copies.length === 1 ? '1 is a copy' : `${copies.length} are copies`}</button>{/if}
 							{/if}
 						</div>
 					</main>
@@ -854,6 +861,16 @@
 	<LectureDialog file={f} folder={pathOf(f.folder_id)} onqueued={(id) => makingNotes(id, f.name)} onclose={() => (lecture = null)} />
 {/if}
 <AccountDevicesModal open={!!accounts} initialTab={accounts || 'pair'} initialPairCode={pairCode} onClose={() => (accounts = '')} onSignedOut={signedIn} />
+{#if sorting}
+	<DuplicatesDialog
+		{copies}
+		{twins}
+		where={(id) => pathOf(id) || 'My Drive'}
+		ontrash={(id) => trash([id])}
+		onkeep={(id) => each([id], () => ({ action: 'keep_copies', id }), 'Kept')}
+		onclose={() => (sorting = false)}
+	/>
+{/if}
 {#if keyDialog}
 	<KeyModal
 		folders={allFolders}

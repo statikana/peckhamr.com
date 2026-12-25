@@ -2,7 +2,9 @@
 import { OWNER_NAME } from '../../auth/owner.ts';
 import { randomHex } from '../../platform/crypto.ts';
 import { note } from '../../status/activity.ts';
+import { keepDuplicates } from '../duplicates.ts';
 import { deleteKeysForTarget } from '../keys.ts';
+import { services } from '../../platform/services.ts';
 import { cleanName, isFolder, no, ok, type Action, type Call } from './call.ts';
 
 const newFolderId = (now: number) => `fld_${now.toString(36)}_${randomHex(4)}`;
@@ -97,6 +99,9 @@ async function deleteFiles({ db, files }: Call, rows: Array<{ id: string; r2_key
 }
 const forgetOrphanText = (db: Database, ownerId: string) =>
 	db.prepare('DELETE FROM drive_file_text WHERE owner_id = ? AND file_id NOT IN (SELECT id FROM drive_files WHERE owner_id = ?)').bind(ownerId, ownerId);
+
+/** Copies of this file are meant to be: don't suggest them again. */
+export const keepCopies: Action = async ({ db, now, body }) => ok({ kept: await keepDuplicates(db, services().index, String(body.id || ''), now) });
 
 export const deleteForever: Action = async (call) => {
 	const { db, ownerId, body } = call;

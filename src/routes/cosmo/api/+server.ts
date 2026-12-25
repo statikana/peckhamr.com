@@ -41,6 +41,7 @@ const TREE_ACTIONS = new Map<string, Action>(
 const POST_ACTIONS = new Map<string, Action>(
 	Object.entries({
 		star: organize.star,
+		keep_copies: organize.keepCopies,
 		set_file_text: files.setFileText,
 		upload_start: uploads.uploadStart,
 		upload_complete: uploads.uploadComplete,

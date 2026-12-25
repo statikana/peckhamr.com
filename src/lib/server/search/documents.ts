@@ -8,6 +8,7 @@
  * never holds up the site.
  */
 import { guessLecture } from '../../notes/lecture.ts';
+import { folderPaths } from '../cosmo/folderPaths.ts';
 import { COSMO_KEY, type CosmoTree } from '../cosmo/tree.ts';
 import { fileKind, filePassages, MAX_FILE_BYTES, READ_VERSION, type FileKind } from './extract.ts';
 import { deletePassages, fileSource, replacePassages } from './store.ts';
@@ -32,23 +33,6 @@ export interface DocumentSync {
 	failed: number;
 	/** Files still to read when the budget ran out. */
 	left: number;
-}
-
-/** Folder id -> "Lectures/EECS 498", from drive_folders. */
-async function folderPaths(db: Database): Promise<Map<string, string>> {
-	const rows = (await db.prepare('SELECT id, parent_id, name FROM drive_folders WHERE trashed_at = 0').all<{ id: string; parent_id: string; name: string }>()).results;
-	const byId = new Map(rows.map((r) => [r.id, r]));
-	const out = new Map<string, string>();
-	const pathOf = (id: string, depth = 0): string => {
-		if (!id || depth > 50) return '';
-		if (out.has(id)) return out.get(id)!;
-		const f = byId.get(id);
-		const p = f ? [pathOf(f.parent_id, depth + 1), f.name].filter(Boolean).join('/') : '';
-		out.set(id, p);
-		return p;
-	};
-	for (const r of rows) pathOf(r.id);
-	return out;
 }
 
 const stampOf = (f: FileRow) => `v${READ_VERSION}:${f.size_bytes}:${f.updated_at}:${f.text_at ?? 0}`;

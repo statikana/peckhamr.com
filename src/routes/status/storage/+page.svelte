@@ -89,6 +89,11 @@
 					{#if couldGo.length}
 						<ul class="list">{#each couldGo as l (l.path)}<li><b>{bytes(l.bytes)}</b><span><code>{l.path}</code><br /><span class="muted">{l.why}</span></span></li>{/each}</ul>
 					{:else}<p class="muted">Nothing left over.</p>{/if}
+					{#if data.twice.length}
+						<h3 class="twice">In Cosmo more than once</h3>
+						<ul class="list">{#each data.twice.slice(0, 12) as t (t.paths[0])}<li><b>{bytes(t.bytes)}</b><span>{#each t.paths as p, i (p)}{#if i}<br />{/if}<code>{p}</code>{/each}</span></li>{/each}</ul>
+						<p class="muted">Their folder in Cosmo says so too, and there you can drop one or keep them all.</p>
+					{/if}
 				</section>
 				<section class="card">
 					<h2>Biggest files</h2>
@@ -121,6 +126,7 @@
 	h3 { display: flex; justify-content: space-between; gap: 0.8rem; margin: 0; font-size: 0.9rem; letter-spacing: 0; text-transform: none; color: var(--mp-text); }
 	h3 span { font-weight: 400; white-space: nowrap; }
 	.tight { color: var(--mp-red, #d33); }
+	.twice { margin: 1.1rem 0 0.5rem; }
 	.whole { display: flex; gap: 3px; height: 2.4rem; margin-bottom: 1.2rem; }
 	.whole div { position: relative; flex-basis: 0; min-width: 2.4rem; border-radius: 8px; background: var(--mp-bg-subtle); overflow: hidden; }
 	.whole i { position: absolute; inset: 0 auto 0 0; background: var(--grad); opacity: 0.35; }
