@@ -1,9 +1,9 @@
 import type { RequestHandler } from './$types';
 import { Readable } from 'node:stream';
-import { OWNER_USER_ID } from '../../../../lib/server/auth.ts';
-import { services } from '../../../../lib/server/services.ts';
-import { copyToCosmo, type RigSource } from '../../../../lib/server/rigCopy.ts';
-import { bodyOf, disposition, fileHeaders, plain, requireRigAccess, rigGet, rigJson, RigOffline, setOutsideAccess } from '../../../../lib/server/rigFiles.ts';
+import { OWNER_USER_ID } from '../../../../lib/server/auth/auth.ts';
+import { services } from '../../../../lib/server/platform/services.ts';
+import { copyToCosmo, type RigSource } from '../../../../lib/server/rig/copy.ts';
+import { bodyOf, disposition, fileHeaders, plain, requireRigAccess, rigGet, rigJson, RigOffline, setOutsideAccess } from '../../../../lib/server/rig/files.ts';
 
 const JSON_OPS = new Set(['places', 'list', 'info']);
 const STREAM_OPS = new Set(['search', 'sizes']);

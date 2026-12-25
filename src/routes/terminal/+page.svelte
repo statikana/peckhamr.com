@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Terminal from '../../Terminal.svelte';
+	import Terminal from '../../lib/home/Terminal.svelte';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 </script>
 

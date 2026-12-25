@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { resolveAuth } from '../../../../lib/server/auth.ts';
-import { services } from '../../../../lib/server/services.ts';
+import { resolveAuth } from '../../../../lib/server/auth/auth.ts';
+import { services } from '../../../../lib/server/platform/services.ts';
 import {
 	createPlanSnapshot,
 	deleteUserCloudPlan,

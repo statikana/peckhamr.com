@@ -11,7 +11,7 @@ Personal site and app platform: SvelteKit 3, Svelte 5 and TypeScript, self-hoste
 
 ## Apps
 
-Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<app>`, logic in `src/lib/<app>`.
+Registered in [`src/lib/apps.ts`](src/lib/apps.ts). Routes are in `src/routes/<app>`, logic in `src/lib/<app>`, server code in `src/lib/server/<area>` (`platform`, `auth`, `cosmo`, `notes`, `runner`, `studio`, `status`, `rig`).
 
 | Path | What |
 |---|---|
@@ -54,19 +54,19 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | Piece | Where |
 |---|---|
 | The tool launcher on every page (add new apps to its `TOOLS`) | `src/lib/ToolLauncher.svelte`, icons in `src/lib/bloom/ToolIcon.svelte` |
-| Databases, file bucket, background tasks | `src/lib/server/platform.ts` |
-| How code reaches them (`services().drive`, `env('NAME')`), and how tests replace them | `src/lib/server/services.ts` |
-| Cookies and JSON answers / hashes and random ids | `src/lib/server/http.ts` / `src/lib/server/crypto.ts` |
+| Databases, file bucket, background tasks | `src/lib/server/platform/platform.ts` |
+| How code reaches them (`services().drive`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
+| Cookies and JSON answers / hashes and random ids | `src/lib/server/platform/http.ts` / `src/lib/server/platform/crypto.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
-| Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/node/notesIndex.ts` / `src/lib/server/notesAsk.ts` / `src/lib/server/noteJobs.ts` |
-| Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/` |
-| Cosmo's folder, and keeping the database in step with it | `src/lib/server/node/cosmoTree.ts` |
-| Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/ownerUploads.ts` / `src/lib/server/driveKeys.ts` |
-| SQLite wrapper and file store | `src/lib/server/sqlite.ts`, `src/lib/server/node/fileStore.ts` |
-| Sign-in (Google, GitHub) and sessions | `src/lib/server/oauth.ts`, `src/lib/server/auth.ts` |
+| Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/ask.ts` / `src/lib/server/notes/jobs.ts` |
+| Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/api/` |
+| Cosmo's folder, and keeping the database in step with it | `src/lib/server/cosmo/tree.ts` |
+| Big uploads in parts: browser / the owner's / through links | `src/lib/cosmo/sendParts.ts` / `src/lib/server/cosmo/ownerUploads.ts` / `src/lib/server/cosmo/keys.ts` |
+| SQLite wrapper and file store | `src/lib/server/platform/sqlite.ts`, `src/lib/server/platform/fileStore.ts` |
+| Sign-in (Google, GitHub) and sessions | `src/lib/server/auth/oauth.ts`, `src/lib/server/auth/auth.ts` |
 | Studio: the page / its state / converting in the browser / on the rig / each tab's controls | `src/routes/studio/+page.svelte` / `src/lib/studio/studio.svelte.ts` / `convertHere.ts` / `rigConvert.ts` / `PhotoPanel.svelte`, `VideoPanel.svelte`, `AudioPanel.svelte` |
-| Rig file browser: who may use it / what may be read | `src/lib/server/rigFiles.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |
-| Phone alerts about the rig / sending notifications | `src/lib/server/alerts.ts` / `src/lib/server/webPush.ts` |
+| Rig file browser: who may use it / what may be read | `src/lib/server/rig/files.ts` / `src/lib/server/node/rigFs.ts`, run by `server/files/main.ts` |
+| Phone alerts about the rig / sending notifications | `src/lib/server/status/alerts.ts` / `src/lib/server/platform/webPush.ts` |
 | Schemas: `auth`, `drive`, `notes` | `migrations/<database>/NNNN_name.sql` |
 
 Database columns called `r2_key` and the `_backups/d1` folder are named after Cloudflare storage, where this ran until 2026-12-23. They hold file store keys and nightly dumps.

@@ -1,4 +1,4 @@
-import { viaOf } from '../../../lib/server/rigFiles.ts';
+import { viaOf } from '../../../lib/server/rig/files.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import {
 	addEmailAlias,
@@ -20,11 +20,11 @@ import {
 	revokeApiToken,
 	revokeSessionByHash,
 	startDevicePair
-} from '../../../lib/server/auth.ts';
-import { timingSafeEqualStr } from '../../../lib/server/crypto.ts';
-import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, inferDeviceLabel, jsonResponse } from '../../../lib/server/http.ts';
-import { env, services } from '../../../lib/server/services.ts';
-import { handleOAuthCallback, handleOAuthLogin } from '../../../lib/server/oauth.ts';
+} from '../../../lib/server/auth/auth.ts';
+import { timingSafeEqualStr } from '../../../lib/server/platform/crypto.ts';
+import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, inferDeviceLabel, jsonResponse } from '../../../lib/server/platform/http.ts';
+import { env, services } from '../../../lib/server/platform/services.ts';
+import { handleOAuthCallback, handleOAuthLogin } from '../../../lib/server/auth/oauth.ts';
 
 export const trailingSlash = 'ignore';
 

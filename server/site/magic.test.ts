@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer, request, type IncomingMessage } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import test from 'node:test';
-import type { Player } from '../../src/lib/server/players.ts';
+import type { Player } from '../../src/lib/server/auth/players.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
 test('the site keeps sign-in, Magic gets the rest of /magic', () => {

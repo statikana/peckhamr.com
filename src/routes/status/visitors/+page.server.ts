@@ -5,7 +5,7 @@ import {
 	getDashboard,
 	RANGES,
 	type RangeKey
-} from '../../../lib/server/metrics.ts';
+} from '../../../lib/server/status/metrics.ts';
 
 export const prerender = false;
 export const ssr = true;

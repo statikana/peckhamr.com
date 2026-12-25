@@ -1,4 +1,4 @@
-/** Client-side shapes and wording for Cosmo access keys (see lib/server/driveKeys.ts). */
+/** Client-side shapes and wording for Cosmo access keys (see lib/server/cosmo/keys.ts). */
 
 export type Scope = 'none' | 'own' | 'all';
 

@@ -3,7 +3,7 @@
  *
  * `npm run build` builds the SvelteKit app with adapter-node into build/ and bundles this file
  * next to it as build/server.mjs. This entry opens the databases and the file bucket
- * (src/lib/server/platform.ts; migrations run here, so a bad one stops the start), runs the
+ * (src/lib/server/platform/platform.ts; migrations run here, so a bad one stops the start), runs the
  * nightly maintenance at 09:17 UTC, follows the vault for the class notes (VAULT_ROOT), checks for problems every minute (RIG_ALERTS=1), and decides who may connect (`admit` below).
  *
  * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), COSMO_ROOT (/srv/cosmo), PORT (3000), HOST (127.0.0.1),
@@ -23,12 +23,12 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { checkAlerts } from '../../src/lib/server/alerts.ts';
-import { runMaintenance } from '../../src/lib/server/maintenance.ts';
-import { playerOf } from '../../src/lib/server/players.ts';
-import { cosmoRoot, dataDir, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform.ts';
-import { services } from '../../src/lib/server/services.ts';
-import { readMaintenance, readRig } from '../../src/lib/server/status.ts';
+import { checkAlerts } from '../../src/lib/server/status/alerts.ts';
+import { runMaintenance } from '../../src/lib/server/platform/maintenance.ts';
+import { playerOf } from '../../src/lib/server/auth/players.ts';
+import { cosmoRoot, dataDir, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
+import { services } from '../../src/lib/server/platform/services.ts';
+import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
@@ -109,7 +109,7 @@ function admit(req: IncomingMessage, tailnet: boolean): boolean {
 		h['x-peckhamr-host'] = one(h['x-forwarded-host']) || one(h.host);
 		h['x-peckhamr-client-ip'] = one(h['x-forwarded-for']).split(',')[0].trim() || req.socket.remoteAddress || '127.0.0.1';
 		delete h['x-peckhamr-cf'];
-		if (tailnet) h['x-peckhamr-via'] = 'tailnet'; // unlocks the rig's files (src/lib/server/rigFiles.ts)
+		if (tailnet) h['x-peckhamr-via'] = 'tailnet'; // unlocks the rig's files (src/lib/server/rig/files.ts)
 	}
 	return true;
 }

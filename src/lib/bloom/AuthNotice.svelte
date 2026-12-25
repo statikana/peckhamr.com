@@ -3,7 +3,7 @@
 	import { replaceState } from '$app/navigation';
 
 	/**
-	 * Surfaces `?auth_error=…&auth_reason=…` redirects from src/lib/server/oauth.ts
+	 * Surfaces `?auth_error=…&auth_reason=…` redirects from src/lib/server/auth/oauth.ts
 	 * (any page), then strips the parameters so a refresh doesn't repeat them.
 	 */
 	const MESSAGES: Record<string, { text: string; dev: string }> = {

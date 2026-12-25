@@ -15,7 +15,7 @@ import {
 	getUserCloudPlan,
 	saveUserCloudPlan
 } from './plansDb.ts';
-import { openSqlite } from '../server/sqlite.ts';
+import { openSqlite } from '../server/platform/sqlite.ts';
 
 describe('Shareable Plan URLs & Optional Cloud Sync (Workstream 1.3)', () => {
 	it('sanitizes payloads and strips any PII / unknown fields', () => {

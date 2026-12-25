@@ -50,7 +50,7 @@ Start at [`/status`](https://peckhamr.com/status). If the site itself is down, `
 
 ### Alerts
 
-The site checks the rig every minute ([`alerts.ts`](../src/lib/server/alerts.ts)) and notifies every device that has notifications turned on, from `/status` or Cosmo's **Links and keys**. One message when a problem starts, one a day while it lasts, one when it's over.
+The site checks the rig every minute ([`alerts.ts`](../src/lib/server/status/alerts.ts)) and notifies every device that has notifications turned on, from `/status` or Cosmo's **Links and keys**. One message when a problem starts, one a day while it lasts, one when it's over.
 
 | Problem | When |
 |---|---|
@@ -76,7 +76,7 @@ If the rig, its internet or the site is down, the site can't say so. UptimeRobot
 | Ask, in Cosmo | The rig's `vault` model, straight from the site | The same |
 | Studio "Local" | The visitor's browser | Nothing |
 
-Jobs are signed by the site and checked by the runner. The limits in `src/lib/server/runnerTicket.ts` and the runner's `src/ticket.rs` have to match. An hour of speech takes a little over a minute.
+Jobs are signed by the site and checked by the runner. The limits in `src/lib/server/runner/ticket.ts` and the runner's `src/ticket.rs` have to match. An hour of speech takes a little over a minute.
 
 ## Data and migrations
 
@@ -95,7 +95,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 
 ## Cosmo's folder
 
-`/srv/cosmo` is the truth. The site, SSH (`ssh rig`, as `ryan`) and the laptop's `~/Cosmo` may all change it, and `drive.sqlite` follows within a minute, or as soon as someone opens the folder in Cosmo ([`cosmoTree.ts`](../src/lib/server/node/cosmoTree.ts)).
+`/srv/cosmo` is the truth. The site, SSH (`ssh rig`, as `ryan`) and the laptop's `~/Cosmo` may all change it, and `drive.sqlite` follows within a minute, or as soon as someone opens the folder in Cosmo ([`cosmo/tree.ts`](../src/lib/server/cosmo/tree.ts)).
 
 - A file moved or renamed outside the site keeps its share links, star and searchable text.
 - A file deleted outside the site skips the trash. If it comes back to the same place within 30 days, its links do too.
@@ -128,7 +128,7 @@ To change a schema, add the next numbered file to `migrations/<database>/`. Neve
 | SQL dump of every database, in `files/` under `_backups/d1/<date>/` | Nightly, 09:17 UTC | 30 days |
 | All of `/var/lib/peckhamr`, to `~/backups/peckhamr` on the laptop, and `/srv/cosmo` to `~/backups/cosmo` | Daily, when both are on. Skipped if the rig's hard disk isn't mounted. Big files (over 100 MB, then 10 MB) are left out if they'd leave the laptop under 15 GB free | Latest only |
 
-The nightly run ([`maintenance.ts`](../src/lib/server/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.
+The nightly run ([`maintenance.ts`](../src/lib/server/platform/maintenance.ts)) also restores each new dump into an empty database to prove it loads, and prunes old ones only after that. Then it empties 30-day-old trash and clears out expired sessions and abandoned uploads. `/status` shows the last result.
 
 To restore a database, on the laptop:
 
@@ -181,9 +181,9 @@ Outside access can only be turned on over Tailscale, and it turns itself off aft
 
 ## Room in Cosmo
 
-The website takes files of any size the disk has room for. Cloudflare stops a single request at 100 MB, so files over 20 MB are sent in 25 MB parts ([`sendParts.ts`](../src/lib/cosmo/sendParts.ts), [`ownerUploads.ts`](../src/lib/server/ownerUploads.ts)). Uploads that were given up on are cleared at night after 12 hours. For a whole folder, `~/Cosmo` on the laptop is easier.
+The website takes files of any size the disk has room for. Cloudflare stops a single request at 100 MB, so files over 20 MB are sent in 25 MB parts ([`sendParts.ts`](../src/lib/cosmo/sendParts.ts), [`ownerUploads.ts`](../src/lib/server/cosmo/ownerUploads.ts)). Uploads that were given up on are cleared at night after 12 hours. For a whole folder, `~/Cosmo` on the laptop is easier.
 
-There's no fixed limit. Uploads, share-link uploads and copies from the rig all stop when the hard disk is down to 5% free (`src/lib/server/driveRoom.ts`).
+There's no fixed limit. Uploads, share-link uploads and copies from the rig all stop when the hard disk is down to 5% free (`src/lib/server/cosmo/room.ts`).
 
 ## Edge Worker
 
@@ -208,7 +208,7 @@ Never in the repo, including examples.
 | Secret | Lives in |
 |---|---|
 | The site's: OAuth clients, `NOTES_SYNC_KEY`, `RIG_RUNNER_SECRET`, `ORIGIN_SECRET` | sops: `peckhamr-env` in `~/nixos/secrets/rig.yaml` |
-| The runner's token and signing secret (same value as `RIG_RUNNER_SECRET`) | sops: `~/nixos/secrets/secrets.yaml`. The token has the scope `runner`: it can only claim jobs, read the file of one that's running, and hand in results ([`runnerApi.ts`](../src/lib/server/runnerApi.ts)). Make a new one with `create_token` and `"scopes": "runner"` on `/api/auth` |
+| The runner's token and signing secret (same value as `RIG_RUNNER_SECRET`) | sops: `~/nixos/secrets/secrets.yaml`. The token has the scope `runner`: it can only claim jobs, read the file of one that's running, and hand in results ([`runner/api.ts`](../src/lib/server/runner/api.ts)). Make a new one with `create_token` and `"scopes": "runner"` on `/api/auth` |
 | The edge Worker's `ORIGIN_SECRET` (same value as the site's) | `wrangler secret` |
 
 To change `ORIGIN_SECRET`, edit it with `sops ~/nixos/secrets/rig.yaml`, run `reb-rig`, then straight away:

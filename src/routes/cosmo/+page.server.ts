@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { rigAccess } from '../../lib/server/rigFiles.ts';
+import { rigAccess } from '../../lib/server/rig/files.ts';
 
 export const prerender = false;
 

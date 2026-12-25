@@ -1,6 +1,6 @@
 /** Questions about the notes. Kept while you read a source and come back; gone when the tab closes. */
 import { jsonLines } from '../cosmo/rig/paths';
-import type { AskSource } from '../server/notesAsk';
+import type { AskSource } from '../server/notes/ask';
 
 export interface Answer {
 	question: string;

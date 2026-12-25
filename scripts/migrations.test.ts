@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { openSqlite } from '../src/lib/server/sqlite.ts';
-import { DOMAINS } from '../src/lib/server/migrations.ts';
+import { openSqlite } from '../src/lib/server/platform/sqlite.ts';
+import { DOMAINS } from '../src/lib/server/platform/migrations.ts';
 
 describe('migrations', () => {
 	it('0001 baselines only use IF NOT EXISTS, so applying them to existing production DBs is a no-op', () => {

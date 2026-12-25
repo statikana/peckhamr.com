@@ -1,5 +1,5 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { env } from '../../../../lib/server/services.ts';
+import { env } from '../../../../lib/server/platform/services.ts';
 
 // eBay's verification challenge calls the exact URL without a trailing slash;
 // avoid SvelteKit's root `trailingSlash = 'always'` redirect.

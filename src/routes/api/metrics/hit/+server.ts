@@ -1,6 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { recordHit, type HitPayload } from '../../../../lib/server/metrics.ts';
-import { waitUntil } from '../../../../lib/server/platform.ts';
+import { recordHit, type HitPayload } from '../../../../lib/server/status/metrics.ts';
+import { waitUntil } from '../../../../lib/server/platform/platform.ts';
 
 export const trailingSlash = 'ignore';
 

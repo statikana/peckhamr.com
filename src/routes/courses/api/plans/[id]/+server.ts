@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { services } from '../../../../../lib/server/services.ts';
+import { services } from '../../../../../lib/server/platform/services.ts';
 import { getPlanSnapshotById } from '../../../../../lib/courses/plansDb.ts';
 
 export const GET: RequestHandler = async ({ params }) => {

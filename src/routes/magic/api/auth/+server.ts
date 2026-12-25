@@ -1,10 +1,10 @@
 /** Signing in for Magic: Google and GitHub through the site's own OAuth, or a name as a guest. */
 import type { RequestHandler } from '@sveltejs/kit';
 import { isLocalDevHost } from '../../../../lib/apps.ts';
-import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies } from '../../../../lib/server/http.ts';
-import { env } from '../../../../lib/server/services.ts';
-import { handleOAuthCallback, handleOAuthLogin } from '../../../../lib/server/oauth.ts';
-import { playerOf, signInPlayer, signOut, type SignIn } from '../../../../lib/server/players.ts';
+import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies } from '../../../../lib/server/platform/http.ts';
+import { env } from '../../../../lib/server/platform/services.ts';
+import { handleOAuthCallback, handleOAuthLogin } from '../../../../lib/server/auth/oauth.ts';
+import { playerOf, signInPlayer, signOut, type SignIn } from '../../../../lib/server/auth/players.ts';
 
 export const trailingSlash = 'ignore';
 

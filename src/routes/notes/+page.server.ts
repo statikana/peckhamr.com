@@ -1,5 +1,5 @@
 import { normalizeNotePath } from '../../lib/notes/organization.ts';
-import { services } from '../../lib/server/services.ts';
+import { services } from '../../lib/server/platform/services.ts';
 import type { PageServerLoad } from './$types';
 
 /** The open note's title, for the tab and for links people share. The page fetches the rest itself. */

@@ -1,5 +1,5 @@
 /**
- * The class notes, public and read-only. They come from the vault on the rig: notesIndex.ts keeps
+ * The class notes, public and read-only. They come from the vault on the rig: notes/vaultIndex.ts keeps
  * this database in step and decides what is public.
  *   GET ?action=tree                  every note, without its text
  *   GET ?action=note&path=            one note
@@ -12,16 +12,16 @@ import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { RequestHandler } from '@sveltejs/kit';
 import { normalizeNotePath } from '../../../lib/notes/organization.ts';
-import { requireOwner, resolveAuth } from '../../../lib/server/auth.ts';
-import { API_CORS_HEADERS } from '../../../lib/server/http.ts';
-import { env, services } from '../../../lib/server/services.ts';
-import { KeyError } from '../../../lib/server/driveKeys.ts';
-import { COSMO_KEY } from '../../../lib/server/node/cosmoTree.ts';
-import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/noteJobs.ts';
-import { askNotes } from '../../../lib/server/notesAsk.ts';
-import { searchNotes } from '../../../lib/server/notesSearch.ts';
-import { getNotesIndex } from '../../../lib/server/platform.ts';
-import { disposition } from '../../../lib/server/rigFiles.ts';
+import { requireOwner, resolveAuth } from '../../../lib/server/auth/auth.ts';
+import { API_CORS_HEADERS } from '../../../lib/server/platform/http.ts';
+import { env, services } from '../../../lib/server/platform/services.ts';
+import { KeyError } from '../../../lib/server/cosmo/keys.ts';
+import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
+import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/notes/jobs.ts';
+import { askNotes } from '../../../lib/server/notes/ask.ts';
+import { searchNotes } from '../../../lib/server/notes/search.ts';
+import { getNotesIndex } from '../../../lib/server/platform/platform.ts';
+import { disposition } from '../../../lib/server/rig/files.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -72,7 +72,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	}
 
 	if (action === 'asset') {
-		// Only files that published notes show are in the table (notesIndex.ts).
+		// Only files that published notes show are in the table (notes/vaultIndex.ts).
 		const path = (url.searchParams.get('path') || '').replace(/^\/+/, '').replace(/^classes\//, '');
 		const row = await db.prepare('SELECT mime_type, sha256 FROM note_assets WHERE path = ?').bind(path).first<{ mime_type: string; sha256: string }>();
 		const file = row && (await getNotesIndex()?.open(path));
@@ -116,7 +116,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
  *   {action:'file_upload', id, course, date} files a page that was waiting
  *   {action:'delete_upload', id}
  *   {action:'lecture', file, course, date}   notes from a recording in Cosmo; answers with a job id
- *   {action:'ask', question, course, before} an answer from the notes, streamed (notesAsk.ts)
+ *   {action:'ask', question, course, before} an answer from the notes, streamed (notes/ask.ts)
  */
 export const POST: RequestHandler = async ({ request }) => {
 	const guard = await requireOwner(request);

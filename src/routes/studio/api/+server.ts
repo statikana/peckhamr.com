@@ -1,5 +1,5 @@
 /**
- * Studio API: see lib/server/studioApi.ts.
+ * Studio API: see lib/server/studio/api.ts.
  *
  *   POST ?op=convert|transcribe|ocr&name=&format=[&options=<json>][&save=1][&folder_id=]   raw file body
  *   POST ?op=tex&name=paper.zip[&main=paper.tex][&engine=pdflatex|xelatex|lualatex][&save=1]  (.tex or .zip)
@@ -11,13 +11,13 @@
  *   GET                            usage, rig status and what the caller may do
  */
 import type { RequestHandler } from '@sveltejs/kit';
-import { resolveAuth } from '../../../lib/server/auth.ts';
-import { jsonResponse } from '../../../lib/server/http.ts';
-import { env, services } from '../../../lib/server/services.ts';
-import { KeyError, assertOpen, getKey, mimeFor, type KeyRow } from '../../../lib/server/driveKeys.ts';
-import { COSMO_KEY } from '../../../lib/server/node/cosmoTree.ts';
-import { streamFile } from '../../../lib/server/streamFile.ts';
-import { cancelJob, runnerOnline } from '../../../lib/server/runnerQueue.ts';
+import { resolveAuth } from '../../../lib/server/auth/auth.ts';
+import { jsonResponse } from '../../../lib/server/platform/http.ts';
+import { env, services } from '../../../lib/server/platform/services.ts';
+import { KeyError, assertOpen, getKey, mimeFor, type KeyRow } from '../../../lib/server/cosmo/keys.ts';
+import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
+import { streamFile } from '../../../lib/server/platform/streamFile.ts';
+import { cancelJob, runnerOnline } from '../../../lib/server/runner/queue.ts';
 import {
 	MEDIA_OPS,
 	OWNER_MAX_BYTES,
@@ -30,7 +30,7 @@ import {
 	queueJob,
 	saveTarget,
 	type StudioOp
-} from '../../../lib/server/studioApi.ts';
+} from '../../../lib/server/studio/api.ts';
 
 export const trailingSlash = 'ignore';
 

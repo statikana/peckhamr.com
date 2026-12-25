@@ -3,18 +3,18 @@
  * GET ?action=..., POST {"action": ...}, or a POST/PUT with a file as its body.
  */
 import type { RequestHandler } from '@sveltejs/kit';
-import { isRunner, requireOwner } from '../../../lib/server/auth.ts';
-import { no, type Action } from '../../../lib/server/cosmo/call.ts';
-import * as devices from '../../../lib/server/cosmo/devices.ts';
-import * as files from '../../../lib/server/cosmo/files.ts';
-import * as jobs from '../../../lib/server/cosmo/jobs.ts';
-import * as links from '../../../lib/server/cosmo/links.ts';
-import { list } from '../../../lib/server/cosmo/list.ts';
-import * as organize from '../../../lib/server/cosmo/organize.ts';
-import * as uploads from '../../../lib/server/cosmo/uploads.ts';
-import { driveRoom } from '../../../lib/server/driveRoom.ts';
-import { API_CORS_HEADERS } from '../../../lib/server/http.ts';
-import { services } from '../../../lib/server/services.ts';
+import { isRunner, requireOwner } from '../../../lib/server/auth/auth.ts';
+import { no, type Action } from '../../../lib/server/cosmo/api/call.ts';
+import * as devices from '../../../lib/server/cosmo/api/devices.ts';
+import * as files from '../../../lib/server/cosmo/api/files.ts';
+import * as jobs from '../../../lib/server/cosmo/api/jobs.ts';
+import * as links from '../../../lib/server/cosmo/api/links.ts';
+import { list } from '../../../lib/server/cosmo/api/list.ts';
+import * as organize from '../../../lib/server/cosmo/api/organize.ts';
+import * as uploads from '../../../lib/server/cosmo/api/uploads.ts';
+import { cosmoRoom } from '../../../lib/server/cosmo/room.ts';
+import { API_CORS_HEADERS } from '../../../lib/server/platform/http.ts';
+import { services } from '../../../lib/server/platform/services.ts';
 
 export const trailingSlash = 'ignore';
 
@@ -98,7 +98,7 @@ export const POST: RequestHandler = async ({ url, request }) => {
 	const owned = { ...c, ownerId: guard.auth.user.id };
 
 	if (!json) {
-		if (size > (await driveRoom(c.files))) return no('Cosmo’s disk is full', 507);
+		if (size > (await cosmoRoom(c.files))) return no('Cosmo’s disk is full', 507);
 		const take = request.headers.get('x-studio-job') === '1' ? jobs.studioSubmit : type.includes('multipart/form-data') ? uploads.uploadForm : uploads.uploadRaw;
 		const res = await take(owned);
 		if (res.ok) await c.tree.sync(); // moves what came in from a blob into the folder

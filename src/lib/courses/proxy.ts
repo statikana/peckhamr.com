@@ -1,4 +1,4 @@
-import { env } from '../server/services.ts';
+import { env } from '../server/platform/services.ts';
 
 export function getBackendUrl(): string {
 	return env('UMFLOW_BACKEND_URL').trim().replace(/\/+$/, '');

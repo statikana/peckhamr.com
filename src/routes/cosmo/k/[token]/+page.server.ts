@@ -1,6 +1,6 @@
 import type { PageServerLoad } from './$types';
-import { services } from '../../../../lib/server/services.ts';
-import { KeyError, getKey, keyInfo, listKeyFiles, type KeyFile, type KeyInfo } from '../../../../lib/server/driveKeys.ts';
+import { services } from '../../../../lib/server/platform/services.ts';
+import { KeyError, getKey, keyInfo, listKeyFiles, type KeyFile, type KeyInfo } from '../../../../lib/server/cosmo/keys.ts';
 
 /**
  * Renders what the key allows into the HTML (limits, file list, instructions), so tools that

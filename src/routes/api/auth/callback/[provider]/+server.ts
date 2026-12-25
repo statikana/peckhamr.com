@@ -1,6 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { API_CORS_HEADERS, jsonResponse } from '../../../../../lib/server/http.ts';
-import { handleOAuthCallback, type OAuthProvider } from '../../../../../lib/server/oauth.ts';
+import { API_CORS_HEADERS, jsonResponse } from '../../../../../lib/server/platform/http.ts';
+import { handleOAuthCallback, type OAuthProvider } from '../../../../../lib/server/auth/oauth.ts';
 
 export const trailingSlash = 'ignore';
 

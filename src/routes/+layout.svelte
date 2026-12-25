@@ -17,7 +17,7 @@
 	let launcherOpen = $state(false);
 	let theme = $state<'light' | 'dark'>('light');
 
-	// Lightweight first-party page-view beacon (see src/lib/server/metrics.ts).
+	// Lightweight first-party page-view beacon (see src/lib/server/status/metrics.ts).
 	function storedId(storage: Storage, key: string): string {
 		try {
 			let v = storage.getItem(key);

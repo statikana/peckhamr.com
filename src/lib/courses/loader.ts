@@ -50,7 +50,7 @@ async function readStaticJson<T>(
 		}
 	}
 	// The static files on disk: static/ in the repo, build/client/ in production (same rule as
-	// staticDir in src/lib/server/platform.ts). Imported lazily so this module still loads in
+	// staticDir in src/lib/server/platform/platform.ts). Imported lazily so this module still loads in
 	// the browser.
 	try {
 		const fs = await import('node:fs/promises');

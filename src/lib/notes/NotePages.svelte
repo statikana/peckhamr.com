@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import MarkdownView from '../cosmo/MarkdownView.svelte';
 	import { when } from '../cosmo/rig/paths';
-	import type { NoteUpload } from '../server/noteJobs';
+	import type { NoteUpload } from '../server/notes/jobs';
 	import { api, type NoteHref } from './client';
 
 	/** Photos of handwritten pages on their way into the notes, and those waiting for an answer. Owner only. */

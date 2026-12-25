@@ -1,10 +1,10 @@
-// Read from the self-hosted file bucket (src/lib/server/node/fileStore.ts), e.g. a nightly
+// Read from the self-hosted file bucket (src/lib/server/platform/fileStore.ts), e.g. a nightly
 // database dump on the rig or in the laptop's copy of it:
 //   node scripts/file-store-get.mjs <files-dir>                     list the backups
 //   node scripts/file-store-get.mjs <files-dir> <prefix>/           list keys under a prefix
 //   node scripts/file-store-get.mjs <files-dir> <key> <out-file>    save one object
 import { writeFile } from 'node:fs/promises';
-import { FileStore } from '../src/lib/server/node/fileStore.ts';
+import { FileStore } from '../src/lib/server/platform/fileStore.ts';
 
 const [dir, key = '_backups/', out] = process.argv.slice(2);
 if (!dir) {

@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { resolveAuth } from '../../lib/server/auth.ts';
-import { getStatus } from '../../lib/server/status.ts';
+import { resolveAuth } from '../../lib/server/auth/auth.ts';
+import { getStatus } from '../../lib/server/status/status.ts';
 
 export const prerender = false;
 

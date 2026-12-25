@@ -5,7 +5,7 @@
  */
 import { request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
-import type { Player } from '../../src/lib/server/players.ts';
+import type { Player } from '../../src/lib/server/auth/players.ts';
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || '';
 /** Only between two connections, never passed on. */
