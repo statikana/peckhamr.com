@@ -20,6 +20,7 @@ import { KeyError } from '../../../lib/server/cosmo/keys.ts';
 import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/notes/jobs.ts';
 import { ask, passagesFor } from '../../../lib/server/search/ask.ts';
+import { lecturesArrived, saveLecturesSeen } from '../../../lib/server/notes/arrivals.ts';
 import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
 import { courseOverview } from '../../../lib/server/notes/overview.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
@@ -123,6 +124,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
  *   {action:'ask', question, course, notes_only, before} an answer from the notes and Cosmo's files, streamed (search/ask.ts)
  *   {action:'passages', question, course, notes_only, limit}  what it would answer from, for the chat's models (its token may only do this)
  *   {action:'recording_batch', folder, op: lecture_notes|transcribe, course} every recording in a Cosmo folder, queued in the background (notes/batch.ts)
+ *   {action:'lectures_seen', folders, needs, until} the laptop looked for new lectures (notes/arrivals.ts)
  */
 export const POST: RequestHandler = async ({ request }) => {
 	const type = (request.headers.get('content-type') || '').toLowerCase();
@@ -183,6 +185,15 @@ export const POST: RequestHandler = async ({ request }) => {
 				);
 			}
 			return jsonResponse({ ok: true, queuing: plan.queued.map((q) => q.name), skipped: plan.skipped });
+		}
+		if (body.action === 'lectures_seen') {
+			const tree = services().cosmo;
+			if (!tree) throw new KeyError('Cosmo isn’t available', 503);
+			await saveLecturesSeen(site, body, now);
+			const folders = (Array.isArray(body.folders) ? body.folders : []).map(String).slice(0, 50);
+			// Hashing whole recordings takes a while, and the laptop needn't wait for it.
+			if (folders.length) waitUntil(lecturesArrived({ site, index }, bucket, tree, { ownerId, folders, runnerSecret }, now).then((r) => console.log('[notes] lectures arrived:', JSON.stringify(r)), (err) => console.error('[notes] lectures arrived:', err)));
+			return jsonResponse({ ok: true });
 		}
 		if (body.action === 'lecture') {
 			const tree = services().cosmo;

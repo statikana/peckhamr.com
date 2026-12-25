@@ -5,7 +5,7 @@
  *   - What counts as a problem: `findProblems`, from the rig's own report (status.ts), how fast its
  *     disks fill (history.ts) and the last nightly maintenance run. Each has to last a while first, so a deploy or a short burst of heat
  *     says nothing.
- *   - One message when it starts, one a day while it lasts, one when it's over.
+ *   - One message when it starts, one a day while it lasts (fewer for what can wait), one when it's over.
  *   - What is open is kept in device_state, so a restart of the site doesn't repeat messages.
  *
  * The site can't report its own death: an outside uptime check does that.
@@ -13,6 +13,7 @@
 import { write } from './activity.ts';
 import { forecast } from './history.ts';
 import { readLaptopCopy, type LaptopCopy } from './laptopCopy.ts';
+import { readLecturesSeen, signInWanted, type LecturesSeen } from '../notes/arrivals.ts';
 import type { RigStatus, StatusReport } from './status.ts';
 import { notifyOwner, type Fetcher, type PushMessage } from '../platform/webPush.ts';
 
@@ -29,9 +30,11 @@ export interface Problem {
 	body: string;
 	/** Has to last this long before anyone hears about it. */
 	after: number;
+	/** Days between two reminders while it lasts; 1 if not said. */
+	every?: number;
 }
 
-export interface OpenProblem extends Omit<Problem, 'after'> {
+export interface OpenProblem extends Omit<Problem, 'after' | 'every'> {
 	since: number;
 	seen: number;
 	/** When it was last announced; 0 = not yet. */
@@ -48,6 +51,8 @@ interface Known {
 	fills?: Record<string, { perDay: number; daysLeft: number | null } | null>;
 	/** The laptop's daily copy (laptopCopy.ts). */
 	laptop?: LaptopCopy | null;
+	/** When the laptop could last look for new lectures. */
+	lectures?: LecturesSeen | null;
 }
 
 /** `open`: keys of announced problems. Those have to get clearly better, not just dip under the line. */
@@ -56,10 +61,10 @@ export function findProblems(
 	maintenance: StatusReport['maintenance'],
 	now: number,
 	open: ReadonlySet<string> = new Set(),
-	{ fills = {}, laptop = null }: Known = {}
+	{ fills = {}, laptop = null, lectures = null }: Known = {}
 ): Problem[] {
 	const out: Problem[] = [];
-	const add = (key: string, title: string, body: string, minutes: number) => out.push({ key, title, body, after: minutes * MIN });
+	const add = (key: string, title: string, body: string, minutes: number, every?: number) => out.push({ key, title, body, after: minutes * MIN, every });
 
 	if (!rig || now - Number(rig.updated_at || 0) > 5 * MIN) {
 		add('report', 'The rig stopped reporting its health', 'Until it does again, no other problem can be noticed. Look at rig-status.timer.', 5);
@@ -110,20 +115,22 @@ export function findProblems(
 	}
 	// A laptop is closed or away for a few days now and then.
 	if (laptop?.at && now - laptop.at > 5 * DAY) add('laptop', `The laptop hasn't copied the rig for ${Math.floor((now - laptop.at) / DAY)} days`, laptop.error || "It's the only copy that isn't on the rig. It runs daily, when both are on.", 0);
+	const signIn = signInWanted(lectures, now);
+	if (signIn) add('lectures', 'New lectures wait for a sign-in', `Open ${signIn} once in Firefox on the laptop. The rest happens by itself.`, 0, 4);
 	return out;
 }
 
-/** What was open, plus what is wrong now: the new state and the messages to send. Pure. */
 /** "40 minutes", "5 hours", "3 days" */
 const lasted = (ms: number) => (ms < 90 * MIN ? `${Math.max(1, Math.round(ms / MIN))} minutes` : ms < 2 * DAY ? `${Math.round(ms / 60 / MIN)} hours` : `${Math.round(ms / DAY)} days`);
 
+/** What was open, plus what is wrong now: the new state and the messages to send. Pure. */
 export function nextAlerts(state: OpenProblem[], problems: Problem[], now: number): { state: OpenProblem[]; send: Array<{ key: string; msg: PushMessage }>; log: Array<{ what: 'problem' | 'fixed'; title: string; detail: string }> } {
 	const next: OpenProblem[] = [];
 	const send: Array<{ key: string; msg: PushMessage }> = [];
 	const log: Array<{ what: 'problem' | 'fixed'; title: string; detail: string }> = [];
 	const message = (key: string, title: string, body: string) => send.push({ key, msg: { title, body, url: '/status', tag: `alert-${key}`, urgent: true } });
 
-	for (const { after, ...p } of problems) {
+	for (const { after, every = 1, ...p } of problems) {
 		const old = state.find((o) => o.key === p.key);
 		const open: OpenProblem = { ...p, since: old?.since ?? now, seen: now, notified: old?.notified ?? 0, logged: old?.logged };
 		if (!open.logged && now - open.since >= after) {
@@ -131,7 +138,7 @@ export function nextAlerts(state: OpenProblem[], problems: Problem[], now: numbe
 			log.push({ what: 'problem', title: p.title, detail: p.body });
 		}
 		next.push(open);
-		if (open.notified ? now - open.notified >= DAY : now - open.since >= after) message(p.key, p.title, p.body);
+		if (open.notified ? now - open.notified >= every * DAY : now - open.since >= after) message(p.key, p.title, p.body);
 	}
 	for (const old of state) {
 		if (next.some((p) => p.key === old.key)) continue;
@@ -158,7 +165,7 @@ export async function checkAlerts(db: Database, rig: RigStatus | null, maintenan
 	const before = await readAlerts(db);
 	const announced = new Set(before.filter((p) => p.notified).map((p) => p.key));
 	const fills = Object.fromEntries(await Promise.all((rig?.disks ?? []).map(async (d) => [d.mount, await forecast(db, d.mount, d.avail, now)] as const)));
-	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, { fills, laptop: await readLaptopCopy(db) }), now);
+	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, { fills, laptop: await readLaptopCopy(db), lectures: await readLecturesSeen(db) }), now);
 	for (const e of log) await write(db, e.what, e.title, e.detail, {}, now).catch((err) => console.error('[activity]', err));
 	// Only the owner can sign a device up (push_subscribe).
 	const owners = send.length ? (await db.prepare('SELECT DISTINCT owner_id FROM push_subscriptions').all<{ owner_id: string }>()).results : [];

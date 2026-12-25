@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, noteJobDone, pageDay, queueLecture, type ReadPage } from './jobs.ts';
+import { addPhoto, deleteUpload, fileUpload, lectureNews, listUploads, noteCourses, noteJobDone, pageDay, queueLecture, type ReadPage } from './jobs.ts';
 import type { Place } from './vault.ts';
 import { claimJob, completeJob, failJob, storeOutput } from '../runner/queue.ts';
 import { openSqlite } from '../platform/sqlite.ts';
@@ -105,7 +105,30 @@ test('a lecture becomes a note in its course', async (t) => {
 		if (why) assert.match(row.save_error, /ready but couldn’t be filed: There’s a note/);
 		else assert.equal(JSON.parse(row.summary_json).note_path, 'classes/quantum/notes/x.md');
 	}
-	assert.deepEqual(sent, [{ kind: 'lecture', course: 'quantum', date: '2026-11-09', title: 'Noise' }]);
+	assert.deepEqual(sent, [{ kind: 'lecture', course: 'quantum', date: '2026-11-09', title: 'Noise', recording: '' }]);
+});
+
+test('a batch of lectures says so once, at its end', async (t) => {
+	const { dbs, bucket } = setup(t);
+	await addNote(dbs.index, 'quantum/topics/A.md');
+	const queue = (name: string, batch: boolean, at: number) => queueLecture(dbs, bucket, { ownerId: 'me', name, mime: 'video/mp4', from: new ArrayBuffer(3), course: 'quantum', date: '2026-11-09', runnerSecret: 's', batch }, at);
+	const end = async (id: string, at: number, summary: object, status = 'converted') => {
+		await dbs.site.prepare('UPDATE studio_jobs SET status = ?, summary_json = ?, updated_at = ? WHERE id = ?').bind(status, JSON.stringify(summary), at, id).run();
+		return lectureNews(dbs.site, (await dbs.site.prepare('SELECT id, batch, created_at FROM studio_jobs WHERE id = ?').bind(id).first<{ id: string; batch: number; created_at: number }>())!, at);
+	};
+	const [a, b, c] = [await queue('a.mp4', true, NOW), await queue('b.mp4', true, NOW), await queue('c.mp4', true, NOW)];
+	const alone = await queue('alone.mp4', false, NOW + 1);
+	assert.equal(await end(a, NOW + 10, { note: { title: 'Noise' }, note_path: 'classes/quantum/recordings/Lecture 1.md' }), null);
+	assert.deepEqual(await end(alone, NOW + 11, { note: { title: 'Light' }, note_path: 'classes/quantum/recordings/Lecture 9.md' }), { title: 'Lecture notes are ready', body: 'Light', url: '/cosmo#notes=quantum%2Frecordings%2FLecture%209.md', tag: alone });
+	assert.equal(await end(b, NOW + 12, { error: 'No sound in it' }, 'error'), null);
+	assert.deepEqual(await end(c, NOW + 13, { note: { title: 'Loss' }, note_path: 'classes/quantum/recordings/Lecture 2.md' }), { title: 'Notes of 2 lectures are ready', body: 'Noise, Loss. 1 didn’t work', url: '/cosmo#notes', tag: 'lectures' });
+
+	const d = await queue('d.mp4', true, NOW + 20);
+	assert.equal((await end(d, NOW + 21, { note: { title: 'Gain' }, note_path: 'classes/quantum/recordings/Lecture 3.md' }))!.body, 'Gain', 'only what is new');
+	const e = await queue('e.mp4', true, NOW + 30);
+	assert.equal(await end(e, NOW + 31, { error: 'Cancelled' }, 'error'), null);
+	const f = await queue('f.mp4', false, NOW + 40);
+	assert.equal(await end(f, NOW + 41, { error: 'No sound in it' }, 'error'), null);
 });
 
 test('a lecture made from a recording in Cosmo leaves its transcript as the file\'s search text', async (t) => {

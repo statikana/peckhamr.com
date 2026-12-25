@@ -63,7 +63,7 @@ export class NotesIndex {
 
 	async #sync(): Promise<number> {
 		const disk = await this.#walk();
-		const rows = (await this.#db.prepare('SELECT path, sha256, title, doc_date FROM notes').all<{ path: string; sha256: string; title: string; doc_date: string }>()).results;
+		const rows = (await this.#db.prepare('SELECT path, sha256, title, doc_date, recording FROM notes').all<{ path: string; sha256: string; title: string; doc_date: string; recording: string }>()).results;
 		if (!disk.size && rows.length) throw new Error('The vault has no notes. Keeping the index as it is');
 		// A restored backup has the notes but an empty search index: those are read again.
 		// (Its words, not only its passages: a copy restored from a dump has passages but no word index.)
@@ -90,9 +90,9 @@ export class NotesIndex {
 			this.#seen.set(path, { stamp, embeds: embedsOf(text) });
 			if (known.get(path) === sha) {
 				// The same text, but this version of the site may read its title or day differently.
-				const { title, date } = metaOf(path, text);
+				const { title, date, recording } = metaOf(path, text);
 				const old = said.get(path)!;
-				if (title !== old.title || date !== old.doc_date) await this.#db.prepare('UPDATE notes SET title = ?, doc_date = ? WHERE path = ?').bind(title, date, path).run();
+				if (title !== old.title || date !== old.doc_date || recording !== old.recording) await this.#db.prepare('UPDATE notes SET title = ?, doc_date = ?, recording = ? WHERE path = ?').bind(title, date, recording, path).run();
 				continue;
 			}
 			await this.#store(path, text, sha, Number(stamp.split(':')[1]));
@@ -114,10 +114,10 @@ export class NotesIndex {
 		await this.#db.batch([
 			this.#db
 				.prepare(
-					`INSERT OR REPLACE INTO notes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+					`INSERT OR REPLACE INTO notes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json, recording)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 				)
-				.bind(path, course, meta.title, text, sha, Buffer.byteLength(text), mtime, meta.date, JSON.stringify(meta.tags)),
+				.bind(path, course, meta.title, text, sha, Buffer.byteLength(text), mtime, meta.date, JSON.stringify(meta.tags), meta.recording),
 			...(await replacePassages(
 				this.#db,
 				noteSource(path),

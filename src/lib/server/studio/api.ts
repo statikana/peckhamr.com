@@ -228,6 +228,8 @@ export interface JobRow {
 	save_folder_id: string | null;
 	saved_file_id: string;
 	save_error: string;
+	/** 1: part of a batch, behind every job that isn't. */
+	batch: number;
 }
 
 /** A job the caller may see: the owner sees all of theirs, a key only the jobs it queued. */

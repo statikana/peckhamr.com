@@ -24,6 +24,8 @@ export interface FrontmatterMeta {
 	date: string;
 	tags: string[];
 	course: string;
+	/** The recording in Cosmo a lecture note is from. */
+	recording: string;
 }
 
 export const COURSE_CATALOG: Record<string, CourseMeta> = {
@@ -150,6 +152,7 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 	let title = '';
 	let date = '';
 	let course = '';
+	let recording = '';
 	const tags: string[] = [];
 
 	let body = text;
@@ -188,6 +191,8 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 					date = dm ? dm[1] : v.replace(/^["']|["']$/g, '');
 				} else if (k === 'course' && v) {
 					course = v.replace(/^["']|["']$/g, '');
+				} else if (k === 'recording' && v) {
+					recording = v.replace(/^["']|["']$/g, '');
 				} else if (k === 'tags' || k === 'tag') {
 					if (!v) {
 						inTagsList = true;
@@ -230,7 +235,8 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 		title: title || fallbackStem.replace(/_/g, ' '),
 		date,
 		tags: uniqueTags,
-		course
+		course,
+		recording
 	};
 }
 

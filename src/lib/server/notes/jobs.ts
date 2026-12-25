@@ -14,7 +14,7 @@
 import { getCourseMeta } from '../../notes/organization.ts';
 import { randomHex } from '../platform/crypto.ts';
 import { KeyError } from '../cosmo/keys.ts';
-import { notifyOwner } from '../platform/webPush.ts';
+import { notifyOwner, type PushMessage } from '../platform/webPush.ts';
 import { queueJob, type JobInput, type JobRow } from '../studio/api.ts';
 import { placeInVault, type Place } from './vault.ts';
 
@@ -125,20 +125,23 @@ const pageOf = (summary: string): (ReadPage & { error?: string }) | null => {
 export async function noteJobDone(dbs: { site: Database; index: Database }, bucket: FileStore, jobId: string, now: number, place: Place = placeInVault): Promise<void> {
 	const job = await dbs.site.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
 	if (!job || (job.op !== 'note_photo' && job.op !== 'lecture_notes')) return;
-	const options = JSON.parse(job.options_json || '{}') as { upload?: string; course?: string; date?: string; taken?: string };
+	const options = JSON.parse(job.options_json || '{}') as { upload?: string; course?: string; date?: string; taken?: string; cosmo_file?: string };
 	const summary = JSON.parse(job.summary_json || '{}') as { note?: Partial<ReadPage>; error?: string };
 	const ok = job.status === 'converted' && !!summary.note;
 	const out = ok ? await bucket.get(job.output_r2_key) : null;
 
 	if (job.op === 'lecture_notes') {
-		if (!out) return; // its error is on the job
-		try {
-			const { path } = await place({ kind: 'lecture', course: options.course || '', date: options.date || dayOf(job.created_at), title: String(summary.note!.title || '') }, await out.bytes());
-			await dbs.site.prepare('UPDATE studio_jobs SET summary_json = ? WHERE id = ?').bind(JSON.stringify({ ...summary, note_path: path }), jobId).run();
-			await notifyOwner(dbs.site, job.owner_id, { title: 'Lecture notes are ready', body: String(summary.note!.title || job.filename), url: `/cosmo#notes=${encodeURIComponent(path.replace(/^classes\//, ''))}`, tag: jobId }).catch((err) => console.warn('push', err));
-		} catch (err) {
-			await dbs.site.prepare('UPDATE studio_jobs SET save_error = ? WHERE id = ?').bind(`The notes are ready but couldn’t be filed: ${(err as Error).message}`, jobId).run();
+		// Without a result its error is on the job.
+		if (out) {
+			try {
+				const { path } = await place({ kind: 'lecture', course: options.course || '', date: options.date || dayOf(job.created_at), title: String(summary.note!.title || ''), recording: options.cosmo_file || '' }, await out.bytes());
+				await dbs.site.prepare('UPDATE studio_jobs SET summary_json = ? WHERE id = ?').bind(JSON.stringify({ ...summary, note_path: path }), jobId).run();
+			} catch (err) {
+				await dbs.site.prepare('UPDATE studio_jobs SET save_error = ? WHERE id = ?').bind(`The notes are ready but couldn’t be filed: ${(err as Error).message}`, jobId).run();
+			}
 		}
+		const news = await lectureNews(dbs.site, job, now);
+		if (news) await notifyOwner(dbs.site, job.owner_id, news).catch((err) => console.warn('push', err));
 		return;
 	}
 
@@ -151,6 +154,36 @@ export async function noteJobDone(dbs: { site: Database; index: Database }, buck
 	await bucket.put(`note-uploads/${id}/scan`, await out.arrayBuffer());
 	await set(page.kind === 'personal' ? 'personal' : 'waiting', { summary: JSON.stringify(page) });
 	if (page.kind !== 'personal' && page.course && page.sure !== 'low' && pageDay(page, job.created_at)) await fileUpload(dbs.site, bucket, id, {}, now, place).catch(() => {}); // it stays waiting, with the reason
+}
+
+/**
+ * What to tell Ryan when a lecture is through: right away for one that was asked for by itself, and
+ * for a batch once, when nothing of it is left. Null: nothing yet.
+ */
+export async function lectureNews(db: Database, job: Pick<JobRow, 'id' | 'batch' | 'created_at'>, now: number): Promise<PushMessage | null> {
+	let which = 'id = ?';
+	let value: string | number = job.id;
+	if (job.batch) {
+		if (await db.prepare("SELECT 1 FROM studio_jobs WHERE op = 'lecture_notes' AND batch = 1 AND status IN ('queued', 'running') LIMIT 1").first()) return null;
+		const told = await db.prepare("SELECT updated_at FROM device_state WHERE key = 'lectures_told'").first<{ updated_at: number }>();
+		await db.prepare("INSERT INTO device_state (key, value, updated_at) VALUES ('lectures_told', '', ?) ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at").bind(now).run();
+		which = "op = 'lecture_notes' AND batch = 1 AND updated_at > ?";
+		value = told?.updated_at ?? job.created_at - 1;
+	}
+	const rows = (await db.prepare(`SELECT filename, summary_json FROM studio_jobs WHERE ${which} ORDER BY updated_at, created_at`).bind(value).all<{ filename: string; summary_json: string }>()).results;
+	const all = rows.map((r) => ({ name: r.filename, ...(JSON.parse(r.summary_json || '{}') as { note?: { title?: string }; note_path?: string; error?: string }) })).filter((r) => r.error !== 'Cancelled');
+	const ready = all.filter((r) => r.note_path);
+	const wrong = all.length - ready.length;
+	// One that failed by itself says so where it was started.
+	if (!ready.length && !(job.batch && wrong)) return null;
+	const titles = ready.map((r) => r.note?.title || r.name);
+	const list = titles.slice(0, 3).join(', ') + (titles.length > 3 ? ` and ${titles.length - 3} more` : '');
+	return {
+		title: !ready.length ? 'Lecture notes didn’t work' : ready.length === 1 ? 'Lecture notes are ready' : `Notes of ${ready.length} lectures are ready`,
+		body: [list, wrong && `${wrong} didn’t work`].filter(Boolean).join('. '),
+		url: ready.length === 1 ? `/cosmo#notes=${encodeURIComponent(ready[0].note_path!.replace(/^classes\//, ''))}` : '/cosmo#notes',
+		tag: job.batch ? 'lectures' : job.id
+	};
 }
 
 /** Files a page that was read, where it seems to belong or where someone says. */
