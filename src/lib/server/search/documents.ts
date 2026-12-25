@@ -22,6 +22,7 @@ interface FileRow {
 	folder_id: string;
 	text_source: string | null;
 	text: string | null;
+	cues: string | null;
 	text_at: number | null;
 }
 
@@ -72,7 +73,7 @@ export async function syncDocuments(
 	const files = (
 		await site
 			.prepare(
-				`SELECT f.id, f.name, f.mime_type, f.size_bytes, f.updated_at, f.r2_key, f.folder_id, t.source AS text_source, t.text, t.updated_at AS text_at
+				`SELECT f.id, f.name, f.mime_type, f.size_bytes, f.updated_at, f.r2_key, f.folder_id, t.source AS text_source, t.text, t.cues, t.updated_at AS text_at
 				 FROM drive_files f LEFT JOIN drive_file_text t ON t.file_id = f.id
 				 WHERE f.trashed_at = 0 AND f.r2_key LIKE 'cosmo:%' ORDER BY f.updated_at DESC`
 			)
@@ -107,7 +108,7 @@ export async function syncDocuments(
 			passages = await filePassages(
 				{ name: file.name, mime: file.mime_type, path: tree.abs(file.r2_key.slice(COSMO_KEY.length)), course },
 				kind,
-				file.text ? { text: file.text } : undefined
+				file.text ? { text: file.text, cues: file.cues ? (JSON.parse(file.cues) as Array<[number, string]>) : undefined } : undefined
 			);
 		} catch (err) {
 			error = (err instanceof Error ? err.message : String(err)).slice(0, 300);

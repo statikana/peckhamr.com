@@ -30,7 +30,7 @@ export function fileKind(name: string, mime: string): FileKind | null {
 }
 
 /** Goes into each file's stamp (documents.ts): raise it when reading changes, and every file is read again. */
-export const READ_VERSION = 2;
+export const READ_VERSION = 3;
 
 /**
  * Text people don't see: LaTeXiT stores each equation's source in the PDF as text
@@ -44,9 +44,13 @@ export function scrub(text: string): string {
 		.replace(/[A-Za-z0-9+/=]{80,}/g, ' ');
 }
 
-/** One line per paragraph, no layout runs of spaces. */
+/**
+ * One line per paragraph, no layout runs of spaces, and plain letters: math fonts and ligatures
+ * have characters of their own (𝑥, 𝝌, ﬁ) that nobody types into a search.
+ */
 export function tidy(text: string): string {
 	return text
+		.normalize('NFKC')
 		.replace(/\r\n?/g, '\n')
 		.replace(/[ \t\f\v ]+/g, ' ')
 		.replace(/ *\n */g, '\n')
@@ -103,7 +107,7 @@ async function pdfPages(path: string): Promise<Piece[]> {
 		for (let i = 1; i <= Math.min(doc.numPages, 1000); i++) {
 			const page = await doc.getPage(i);
 			const content = await page.getTextContent();
-			const text = content.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? '\n' : ' ') : '')).join('');
+			const text = content.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? '\n' : '') : '')).join('');
 			out.push({ place: `p. ${i}`, at: i, text: scrub(text) });
 			page.cleanup();
 		}
@@ -113,12 +117,15 @@ async function pdfPages(path: string): Promise<Piece[]> {
 	}
 }
 
-/** The text runs of an Office XML part (<a:t> in slides, <w:t> in Word), a paragraph per line. */
-function officeText(xml: string, run: 'a' | 'w'): string {
-	return xml
-		.replace(new RegExp(`</${run}:p>`, 'g'), '\n')
-		.replace(new RegExp(`<${run}:(?:br|tab)\\b[^>]*/>`, 'g'), ' ')
-		.replace(/<[^>]+>/g, '')
+/**
+ * The words of an Office XML part, a paragraph per line: only its text runs (<a:t> in slides, <w:t>
+ * in Word, <m:t> in equations). Everything else in there with text is for the program: animation
+ * names, table style ids, and fallback copies of the equations.
+ */
+export function officeText(xml: string): string {
+	return [...xml.replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>/g, '').matchAll(/<(?:a|w|m):t(?:\s[^>]*)?>([^<]*)<\/(?:a|w|m):t>|<\/(?:a|w):p>|<(?:a|w):(?:br|tab)\b[^>]*\/>/g)]
+		.map(([whole, words]) => words ?? (whole.startsWith('</') ? '\n' : ' '))
+		.join('')
 		.replace(/&lt;/g, '<')
 		.replace(/&gt;/g, '>')
 		.replace(/&quot;/g, '"')
@@ -134,23 +141,31 @@ async function slides(path: string): Promise<Piece[]> {
 			.map((k) => ({ k, n: Number(new RegExp(`^${prefix}(\\d+)\\.xml$`).exec(k)?.[1]) }))
 			.filter((x) => x.n > 0)
 			.sort((a, b) => a.n - b.n);
-	const notes = new Map(numbered('ppt/notesSlides/notesSlide').map(({ k, n }) => [n, officeText(zip.get(k)!().toString('utf8'), 'a')]));
+	const notes = new Map(numbered('ppt/notesSlides/notesSlide').map(({ k, n }) => [n, officeText(zip.get(k)!().toString('utf8'))]));
 	return numbered('ppt/slides/slide').map(({ k, n }) => {
 		const said = notes.get(n)?.replace(/^\s*\d+\s*$/m, '').trim();
-		return { place: `slide ${n}`, at: n, text: officeText(zip.get(k)!().toString('utf8'), 'a') + (said ? `\n\nSpeaker notes: ${said}` : '') };
+		return { place: `slide ${n}`, at: n, text: officeText(zip.get(k)!().toString('utf8')) + (said ? `\n\nSpeaker notes: ${said}` : '') };
 	});
 }
 
 async function word(path: string): Promise<Piece[]> {
 	const doc = readZip(await readFile(path)).get('word/document.xml');
 	if (!doc) throw new Error('no word/document.xml in it');
-	return [{ place: '', at: 0, text: officeText(doc().toString('utf8'), 'w') }];
+	return [{ place: '', at: 0, text: officeText(doc().toString('utf8')) }];
 }
 
 async function plainText(path: string, name: string): Promise<Piece[]> {
 	const text = (await readFile(path, 'utf8')).replace(/\u0000/g, '');
 	if (/\.(md|markdown)$/i.test(name)) return sectionsOf(text).map((s) => ({ place: s.heading, at: 0, text: s.body }));
 	return [{ place: '', at: 0, text }];
+}
+
+/** The lines of an SRT file with the second each starts at. */
+export function cuesOf(srt: string): Array<[number, string]> {
+	return srt.split(/\n\s*\n/).flatMap((block) => {
+		const m = /(\d+):(\d\d):(\d\d)[,.]\d+ --> [^\n]*\n([\s\S]+)/.exec(block);
+		return m ? [[Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]), m[4].replace(/\s+/g, ' ').trim()] as [number, string]] : [];
+	});
 }
 
 /** A transcript with times ([seconds, text] per line of speech) in stretches of about two minutes. */

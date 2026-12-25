@@ -8,6 +8,7 @@
  * With save=1 the result also lands in Drive: the owner picks a folder; a key saves into its own
  * folder, and only if it may add files there (it then counts as a file added with the key).
  */
+import { cuesOf } from '../search/extract.ts';
 import { randomHex } from '../platform/crypto.ts';
 import { KeyError, MB, type KeyRow } from '../cosmo/keys.ts';
 import { RUNNER_TYPES, TICKET_TTL_MS, TICKET_VERSION, sha256Hex, sha256Stream, signTicket } from '../runner/ticket.ts';
@@ -359,14 +360,16 @@ export async function keepText(db: Database, jobId: string, now: number): Promis
 	const job = await db.prepare('SELECT * FROM studio_jobs WHERE id = ?').bind(jobId).first<JobRow>();
 	const fileId = job && (JSON.parse(job.options_json || '{}') as { cosmo_file?: string }).cosmo_file;
 	if (!fileId || !['transcribe', 'ocr', 'lecture_notes'].includes(job.op)) return;
-	const text = String(summaryOf(job).transcript || '').slice(0, 400_000);
+	const { transcript, srt } = summaryOf(job) as { transcript?: string; srt?: string };
+	const text = String(transcript || '').slice(0, 400_000);
+	const cues = srt ? JSON.stringify(cuesOf(srt)) : '';
 	await db
 		.prepare(
-			`INSERT INTO drive_file_text (file_id, owner_id, source, text, updated_at)
-			 SELECT id, owner_id, ?, ?, ? FROM drive_files WHERE id = ? AND owner_id = ?
-			 ON CONFLICT(file_id) DO UPDATE SET source = excluded.source, text = excluded.text, updated_at = excluded.updated_at`
+			`INSERT INTO drive_file_text (file_id, owner_id, source, text, cues, updated_at)
+			 SELECT id, owner_id, ?, ?, ?, ? FROM drive_files WHERE id = ? AND owner_id = ?
+			 ON CONFLICT(file_id) DO UPDATE SET source = excluded.source, text = excluded.text, cues = excluded.cues, updated_at = excluded.updated_at`
 		)
-		.bind(text.trim() ? (job.op === 'ocr' ? 'ocr' : 'transcript') : 'none', text, now, fileId, job.owner_id)
+		.bind(text.trim() ? (job.op === 'ocr' ? 'ocr' : 'transcript') : 'none', text, cues, now, fileId, job.owner_id)
 		.run();
 }
 
