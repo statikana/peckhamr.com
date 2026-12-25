@@ -59,6 +59,7 @@ visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
 | How code reaches them (`services().site`, `services().index`, `env('NAME')`), and how tests replace them | `src/lib/server/platform/services.ts` |
 | Cookies and JSON answers / hashes and random ids | `src/lib/server/platform/http.ts` / `src/lib/server/platform/crypto.ts` |
 | Cosmo's page: the shell and the drive / the rig's disks / the list both use | `src/routes/cosmo/+page.svelte` / `src/lib/cosmo/rig/RigView.svelte` / `src/lib/cosmo/FileList.svelte` |
+| Search and Ask over everything: reading Cosmo's files (PDFs by page, slides, Word, text, transcripts) / the passages they and the notes become | `src/lib/server/search/documents.ts`, `extract.ts` / `search/store.ts` (in `index.sqlite`) |
 | Class notes: the view `/notes` and Cosmo share / their index of the vault / Ask / photos and lectures | `src/lib/notes/NotesView.svelte` / `src/lib/server/notes/vaultIndex.ts` / `src/lib/server/notes/ask.ts` / `src/lib/server/notes/jobs.ts` |
 | Cosmo's API: who may ask / what each action does, by topic | `src/routes/cosmo/api/+server.ts` / `src/lib/server/cosmo/api/` |
 | Cosmo's folder, and keeping the database in step with it | `src/lib/server/cosmo/tree.ts` |

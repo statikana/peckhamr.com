@@ -22,7 +22,8 @@ await esbuild.build({
 	...shared,
 	entryPoints: [resolve(rootDir, 'server/site/main.ts')],
 	outfile: resolve(rootDir, 'build/server.mjs'),
-	external: ['./handler.js']
+	// pdf.js finds its worker next to itself, so it stays in node_modules (which the rig's package has).
+	external: ['./handler.js', 'pdfjs-dist']
 });
 await esbuild.build({
 	...shared,

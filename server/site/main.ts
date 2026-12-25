@@ -28,6 +28,8 @@ import { runMaintenance } from '../../src/lib/server/platform/maintenance.ts';
 import { playerOf } from '../../src/lib/server/auth/players.ts';
 import { cosmoRoot, dataDir, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
 import { services } from '../../src/lib/server/platform/services.ts';
+import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
+import { syncDocuments } from '../../src/lib/server/search/documents.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
@@ -43,6 +45,24 @@ setInterval(() => getTree().sync().catch((err) => console.error('[peckhamr] cosm
 const syncNotes = () => getNotesIndex()?.sync().then((n) => void (n && log(`notes: ${n} changed`)), (err) => console.error('[peckhamr] notes sync failed:', err.message));
 await syncNotes();
 setInterval(syncNotes, 10_000).unref();
+
+// Cosmo's documents in the index that search and Ask look through: a little each minute, newest first.
+let indexing = false;
+const syncDocs = async () => {
+	if (indexing) return;
+	indexing = true;
+	try {
+		const { courses } = await noteCourses(services().index);
+		const r = await syncDocuments(services().site, services().index, getTree(), courses);
+		if (r.indexed || r.removed || r.failed) log(`documents: ${r.indexed} read, ${r.removed} gone, ${r.failed} unreadable${r.left ? `, ${r.left} to go` : ''}`);
+	} catch (err) {
+		console.error('[peckhamr] document index failed:', err);
+	} finally {
+		indexing = false;
+	}
+};
+void syncDocs();
+setInterval(syncDocs, 60_000).unref();
 
 function scheduleMaintenance() {
 	const now = new Date();
