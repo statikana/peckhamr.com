@@ -158,6 +158,8 @@ test('Status opens for Ryan', async () => {
 	for (const [path, text] of [['/status/', 'Status'], ['/status/log/', 'Log'], ['/status/visitors/', 'Visitors'], ['/status/storage/', 'Storage']] as const) {
 		const page = await site.open(path, { owner: true, phone: true });
 		await sees(page, text);
+		if (path === '/status/') await sees(page, 'Cosmo’s folder');
+		assert.equal(await page.getByText('failing for').count(), 0);
 		await page.close();
 	}
 });

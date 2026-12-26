@@ -19,6 +19,7 @@ import { series, uptime, type Point, type Uptime } from './history.ts';
 import { cost, wattsNow, type Watts } from './power.ts';
 import { env, services } from '../platform/services.ts';
 import { dataDir } from '../platform/platform.ts';
+import { taskStates, type TaskState } from '../platform/tasks.ts';
 
 export interface RigStatus {
 	updated_at: number;
@@ -82,6 +83,8 @@ export interface StatusReport {
 	/** API tokens and Cosmo links nobody has used for UNUSED_MS: candidates to revoke (Cosmo, Account). */
 	unusedKeys: Array<{ kind: 'token' | 'link'; name: string; last_used_at: number; created_at: number }>;
 	site: { version: string; started_at: number; node: string };
+	/** What the site does by itself (platform/tasks.ts). */
+	tasks: TaskState[];
 }
 
 const RUNNER_ONLINE_MS = 60_000;
@@ -228,6 +231,7 @@ export async function getStatus(now = Date.now()): Promise<StatusReport> {
 		uptime: up,
 		alerts,
 		unusedKeys,
+		tasks: taskStates(),
 		site: {
 			version: process.env.PECKHAMR_VERSION || 'dev',
 			started_at: Math.round(now - process.uptime() * 1000),

@@ -129,3 +129,9 @@ test('checkAlerts sends to signed-up devices, remembers it, and retries while no
 	assert.equal((await readAlerts(db))[0].notified, T0 + 2 * MIN);
 	db.close();
 });
+
+test('something the site does by itself that keeps failing is a problem, one that failed and recovered is not', () => {
+	const task = { every: 1, ran: T0, ok: 0, took: 1, running: false };
+	const found = findProblems(healthy(T0), goodNight(T0), T0, new Set(), { tasks: [{ ...task, name: 'Class notes', error: 'no folder', failing: T0 - 1000 }, { ...task, name: 'Fine', error: '', failing: 0 }] });
+	assert.deepEqual(found.map((p) => [p.key, p.after]), [['task:Class notes', 60 * 60_000]]);
+});

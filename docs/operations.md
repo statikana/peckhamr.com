@@ -40,6 +40,7 @@ Start at [`/status`](https://peckhamr.com/status), and its Log for when it began
 |---|---|
 | "Back soon" page | Is the rig on? Then `systemctl status peckhamr cloudflared-rig` |
 | Site errors | `journalctl -u peckhamr -e` |
+| Search, notes or Cosmo's list don't follow changes | "What the site does by itself" on `/status` says which task fails, and why |
 | `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status srv-cosmo.mount var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
 | TeX or Studio jobs stuck, or no answer from the chat, Ask or `opencode` | Does a game or a reservation have the GPU (`/status`)? If not, `journalctl -u rig-runner -e`, or `-u ollama` |
 | A note job says the note couldn't be saved | `journalctl -u vault-service -e` |

@@ -229,6 +229,17 @@
 			</section>
 
 			<section class="card">
+				<h2>What the site does by itself</h2>
+				<ul class="rows">
+					{#each st.tasks as t (t.name)}
+						<li><span>{t.name}</span><span class="muted" class:fail={!!t.failing}>{t.failing ? `failing for ${duration((st.now - t.failing) / 1000)}: ${t.error}` : t.ran ? ago(t.ran, st.now) : 'running for the first time'}</span></li>
+					{:else}
+						<li><span class="muted">Nothing here (only the built site runs these).</span></li>
+					{/each}
+				</ul>
+			</section>
+
+			<section class="card">
 				<h2>Storage</h2>
 				<p><a href="/status/storage/">What fills the disks</a></p>
 				{#if rig?.disks}

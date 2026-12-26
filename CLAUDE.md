@@ -19,6 +19,8 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 - A new server file goes in the area it serves, `src/lib/server/<area>/`: `platform`, `auth`, `cosmo`, `notes`, `search`, `blog`, `runner`, `studio`, `status`, `rig`.
 - Migrations: add a new numbered file, never edit an applied one.
 - `site.sqlite` holds everything real and is backed up; `index.sqlite` holds only what can be rebuilt, so it gets no nightly dump. Anything a person made or decided goes in `site`.
+- Scripts, fonts and libraries come from npm and are served from here, never from a CDN: the content policy in `vite.config.ts` stops anything else.
+- What the site does by itself starts in `server/site/main.ts` with `every(...)`, one line per task, so it shows on Status and one failing doesn't stop another.
 - Script-facing endpoints: SvelteKit refuses POST/PUT with a form content type, or none, unless `Origin` matches. Take raw bodies with a real `Content-Type`, and test against `npm run preview` (dev doesn't check).
 - Files in Cosmo can come from anyone with an upload link: sanitize whatever you render from them, and serve them so they can't run as pages (`streamFile.ts`).
 - Cosmo's folder is the truth and the `drive_*` tables in `site.sqlite` are its index. Anything that renames, moves, trashes or deletes drive rows goes through `tree.change()`; after adding a file, call `tree.sync()`. Never write into `/srv/cosmo` directly.

@@ -14,6 +14,7 @@ import { write } from './activity.ts';
 import { connection, forecast, type Slower } from './history.ts';
 import { readLaptopCopy, type LaptopCopy } from './laptopCopy.ts';
 import { readLecturesSeen, signInWanted, type LecturesSeen } from '../notes/arrivals.ts';
+import { taskStates, type TaskState } from '../platform/tasks.ts';
 import type { RigStatus, StatusReport } from './status.ts';
 import { notifyOwner, type Fetcher, type PushMessage } from '../platform/webPush.ts';
 
@@ -53,6 +54,8 @@ interface Known {
 	net?: Slower | null;
 	/** The laptop's daily copy (laptopCopy.ts). */
 	laptop?: LaptopCopy | null;
+	/** What the site does by itself, and how each went (platform/tasks.ts). */
+	tasks?: TaskState[];
 	/** When the laptop could last look for new lectures. */
 	lectures?: LecturesSeen | null;
 }
@@ -63,7 +66,7 @@ export function findProblems(
 	maintenance: StatusReport['maintenance'],
 	now: number,
 	open: ReadonlySet<string> = new Set(),
-	{ fills = {}, net = null, laptop = null, lectures = null }: Known = {}
+	{ fills = {}, net = null, laptop = null, lectures = null, tasks = [] }: Known = {}
 ): Problem[] {
 	const out: Problem[] = [];
 	const add = (key: string, title: string, body: string, minutes: number, every?: number) => out.push({ key, title, body, after: minutes * MIN, every });
@@ -131,6 +134,7 @@ export function findProblems(
 	}
 	// A laptop is closed or away for a few days now and then.
 	if (laptop?.at && now - laptop.at > 5 * DAY) add('laptop', `The laptop hasn't copied the rig for ${Math.floor((now - laptop.at) / DAY)} days`, laptop.error || "It's the only copy that isn't on the rig. It runs daily, when both are on.", 0);
+	for (const t of tasks) if (t.failing) add(`task:${t.name}`, `${t.name}: it keeps failing`, `${t.error}. It's one of the things the site does by itself: Status, and journalctl -u peckhamr on the rig.`, 60);
 	const signIn = signInWanted(lectures, now);
 	if (signIn) add('lectures', 'New lectures wait for a sign-in', `Open ${signIn} once in Firefox on the laptop. The rest happens by itself.`, 0, 4);
 	return out;
@@ -181,7 +185,7 @@ export async function checkAlerts(db: Database, rig: RigStatus | null, maintenan
 	const before = await readAlerts(db);
 	const announced = new Set(before.filter((p) => p.notified).map((p) => p.key));
 	const fills = Object.fromEntries(await Promise.all((rig?.disks ?? []).map(async (d) => [d.mount, await forecast(db, d.mount, d.avail, now)] as const)));
-	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, { fills, net: await connection(db, now), laptop: await readLaptopCopy(db), lectures: await readLecturesSeen(db) }), now);
+	const { state, send, log } = nextAlerts(before, findProblems(rig, maintenance, now, announced, { fills, net: await connection(db, now), laptop: await readLaptopCopy(db), lectures: await readLecturesSeen(db), tasks: taskStates() }), now);
 	for (const e of log) await write(db, e.what, e.title, e.detail, {}, now).catch((err) => console.error('[activity]', err));
 	// Only the owner can sign a device up (push_subscribe).
 	const owners = send.length ? (await db.prepare('SELECT DISTINCT owner_id FROM push_subscriptions').all<{ owner_id: string }>()).results : [];

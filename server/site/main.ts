@@ -29,6 +29,7 @@ import { OWNER_USER_ID } from '../../src/lib/server/auth/owner.ts';
 import { playerOf } from '../../src/lib/server/auth/players.ts';
 import { cosmoRoot, dataDir, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
 import { services } from '../../src/lib/server/platform/services.ts';
+import { every } from '../../src/lib/server/platform/tasks.ts';
 import { readNextPlan } from '../../src/lib/server/notes/dates.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
 import { syncHashes } from '../../src/lib/server/cosmo/duplicates.ts';
@@ -47,37 +48,35 @@ openAll();
 // Cosmo's folder and its index, in step before anyone asks. If the folder's disk is missing this
 // throws, and the site doesn't start.
 await getTree().sync({ full: true });
-setInterval(() => getTree().sync().catch((err) => console.error('[peckhamr] cosmo sync failed:', err)), 60_000).unref();
+void every(60_000, 'Cosmo’s folder', () => getTree().sync());
 
 // Class notes follow the vault. If its folder is missing the site still runs, with what it knew.
-const syncNotes = () => getNotesIndex()?.sync().then((n) => void (n && log(`notes: ${n} changed`)), (err) => console.error('[peckhamr] notes sync failed:', err.message));
-await syncNotes();
-setInterval(syncNotes, 10_000).unref();
+await every(10_000, 'Class notes', async () => {
+	const n = await getNotesIndex()?.sync();
+	if (n) log(`notes: ${n} changed`);
+});
 
-// Cosmo's documents in the index that search and Ask look through: a little each minute, newest first.
-let indexing = false;
-const syncDocs = async () => {
-	if (indexing) return;
-	indexing = true;
-	try {
-		const { courses } = await noteCourses(services().index);
-		const r = await syncDocuments(services().site, services().index, getTree(), courses);
-		if (r.indexed || r.removed || r.failed) log(`documents: ${r.indexed} read, ${r.removed} gone, ${r.failed} unreadable${r.left ? `, ${r.left} to go` : ''}`);
-		const v = await embedPending(services().index);
-		if (v.made) log(`vectors: ${v.made} made${v.left ? `, ${v.left} to go` : ''}`);
-		await syncHashes(services().site, services().index, getTree());
-		// Only on the rig: elsewhere there's no model to read them.
-		if (process.env.RIG_RUNNER_SECRET) await queueReadings(services(), getBucket(), getTree(), { ownerId: OWNER_USER_ID, runnerSecret: process.env.RIG_RUNNER_SECRET }, Date.now());
-		const plan = await readNextPlan(services().site, services().index, courses);
-		if (plan) log(`dates: read ${plan}`);
-	} catch (err) {
-		console.error('[peckhamr] document index failed:', err);
-	} finally {
-		indexing = false;
-	}
-};
-void syncDocs();
-setInterval(syncDocs, 60_000).unref();
+// What search and Ask look through: a little each minute, newest first. Each step by itself, so one
+// that keeps failing doesn't hold up the others.
+const MINUTE = 60_000;
+void every(MINUTE, 'Reading documents', async () => {
+	const { courses } = await noteCourses(services().index);
+	const r = await syncDocuments(services().site, services().index, getTree(), courses);
+	if (r.indexed || r.removed || r.failed) log(`documents: ${r.indexed} read, ${r.removed} gone, ${r.failed} unreadable${r.left ? `, ${r.left} to go` : ''}`);
+});
+void every(MINUTE, 'Search by meaning', async () => {
+	const v = await embedPending(services().index);
+	if (v.made) log(`vectors: ${v.made} made${v.left ? `, ${v.left} to go` : ''}`);
+});
+void every(MINUTE, 'Finding copies', () => syncHashes(services().site, services().index, getTree()));
+// Only on the rig: elsewhere there's no model to read them.
+const runnerSecret = process.env.RIG_RUNNER_SECRET;
+if (runnerSecret) void every(MINUTE, 'Pages for the rig to read', () => queueReadings(services(), getBucket(), getTree(), { ownerId: OWNER_USER_ID, runnerSecret }, Date.now()));
+void every(MINUTE, 'Exam dates', async () => {
+	const { courses } = await noteCourses(services().index);
+	const plan = await readNextPlan(services().site, services().index, courses);
+	if (plan) log(`dates: read ${plan}`);
+});
 
 function scheduleMaintenance() {
 	const now = new Date();
@@ -98,23 +97,23 @@ scheduleMaintenance();
 // Keep the rig's readings, and tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
 if (process.env.RIG_ALERTS === '1') {
 	if (process.env.PECKHAMR_VERSION) void noteVersion(getDb('site'), process.env.PECKHAMR_VERSION).catch((err) => console.error('[activity]', err));
-	let busy = false;
-	setInterval(async () => {
-		if (busy) return;
-		busy = true;
-		try {
-			const now = Date.now();
-			const rig = await readRig(now);
-			if (rig && !rig.stale) await record(getDb('site'), rig, now).catch((err) => console.error('[peckhamr] readings failed:', err));
-			const { messages, sent } = await checkAlerts(getDb('site'), rig, await readMaintenance(), now);
-			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
-			if (await sendWeekly(getDb('site'), services().files, now)) log('the weekly summary is sent');
-		} catch (err) {
-			console.error('[peckhamr] alert check failed:', err);
-		} finally {
-			busy = false;
-		}
-	}, 60_000).unref();
+	const readings = async () => {
+		const now = Date.now();
+		const rig = await readRig(now);
+		return { now, rig };
+	};
+	void every(MINUTE, 'The rig’s readings', async () => {
+		const { now, rig } = await readings();
+		if (rig && !rig.stale) await record(getDb('site'), rig, now);
+	});
+	void every(MINUTE, 'Alerts', async () => {
+		const { now, rig } = await readings();
+		const { messages, sent } = await checkAlerts(getDb('site'), rig, await readMaintenance(), now);
+		if (sent) log(`alerts sent: ${messages.join(' | ')}`);
+	});
+	void every(MINUTE, 'The weekly summary', async () => {
+		if (await sendWeekly(getDb('site'), services().files, Date.now())) log('the weekly summary is sent');
+	});
 }
 
 // adapter-node's request handler (static files, prerendered pages, then the app).
