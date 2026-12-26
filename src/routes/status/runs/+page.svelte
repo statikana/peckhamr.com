@@ -33,7 +33,7 @@
 		if (!mounted || !untrack(() => on)) return;
 		const id = shown;
 		untrack(() => (output = ''));
-		const from = new EventSource(`/status/runs/live/?id=${id}`);
+		const from = new EventSource(`/status/runs/live?id=${id}`);
 		from.addEventListener('state', (e) => {
 			live = JSON.parse(e.data);
 			void invalidateAll(); // the scripts, and what repeats
