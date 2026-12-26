@@ -174,15 +174,29 @@ Closed to everyone: what the `rig-files` user can't read (secrets, host keys, th
 
 ## Edge Worker
 
-`peckhamr-edge` ([`ops/edge`](../ops/edge)) is the only way in from the internet. It adds a secret header the server checks, passes on the visitor's address, retries page loads for a few seconds during a deploy, and shows the offline page when the rig is off.
+`peckhamr-edge` ([`ops/edge`](../ops/edge)) is the only way in from the internet. It adds a secret header the server checks, passes on the visitor's address, and retries page loads for a few seconds during a deploy. While the rig is off, visitors see the last copy of the public pages, and an offline page for everything else.
 
 It deploys separately from the site:
 
 ```bash
+node --test ops/edge/*.test.js
 cd ops/edge && npx wrangler deploy
 ```
 
 If the domain isn't attached afterwards, attach it under Workers > peckhamr-edge > Domains & Routes. Keep `routes` above `[vars]` in `wrangler.toml`, or that happens.
+
+For the uptime monitor there's `https://peckhamr.com/up`: 200 only when the rig itself answers, 503 otherwise, never from the copy.
+
+### The last copy
+
+[`last-copy.js`](../ops/edge/last-copy.js) keeps the front page, `/work/`, `/resume/`, `/blog/` and `/terminal/` in Workers KV, with their pictures, scripts, styles and fonts. Every hour the Worker asks the site for them, without a cookie, and writes what changed. A deploy takes it about an hour to follow, a look that fails changes nothing, and a post that's taken back leaves with the next look.
+
+- **What may get in** is the list at the top of that file, and only what the site shows everyone. A new public page needs a line there.
+- **To see it work:** `npx wrangler tail peckhamr-edge` in `ops/edge`, at :07, :17 and so on. It says how many files there are, or why nothing changed.
+- **To start over:** `npx wrangler kv key delete index --binding COPY --remote`. The next looks fill it again, and until then visitors get the offline page.
+- It stays within Cloudflare's free plan. The counts are in the file.
+
+**Setting it up** (once): `npx wrangler kv namespace create last-copy` in `ops/edge`, put the id it prints in `wrangler.toml`, deploy, and point UptimeRobot at `/up`. After about an hour the copy is whole.
 
 ## Secrets
 
