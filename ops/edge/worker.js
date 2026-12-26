@@ -4,6 +4,9 @@
 // The rig only serves requests through Cloudflare that carry X-Origin-Auth = ORIGIN_SECRET
 // (server/site/main.ts), so this Worker is the only way in. It also passes on what the site
 // would have seen on Cloudflare: the visitor's host, IP and request.cf (for metrics).
+// While the rig is off, visitors see the last copy of the public pages (last-copy.js).
+
+import { fromCopy, look } from './last-copy.js';
 
 // Cloudflare's own answers when the tunnel or rig is down (the site marks its own responses
 // with x-peckhamr-origin, so its real 5xx errors pass through untouched).
@@ -11,15 +14,17 @@ const ORIGIN_DOWN = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 
 const CF_FIELDS = ['country', 'region', 'regionCode', 'city', 'postalCode', 'timezone', 'asOrganization', 'asn', 'colo', 'latitude', 'longitude', 'continent'];
 
+const RETRY_MS = [1000, 2000];
+/** Once the rig didn't answer after all of that, this part of Cloudflare asks it only once for a while. */
+const NO_RETRY_MS = 15_000;
+let awayUntil = 0;
+
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
-		// Put together as text: with new URL(path, base), an address like //other.example would lead
-		// there, and take the secret and the visitor's cookies along.
-		const target = new URL(`https://${env.ORIGIN_HOST}${url.pathname}${url.search}`);
+		const idempotent = request.method === 'GET' || request.method === 'HEAD';
 
 		const headers = new Headers(request.headers);
-		headers.set('x-origin-auth', env.ORIGIN_SECRET || '');
 		headers.set('x-peckhamr-host', url.host);
 		headers.set('x-peckhamr-client-ip', request.headers.get('cf-connecting-ip') || '');
 		headers.set('x-forwarded-proto', url.protocol.replace(':', ''));
@@ -27,30 +32,53 @@ export default {
 		for (const k of CF_FIELDS) if (request.cf?.[k] !== undefined) cf[k] = request.cf[k];
 		headers.set('x-peckhamr-cf', JSON.stringify(cf));
 
-		const idempotent = request.method === 'GET' || request.method === 'HEAD';
-		const send = () =>
-			fetch(target, {
-				method: request.method,
-				headers,
-				body: idempotent ? undefined : request.body,
-				redirect: 'manual'
-			}).catch(() => null);
-		const down = (res) => !res || (ORIGIN_DOWN.has(res.status) && !res.headers.has('x-peckhamr-origin'));
+		const send = () => askRig(env, url.pathname + url.search, { method: request.method, headers, body: idempotent ? undefined : request.body }).catch(() => null);
 
 		let res = await send();
 		// A deploy restarts the site for a few seconds: retry GET/HEAD before showing the offline
 		// page. (Other methods can't be replayed; their body has been sent.)
-		for (const wait of idempotent ? RETRY_MS : []) {
+		for (const wait of idempotent && Date.now() > awayUntil ? RETRY_MS : []) {
 			if (!down(res)) break;
 			await res?.body?.cancel();
 			await new Promise((r) => setTimeout(r, wait));
 			res = await send();
 		}
-		return down(res) ? offline(request) : res;
+		if (idempotent) awayUntil = down(res) ? Math.max(awayUntil, Date.now() + NO_RETRY_MS) : 0;
+
+		// For the uptime monitor: does the rig itself answer? Never from the copy.
+		if (url.pathname === '/up' && idempotent) {
+			const up = !down(res) && res.status < 500;
+			await res?.body?.cancel();
+			return new Response(request.method === 'HEAD' ? null : up ? 'up\n' : 'down\n', { status: up ? 200 : 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+		}
+		if (!down(res)) return res;
+		await res?.body?.cancel();
+		return (await fromCopy(request, env.COPY)) ?? offline(request);
+	},
+
+	/** Keeps the last copy up to date (last-copy.js). */
+	async scheduled(_event, env) {
+		try {
+			console.log('last copy:', await look(env.COPY, (path, headers) => askRig(env, path, { headers: { ...headers, ...AS_NOBODY }, cache: 'no-store', cf: { scrapeShield: false } })));
+		} catch (err) {
+			// The rig is off, most likely. The copy stays as it was.
+			console.error('last copy: nothing changed:', err.message);
+		}
 	}
 };
 
-const RETRY_MS = [1000, 2000];
+/** What a look says about itself: peckhamr.com, but nobody in particular. No cookie, ever. */
+const AS_NOBODY = { 'user-agent': 'peckhamr-edge (last copy, bot)', 'x-peckhamr-host': 'peckhamr.com', 'x-peckhamr-client-ip': '0.0.0.0', 'x-forwarded-proto': 'https' };
+
+function askRig(env, path, { headers, ...init }) {
+	const h = new Headers(headers);
+	h.set('x-origin-auth', env.ORIGIN_SECRET || '');
+	// Put together as text: with new URL(path, base), an address like //other.example would lead
+	// there, and take the secret along.
+	return fetch(new URL(`https://${env.ORIGIN_HOST}${path}`), { ...init, headers: h, redirect: 'manual' });
+}
+
+const down = (res) => !res || (ORIGIN_DOWN.has(res.status) && !res.headers.has('x-peckhamr-origin'));
 
 function offline(request) {
 	const accept = request.headers.get('accept') || '';
@@ -58,7 +86,8 @@ function offline(request) {
 	if (!accept.includes('text/html')) {
 		return Response.json(
 			{ ok: false, error: 'peckhamr.com is offline for a bit. Try again in a few minutes.' },
-			{ status: 503, headers }
+			// To SvelteKit in an open tab: load whole pages from now on, so it gets to the copy.
+			{ status: 503, headers: { ...headers, 'X-SvelteKit-Version': 'away' } }
 		);
 	}
 	return new Response(OFFLINE_HTML, {

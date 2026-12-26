@@ -1,11 +1,11 @@
 # peckhamr-edge: the Worker on peckhamr.com (docs/operations.md, "Edge Worker").
-# It proxies every request through the Cloudflare Tunnel to the rig and shows an offline
-# page when the rig is off. Secret: ORIGIN_SECRET (wrangler secret put ORIGIN_SECRET), the
-# same value the rig's site has (sops, peckhamr-env).
+# It proxies every request through the Cloudflare Tunnel to the rig. When the rig is off it shows the
+# last copy of the public pages, and an offline page for the rest. Secret: ORIGIN_SECRET (wrangler
+# secret put ORIGIN_SECRET), the same value the rig's site has (sops, peckhamr-env).
 name = "peckhamr-edge"
 main = "worker.js"
 compatibility_date = "2026-10-17"
-workers_dev = true
+workers_dev = false
 preview_urls = false
 # Before any [table]: TOML puts every key after [vars] inside it, which once turned this into an
 # environment variable and left the domain unattached.
@@ -15,3 +15,12 @@ routes = [
 
 [vars]
 ORIGIN_HOST = "origin.peckhamr.com"
+
+# The last copy looks for changes every hour. The runs in between finish a look that was too much for
+# one, or try again after one that failed; mostly they see there's nothing to do.
+[triggers]
+crons = ["7,17,27,37,47,57 * * * *"]
+
+[[kv_namespaces]]
+binding = "COPY"
+id = "PUT-THE-ID-HERE" # npx wrangler kv namespace create last-copy
