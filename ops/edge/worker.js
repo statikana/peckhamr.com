@@ -14,7 +14,9 @@ const CF_FIELDS = ['country', 'region', 'regionCode', 'city', 'postalCode', 'tim
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
-		const target = new URL(url.pathname + url.search, `https://${env.ORIGIN_HOST}`);
+		// Put together as text: with new URL(path, base), an address like //other.example would lead
+		// there, and take the secret and the visitor's cookies along.
+		const target = new URL(`https://${env.ORIGIN_HOST}${url.pathname}${url.search}`);
 
 		const headers = new Headers(request.headers);
 		headers.set('x-origin-auth', env.ORIGIN_SECRET || '');
