@@ -1,7 +1,9 @@
 /** node --test ops/edge/ : the Worker with a fake rig and a fake KV. */
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
-import { fromCopy, keptAs, look, needs, read, refuses, steady } from './last-copy.js';
+import { fromCopy, keptAs, look, needs, read, refuses, steady, limit } from './last-copy.js';
+
+limit.fetches = 20;
 
 const HOUR = 3600_000;
 const NOON = Date.UTC(2026, 11, 26, 12);

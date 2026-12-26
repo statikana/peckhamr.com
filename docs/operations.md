@@ -189,14 +189,14 @@ For the uptime monitor there's `https://peckhamr.com/up`: 200 only when the rig 
 
 ### The last copy
 
-[`last-copy.js`](../ops/edge/last-copy.js) keeps the front page, `/work/`, `/resume/`, `/blog/` and `/terminal/` in Workers KV, with their pictures, scripts, styles and fonts. Every hour the Worker asks the site for them, without a cookie, and writes what changed. A deploy takes it about an hour to follow, a look that fails changes nothing, and a post that's taken back leaves with the next look.
+[`last-copy.js`](../ops/edge/last-copy.js) keeps the front page, `/work/`, `/resume/`, `/blog/` and `/terminal/` in Workers KV, with their pictures, scripts, styles and fonts. Every hour the Worker asks the site for them, without a cookie, and writes what changed. A deploy takes it an hour or two to follow, a look that fails changes nothing, and a post that's taken back leaves with the next look.
 
 - **What may get in** is the list at the top of that file, and only what the site shows everyone. A new public page needs a line there.
 - **To see it work:** `npx wrangler tail peckhamr-edge` in `ops/edge`, at :07, :17 and so on. It says how many files there are, or why nothing changed.
 - **To start over:** `npx wrangler kv key delete index --binding COPY --remote`. The next looks fill it again, and until then visitors get the offline page.
 - It stays within Cloudflare's free plan. The counts are in the file.
 
-**Setting it up** (once): `npx wrangler kv namespace create last-copy` in `ops/edge`, put the id it prints in `wrangler.toml`, deploy, and point UptimeRobot at `/up`. After about an hour the copy is whole.
+**Setting it up** (once): `npx wrangler kv namespace create last-copy` in `ops/edge`, put the id it prints in `wrangler.toml`, deploy, and point UptimeRobot at `/up`. After an hour or two the copy is whole.
 
 ## Secrets
 

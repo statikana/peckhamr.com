@@ -15,8 +15,9 @@
 // Contents are written first and `index` last, so a look that fails halfway changes nothing.
 //
 // What the free plan allows, and what this uses:
-//   50 fetches and 10 ms of work a run: a run does 20 fetches (about 5 ms), the next one goes on. An
-//   hourly look takes two runs, the first one after a deploy about five.
+//   50 fetches and 10 ms of work a run: a run does 8 fetches (20 took 28 ms on 2026-12-26), the next
+//   one goes on. An hourly look takes about four of the six runs in an hour, the first one after a
+//   deploy an hour or two.
 //   1,000 writes a day: about 50 when nothing changes (24 looks, each writes `look` and `index`). A
 //   deploy changes every page and most scripts, about 100 more. However many there are, it stops at
 //   WRITES_A_DAY, with the copy from before still whole.
@@ -40,7 +41,8 @@ const HEADERS = ['content-type', 'content-security-policy', 'strict-transport-se
 
 const LOOK_EVERY = 55 * 60_000;
 const LOOK_WITHIN = 3 * 3600_000;
-const FETCHES_A_RUN = 20;
+/** Fetches a run. The tests set their own. */
+export const limit = { fetches: 8 };
 const WRITES_A_DAY = 900;
 const ALL_WRITES_A_DAY = 950; // `index` and `look` may use the difference
 const BIGGEST = 10_000_000;
@@ -126,7 +128,7 @@ export async function look(kv, ask, now = Date.now()) {
 	let news = false; // something was written that only `state` knows of
 
 	const get = async (path, headers) => {
-		if (fetches >= FETCHES_A_RUN) throw new Later('more in the next run');
+		if (fetches >= limit.fetches) throw new Later('more in the next run');
 		fetches++;
 		const res = await ask(path, headers).catch(() => null);
 		if (!res?.headers.has('x-peckhamr-origin') || res.status >= 500) {
@@ -199,7 +201,7 @@ export async function look(kv, ask, now = Date.now()) {
 		await tidy(kv, index, done);
 		return `${Object.keys(done).length} files, ${fetches} fetched`;
 	} catch (err) {
-		if ((news || fetches === FETCHES_A_RUN) && state.writes < ALL_WRITES_A_DAY) {
+		if ((news || fetches === limit.fetches) && state.writes < ALL_WRITES_A_DAY) {
 			state.writes++;
 			await kv.put('look', JSON.stringify(state));
 		}
