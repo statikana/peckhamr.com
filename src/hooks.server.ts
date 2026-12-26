@@ -1,4 +1,5 @@
 import type { Handle } from '@sveltejs/kit/hooks';
+import { toTailnet } from './lib/server/auth/door.ts';
 import { currentRequest } from './lib/server/platform/current.ts';
 
 /** Pages that moved: first part of the old path -> where it is now. Old links get a permanent redirect. */
@@ -80,6 +81,9 @@ export function createHandle(): Handle {
 		if (renamedRedirect) {
 			return renamedRedirect;
 		}
+
+		const tailnet = toTailnet(event.request, event.url);
+		if (tailnet) return new Response(null, { status: 302, headers: { Location: tailnet, 'Cache-Control': 'no-store', Vary: 'Cookie' } });
 
 		return resolve(event);
 	}

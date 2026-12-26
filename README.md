@@ -61,7 +61,7 @@ Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code i
 | The launcher (Ctrl K); new apps go in its `TOOLS` | `src/lib/ToolLauncher.svelte` |
 | Databases, files, settings, and replacing them in tests | `src/lib/server/platform/services.ts` |
 | Schemas | `migrations/`: `auth` and `drive` make up `site.sqlite`, `index` is `index.sqlite` |
-| Sign-in | `src/lib/server/auth/` |
+| Sign-in, and who Tailscale vouches for | `src/lib/server/auth/`, `door.ts` in it |
 | Cosmo's folder and its index / its API | `src/lib/server/cosmo/tree.ts` / `src/lib/server/cosmo/api/` |
 | The rig's disks | `src/lib/server/rig/`, `server/files/main.ts` |
 | Notes: reading the vault / new lectures, photos of pages | `src/lib/server/notes/vaultIndex.ts` / `arrivals.ts`, `jobs.ts` |

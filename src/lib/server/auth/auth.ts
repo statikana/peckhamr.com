@@ -2,6 +2,7 @@ import { randomHex, randomPairCode, sha256Hex, timingSafeEqualStr } from '../pla
 import { inferDeviceLabel, jsonResponse, parseCookies } from '../platform/http.ts';
 import { services } from '../platform/services.ts';
 import { note } from '../status/activity.ts';
+import { isOwnerByTailscale } from './door.ts';
 import { OWNER_USER_ID } from './owner.ts';
 
 export { OWNER_USER_ID };
@@ -28,7 +29,7 @@ export interface AuthUser {
 export interface AuthContext {
 	user: AuthUser;
 	isOwner: boolean;
-	authMethod: 'session' | 'api_token';
+	authMethod: 'session' | 'api_token' | 'tailscale';
 	sessionToken?: string;
 }
 
@@ -266,6 +267,9 @@ export async function resolveAuth(
 			};
 		}
 	}
+
+	// Over Tailscale the device itself is the sign-in.
+	if (isOwnerByTailscale(request)) return { user: await getOwnerUser(db), isOwner: true, authMethod: 'tailscale' };
 
 	// 3. Browser / Device session cookie or token
 	const sessionToken = extractSessionToken(request);

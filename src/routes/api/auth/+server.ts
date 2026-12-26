@@ -1,4 +1,4 @@
-import { viaOf } from '../../../lib/server/rig/files.ts';
+import { viaOf } from '../../../lib/server/auth/door.ts';
 import type { RequestHandler } from '@sveltejs/kit';
 import {
 	addEmailAlias,

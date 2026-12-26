@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import favicon from '/src/assets/favicon.ico';
 	import ToolLauncher from '../lib/ToolLauncher.svelte';
 	import AuthNotice from '../lib/bloom/AuthNotice.svelte';
 	import { FONT_FACES_HTML, PRELOAD_FONTS } from '../lib/bloom/fonts';
+	import { opensElsewhere } from '../lib/doors';
 	import '../lib/bloom/bloom.css';
 
 	let { children } = $props();
@@ -25,6 +26,11 @@
 			return '';
 		}
 	}
+	beforeNavigate(({ from, to, cancel, willUnload }) => {
+		if (willUnload || !to?.url || !opensElsewhere(to.url.pathname) || (from?.url && opensElsewhere(from.url.pathname))) return;
+		cancel();
+		location.href = to.url.href; // the server sends it on
+	});
 	let lastTrackedPath = '';
 	afterNavigate(({ from, to }) => {
 		try {

@@ -9,6 +9,7 @@
 	import Dialog from '../../lib/cosmo/Dialog.svelte';
 	import DuplicatesDialog from '../../lib/cosmo/DuplicatesDialog.svelte';
 	import VersionsDialog from '../../lib/cosmo/VersionsDialog.svelte';
+	import DoorNote from '../../lib/cosmo/DoorNote.svelte';
 	import DriveAuthGate from '../../lib/cosmo/DriveAuthGate.svelte';
 	import FileList, { type Item } from '../../lib/cosmo/FileList.svelte';
 	import LinkList from '../../lib/cosmo/LinkList.svelte';
@@ -583,6 +584,7 @@
 	{:else if !isOwner}
 		<DriveAuthGate nextPath={pairCode ? `/cosmo?pair=${pairCode}` : '/cosmo'} deniedEmail={user?.email || user?.username || ''} oauthConfigured={oauth} onAuthenticated={signedIn} />
 	{:else}
+		<DoorNote />
 		<div class="work">
 			{#if drawer}<button type="button" class="shade" aria-label="Close the menu" onclick={() => (drawer = false)}></button>{/if}
 			<aside class:open={drawer}>

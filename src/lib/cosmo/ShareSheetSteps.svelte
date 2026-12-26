@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { publicOrigin } from '../doors';
 	/** How to send things to an upload link from an iPhone's share sheet: a Shortcut, made once. */
 	let { token, closes = false }: { token: string; /** The link has an end. */ closes?: boolean } = $props();
-	const address = $derived(`${location.origin}/cosmo/api/key?token=${token}`);
+	const address = $derived(`${publicOrigin()}/cosmo/api/key?token=${token}`);
 	let copied = $state(false);
 	async function copy() {
 		await navigator.clipboard.writeText(address).then(() => (copied = true), () => {});

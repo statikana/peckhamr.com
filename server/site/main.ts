@@ -9,7 +9,8 @@
  * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), COSMO_ROOT (/srv/cosmo), PORT (3000; on the rig 3003, behind the front door: ~/nixos/modules/rig/site/front-door.nix), HOST (127.0.0.1),
  * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT. TAILNET_PORT opens a second
  * port on localhost for `tailscale serve` alone: whatever arrives there came over Tailscale, and
- * only such requests may open the rig's files.
+ * only such requests may open the rig's files. There Tailscale also says who it is, so nobody signs in
+ * (src/lib/server/auth/door.ts). TAILNET_OWNER_FILE names the account, RIG_TAILNET_URL the address.
  *
  * MAGIC_URL and MAGIC_PROXY_SECRET: where Magic's own service listens (magic.ts here).
  *
@@ -137,6 +138,7 @@ const magic = process.env.MAGIC_URL
 function admit(req: IncomingMessage, tailnet: boolean): boolean {
 	const h = req.headers;
 	delete h['x-peckhamr-via'];
+	if (!tailnet) for (const k of Object.keys(h)) if (k.startsWith('tailscale-')) delete h[k]; // only `tailscale serve` may say who it is
 	const given = Buffer.from(one(h['x-origin-auth']));
 	const fromEdge = originSecret.length > 0 && given.length === originSecret.length && timingSafeEqual(given, originSecret);
 	delete h['x-origin-auth'];
@@ -161,6 +163,11 @@ const serve = (tailnet: boolean) => {
 		}
 		// Lets the edge Worker tell this site's own errors from Cloudflare's "origin down" pages.
 		res.setHeader('x-peckhamr-origin', '1');
+		// What isn't Ryan's alone is at the public address, where its cookies and its services are.
+		if (tailnet && /^\/(magic|courses)([/?]|$)/.test(req.url || '')) {
+			res.writeHead(302, { Location: PUBLIC_ORIGIN + req.url });
+			return void res.end();
+		}
 		if (magic && forMagic(req.url)) return void magic.request(req, res);
 		handler(req, res, () => {
 			res.statusCode = 404;
@@ -168,7 +175,7 @@ const serve = (tailnet: boolean) => {
 		});
 	});
 	http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-		if (!magic || !forMagic(req.url) || !admit(req, tailnet)) return void socket.destroy();
+		if (tailnet || !magic || !forMagic(req.url) || !admit(req, tailnet)) return void socket.destroy();
 		void magic.upgrade(req, socket, head, one(req.headers['x-peckhamr-host']));
 	});
 	return http;

@@ -91,7 +91,7 @@ export async function recordHit(
 	let isOwner = 0;
 	try {
 		const auth = await resolveAuth(request);
-		if (auth && auth.authMethod === 'session') {
+		if (auth && auth.authMethod !== 'api_token') {
 			userId = auth.user.id;
 			userEmail = auth.user.email;
 			isOwner = auth.isOwner ? 1 : 0;

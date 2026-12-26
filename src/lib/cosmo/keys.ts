@@ -1,5 +1,7 @@
 /** Client-side shapes and wording for Cosmo access keys (see lib/server/cosmo/keys.ts). */
 
+import { publicOrigin } from '../doors.ts';
+
 export type Scope = 'none' | 'own' | 'all';
 
 export interface KeyRow {
@@ -69,7 +71,7 @@ export function matchPreset(p: PermState, type: 'folder' | 'file'): Preset | nul
 }
 
 export function keyUrl(token: string): string {
-	return `${typeof window === 'undefined' ? '' : window.location.origin}/cosmo/k/${token}`;
+	return `${publicOrigin()}/cosmo/k/${token}`;
 }
 
 export function fmtSize(bytes: number): string {

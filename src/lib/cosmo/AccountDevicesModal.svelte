@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onTailnet, PUBLIC_ORIGIN } from '../doors';
+
 	interface IdentityRow {
 		provider: string;
 		provider_id: string;
@@ -256,6 +258,13 @@
 		return `${can.join(', ') || 'nothing'} in ${l.target_name || 'a deleted folder'}`;
 	}
 
+	/** Coming back to the Tailscale address asks again whether to stay with it. */
+	function forgetDoor() {
+		try {
+			localStorage.removeItem('cosmo-door');
+		} catch {}
+	}
+
 	async function signOut() {
 		await fetch('/api/auth', {
 			method: 'POST',
@@ -449,7 +458,12 @@
 			</div>
 
 			<div class="mfoot">
-				<button type="button" class="btn-danger-sm" onclick={signOut}>Sign Out This Device</button>
+				{#if onTailnet()}
+					<a class="btn-ghost" href="{PUBLIC_ORIGIN}/api/door?to=public" onclick={forgetDoor}>Use peckhamr.com on this device</a>
+				{:else}
+					<button type="button" class="btn-danger-sm" onclick={signOut}>Sign Out This Device</button>
+					<a class="btn-ghost" href="/api/door?to=tailnet" rel="external">Use the Tailscale address on this device</a>
+				{/if}
 				<button type="button" class="btn-ghost" onclick={onClose}>Done</button>
 			</div>
 		</div>
@@ -683,6 +697,8 @@
 	}
 	.mfoot {
 		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
 		align-items: center;
 		justify-content: space-between;
 		padding: 0.7rem 1.1rem;

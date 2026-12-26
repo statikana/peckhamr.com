@@ -6,24 +6,13 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
 import { servedType } from '../../cosmo/rig/fileTypes.ts';
 import { ownerSignInTime, resolveAuth } from '../auth/auth.ts';
+import { viaOf, type Via } from '../auth/door.ts';
 import { OWNER_NAME } from '../auth/owner.ts';
 import { disposition } from '../platform/http.ts';
 import { services } from '../platform/services.ts';
 import { note, STRANGER } from '../status/activity.ts';
 
 export const OUTSIDE_MS = 12 * 3600 * 1000;
-
-export type Via = 'tailnet' | 'edge' | 'local';
-
-/**
- * Which way a request came in. server/site/main.ts sets the header itself and drops any the
- * visitor sent. RIG_ACCESS_LOCAL=1 is for working on the page with `npm run dev`.
- */
-export function viaOf(request: Request): Via {
-	const via = request.headers.get('x-peckhamr-via');
-	if (via === 'tailnet' || via === 'edge') return via;
-	return process.env.RIG_ACCESS_LOCAL === '1' ? 'tailnet' : 'local';
-}
 
 export interface RigAccess {
 	allowed: boolean;
