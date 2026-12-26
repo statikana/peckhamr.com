@@ -15,7 +15,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 |---|---|
 | `/`, `/work/<id>`, `/resume` | Who I am, a page for each project and job, the résumé |
 | `/blog` | Posts, as Markdown files in Cosmo's `Blog` folder. I write them at `/blog/write` or in any editor |
-| `/notes` | Class notes from my Obsidian vault, read-only |
+| `/notes` | Class notes from my Obsidian vault, read-only. Private, except those with a `published:` day |
 | `/courses` | UMich course planner, with a JSON API under `/courses/api` |
 | `/studio` | Convert, trim, OCR and transcribe media, in the browser or on the rig |
 | `/tex` | LaTeX editor with a live preview, and PDFs built on the rig |

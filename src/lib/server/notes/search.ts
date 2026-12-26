@@ -1,6 +1,7 @@
 /** Search in the class notes, by section: their passages in the index (search/store.ts, kept by notes/vaultIndex.ts). */
 import { mathText } from '../../notes/mathText.ts';
 import { plain } from '../../notes/sections.ts';
+import { PUBLIC } from './vaultIndex.ts';
 
 export interface NoteHit {
 	path: string;
@@ -26,8 +27,15 @@ export function ftsWords(q: string): string[] {
 	return (telling.length ? telling : words).slice(0, 16);
 }
 
+interface Options {
+	course?: string;
+	limit?: number;
+	/** Only what anyone may read on this day; '' for all of it. */
+	publicOn?: string;
+}
+
 /** The best sections. All the words first; if too little has them all, any of them. */
-export async function searchSections(db: Database, q: string, { course = '', limit = 20, lastIsPrefix = true } = {}): Promise<SectionHit[]> {
+export async function searchSections(db: Database, q: string, { course = '', limit = 20, publicOn = '', lastIsPrefix = true }: Options & { lastIsPrefix?: boolean } = {}): Promise<SectionHit[]> {
 	const words = ftsWords(q);
 	if (!words.length) return [];
 	const terms = words.map((w, i) => `"${w}"${lastIsPrefix && i === words.length - 1 ? '*' : ''}`);
@@ -39,10 +47,10 @@ export async function searchSections(db: Database, q: string, { course = '', lim
 					`SELECT n.path, p.course, p.title, p.place AS heading, p.body, n.updated_at,
 					        snippet(passage_words, 2, '', '', ' … ', 28) AS snippet
 					 FROM passage_words w JOIN passages p ON p.id = w.rowid JOIN notes n ON n.path = substr(p.source, 6)
-					 WHERE passage_words MATCH ? AND p.kind = 'note' AND (? = '' OR p.course = ?)
+					 WHERE passage_words MATCH ? AND p.kind = 'note' AND (? = '' OR p.course = ?) AND (? = '' OR (${PUBLIC}))
 					 ORDER BY bm25(passage_words, 6.0, 4.0, 1.0) LIMIT ?`
 				)
-				.bind(match, course, course, limit)
+				.bind(match, course, course, publicOn, publicOn, limit)
 				.all<SectionHit>()
 		).results;
 	const all = await run(terms.join(' AND '));
@@ -59,8 +67,8 @@ export const unmarked = (s: string) =>
 		.trim();
 
 /** One hit per note, its best section. */
-export async function searchNotes(db: Database, q: string, { course = '', limit = 20 } = {}): Promise<NoteHit[]> {
+export async function searchNotes(db: Database, q: string, { course = '', limit = 20, publicOn = '' }: Options = {}): Promise<NoteHit[]> {
 	const out = new Map<string, NoteHit>();
-	for (const { body: _, ...hit } of await searchSections(db, q, { course, limit: limit * 4 })) if (!out.has(hit.path)) out.set(hit.path, hit);
+	for (const { body: _, ...hit } of await searchSections(db, q, { course, publicOn, limit: limit * 4 })) if (!out.has(hit.path)) out.set(hit.path, hit);
 	return [...out.values()].slice(0, limit);
 }

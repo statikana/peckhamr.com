@@ -29,9 +29,10 @@
 		onToggleTheme?: () => void;
 	} = $props();
 
-	const TOOLS: Tool[] = [
+	/** Only for Ryan: the class notes are private, apart from what's published. */
+	const NOTES: Tool = { id: 'notes', label: 'Notes', hint: 'Class notes to read and search', keywords: 'markdown latex study lectures obsidian vault', href: '/cosmo/#notes', tint: 't5' };
+	const ALL: Tool[] = [
 		{ id: 'cosmo', label: 'Cosmo', hint: 'Files, share links, clipboard', keywords: 'drive cloud folders storage upload sync', href: '/cosmo', tint: 't2' },
-		{ id: 'notes', label: 'Notes', hint: 'Class notes to read and search', keywords: 'markdown latex study lectures obsidian vault', href: '/notes', tint: 't5' },
 		{ id: 'studio', label: 'Studio', hint: 'Convert, trim, transcribe', keywords: 'media ffmpeg pdf audio video ocr transcribe', href: '/studio', tint: 't1' },
 		{ id: 'courses', label: 'Courses', hint: 'UMich degree planner', keywords: 'degree audit flowchart roadmap minors eecs schedule', href: '/courses', tint: 't4' },
 		{ id: 'tex', label: 'TeX', hint: 'LaTeX editor and PDFs', keywords: 'compile katex math paper overleaf', href: '/tex', tint: 't3' },
@@ -59,6 +60,7 @@
 	let bodyEl = $state<HTMLElement | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
 
+	const TOOLS = $derived(isOwner ? [ALL[0], NOTES, ...ALL.slice(1)] : ALL);
 	const extras = $derived(isOwner ? [RESUME, STATUS] : [RESUME]);
 	const isHere = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname === href || page.url.pathname.startsWith(`${href}/`));
 

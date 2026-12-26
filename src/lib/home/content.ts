@@ -86,8 +86,8 @@ export const projects: Thing[] = [
 	{
 		id: 'website',
 		name: 'This website',
-		line: 'Also has my class notes, a course planner and a few tools.',
-		about: 'I made it with Svelte and TypeScript. It runs on a computer at home, along with my class notes, a course planner for Michigan, a LaTeX editor and tools for photos, audio and video.',
+		line: 'Also has a course planner and a few tools.',
+		about: 'I made it with Svelte and TypeScript. It runs on a computer at home, along with a course planner for Michigan, a LaTeX editor and tools for photos, audio and video.',
 		links: [{ label: 'Code', href: 'https://github.com/statikana/peckhamr.com' }]
 	}
 ];

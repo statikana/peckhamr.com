@@ -1,6 +1,6 @@
 /**
- * The class notes, public and read-only. They come from the vault on the rig: notes/vaultIndex.ts keeps
- * this database in step and decides what is public.
+ * The class notes, read-only. They come from the vault on the rig: notes/vaultIndex.ts keeps this
+ * database in step. Ryan reads all of them; everyone else those that are published.
  *   GET ?action=tree                  every note, without its text
  *   GET ?action=note&path=            one note
  *   GET ?action=search&q=[&course=]   the best sections
@@ -12,6 +12,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { RequestHandler } from '@sveltejs/kit';
+import { dayOf } from '../../../lib/blog/post.ts';
 import { normalizeNotePath } from '../../../lib/notes/organization.ts';
 import { isSearcher, requireOwner, resolveAuth } from '../../../lib/server/auth/auth.ts';
 import { API_CORS_HEADERS, disposition } from '../../../lib/server/platform/http.ts';
@@ -24,6 +25,7 @@ import { lecturesArrived, saveLecturesSeen } from '../../../lib/server/notes/arr
 import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
 import { courseOverview } from '../../../lib/server/notes/overview.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
+import { PUBLIC } from '../../../lib/server/notes/vaultIndex.ts';
 import { getNotesIndex, waitUntil } from '../../../lib/server/platform/platform.ts';
 
 export const trailingSlash = 'ignore';
@@ -49,21 +51,23 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const db = services().index;
 	const action = url.searchParams.get('action') || 'tree';
 
+	const owner = !!(await resolveAuth(request).catch(() => null))?.isOwner;
+	const today = dayOf();
+	/** Everyone else: only what's published. */
+	const may = `(${owner ? 1 : 0} OR (${PUBLIC}))`;
+
 	if (action === 'tree') {
-		const [rows, auth] = await Promise.all([
-			db.prepare('SELECT path, course, title, sha256, size_bytes, updated_at, doc_date, tags_json FROM notes ORDER BY course, path').all<Record<string, unknown>>(),
-			resolveAuth(request).catch(() => null)
-		]);
+		const { results } = await db.prepare(`SELECT path, course, title, sha256, size_bytes, updated_at, doc_date, tags_json, published FROM notes WHERE ${may} ORDER BY course, path`).bind(today).all<Record<string, unknown>>();
 		return jsonResponse({
 			ok: true,
-			is_owner: !!auth?.isOwner,
-			notes: rows.results.map(({ tags_json, ...n }) => ({ ...n, tags: tagsOf(tags_json) }))
+			is_owner: owner,
+			notes: results.map(({ tags_json, published, ...n }) => ({ ...n, tags: tagsOf(tags_json), public: !!published && String(published) <= today }))
 		});
 	}
 
 	if (action === 'note') {
 		const path = normalizeNotePath(url.searchParams.get('path') || '');
-		const note = path && (await db.prepare('SELECT path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json FROM notes WHERE path = ?').bind(path).first<Record<string, unknown>>());
+		const note = path && (await db.prepare(`SELECT path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json FROM notes WHERE path = ? AND ${may}`).bind(path, today).first<Record<string, unknown>>());
 		if (!note) return jsonResponse({ ok: false, error: 'Note not found' }, 404);
 		const { tags_json, ...n } = note;
 		return jsonResponse({ ok: true, note: { ...n, tags: tagsOf(tags_json) } });
@@ -71,19 +75,19 @@ export const GET: RequestHandler = async ({ url, request }) => {
 
 	if (action === 'search') {
 		const course = (url.searchParams.get('course') || '').trim().toLowerCase();
-		return jsonResponse({ ok: true, hits: await searchNotes(db, url.searchParams.get('q') || '', { course: course === 'all' ? '' : course, limit: 20 }) });
+		return jsonResponse({ ok: true, hits: await searchNotes(db, url.searchParams.get('q') || '', { course: course === 'all' ? '' : course, limit: 20, publicOn: owner ? '' : today }) });
 	}
 
 	if (action === 'asset') {
-		// Only files that published notes show are in the table (notes/vaultIndex.ts).
+		// Only files that notes show are in the table (notes/vaultIndex.ts).
 		const path = (url.searchParams.get('path') || '').replace(/^\/+/, '').replace(/^classes\//, '');
-		const row = await db.prepare('SELECT mime_type, sha256 FROM note_assets WHERE path = ?').bind(path).first<{ mime_type: string; sha256: string }>();
+		const row = await db.prepare(`SELECT mime_type, sha256 FROM note_assets WHERE path = ? AND ${may}`).bind(path, today).first<{ mime_type: string; sha256: string }>();
 		const file = row && (await getNotesIndex()?.open(path));
 		const st = file && (await stat(file).catch(() => null));
 		if (!row || !file || !st) return jsonResponse({ ok: false, error: 'File not found' }, 404);
 		const headers = {
 			'Content-Type': row.mime_type,
-			'Cache-Control': 'public, max-age=3600',
+			'Cache-Control': 'private, max-age=3600',
 			ETag: `"${row.sha256}"`,
 			'X-Content-Type-Options': 'nosniff',
 			// An SVG opened by itself must not run as a page of this site.

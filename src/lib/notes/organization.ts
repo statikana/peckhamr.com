@@ -9,6 +9,8 @@ export interface NoteSummaryItem {
 	updated_at: number;
 	doc_date?: string;
 	tags?: string[];
+	/** Anyone may read it. */
+	public?: boolean;
 }
 
 export interface CourseMeta {
@@ -26,6 +28,8 @@ export interface FrontmatterMeta {
 	course: string;
 	/** The recording in Cosmo a lecture note is from. */
 	recording: string;
+	/** The day from which anyone may read it, or '' for never. */
+	published: string;
 }
 
 export const COURSE_CATALOG: Record<string, CourseMeta> = {
@@ -153,6 +157,7 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 	let date = '';
 	let course = '';
 	let recording = '';
+	let published = '';
 	const tags: string[] = [];
 
 	let body = text;
@@ -191,6 +196,9 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 					date = dm ? dm[1] : v.replace(/^["']|["']$/g, '');
 				} else if (k === 'course' && v) {
 					course = v.replace(/^["']|["']$/g, '');
+				} else if (k === 'published') {
+					// A day, like a post's (blog/post.ts). Anything else leaves it private.
+					published = /^["']?(\d{4}-\d{2}-\d{2})/.exec(v)?.[1] ?? '';
 				} else if (k === 'recording' && v) {
 					recording = v.replace(/^["']|["']$/g, '');
 				} else if (k === 'tags' || k === 'tag') {
@@ -236,7 +244,8 @@ export function extractFrontmatterMeta(markdown: string, fallbackStem = 'Untitle
 		date,
 		tags: uniqueTags,
 		course,
-		recording
+		recording,
+		published
 	};
 }
 

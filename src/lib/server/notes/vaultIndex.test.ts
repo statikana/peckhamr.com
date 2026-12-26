@@ -7,7 +7,7 @@ import { embedsOf, resolveNotePath, sectionsOf } from '../../notes/sections.ts';
 import { dumpDatabase } from '../platform/maintenance.ts';
 import { ftsWords, searchNotes, searchSections } from './search.ts';
 import { openSqlite } from '../platform/sqlite.ts';
-import { NotesIndex } from './vaultIndex.ts';
+import { NotesIndex, PUBLIC } from './vaultIndex.ts';
 
 function vault(t: { after(fn: () => void): void }) {
 	const root = mkdtempSync(join(tmpdir(), 'vault-'));
@@ -119,4 +119,25 @@ test('note text: embeds, paths and sections', () => {
 	assert.equal(resolveNotePath('quantum/L.md', '../../x.png'), null);
 	assert.equal(resolveNotePath('quantum/L.md', '.git/config'), null);
 	assert.deepEqual(sectionsOf('---\na: b\n---\ntop\n# A #\none\n```\n# not a heading\n```\n').map((s) => s.heading), ['', 'A']);
+});
+
+test('a note is private until the day it says it is published, and so are its pictures', async (t) => {
+	const { db, index, put } = vault(t);
+	put('classes/stats/mine.md', '# Mine\nbayes ![[a.png]] ![[both.png]]');
+	put('classes/stats/out.md', '---\npublished: 2026-01-02\n---\n# Out\nbayes ![[both.png]]');
+	put('classes/stats/later.md', '---\npublished: "2999-01-01"\n---\n# Later\nbayes');
+	put('classes/stats/odd.md', '---\npublished: true\n---\n# Odd\nbayes');
+	put('classes/stats/a.png', 'png');
+	put('classes/stats/both.png', 'png');
+	await index.sync();
+	const open = async (table: string, day = '2026-12-26') => (await db.prepare(`SELECT path FROM ${table} WHERE ${PUBLIC} ORDER BY path`).bind(day).all<{ path: string }>()).results.map((r) => r.path);
+	assert.deepEqual([await open('notes'), await open('note_assets'), await open('notes', '2026-01-01')], [['stats/out.md'], ['stats/both.png'], []]);
+	const found = async (publicOn: string) => (await searchNotes(db, 'bayes', { publicOn })).map((h) => h.path).sort();
+	assert.deepEqual([await found('2026-12-26'), (await found('')).length], [['stats/out.md'], 4]);
+
+	// Taken back, even in a version that is held for another reason; and nothing else about it changes.
+	put('classes/stats/out.md', '---\nnote_check: held\n---\n# Broken');
+	await index.sync();
+	assert.deepEqual([await open('notes'), await open('note_assets')], [[], []]);
+	assert.equal((await db.prepare("SELECT title FROM notes WHERE path = 'stats/out.md'").first<{ title: string }>())!.title, 'Out');
 });

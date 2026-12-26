@@ -3,10 +3,12 @@
  * database is an index of it that this keeps in step, like cosmo/tree.ts does for Cosmo.
  *
  * $VAULT_ROOT is the vault (/srv/vault on the rig, where this process can see only classes/ and
- * "Lecture Data"/, and only read). What visitors may read is decided here:
+ * "Lecture Data"/, and only read). What goes in is decided here:
  *   - notes inside a course folder: classes/<course>/...md, no dotfiles
- *   - not a version marked `note_check: held`; the last good one stays up
+ *   - not a version marked `note_check: held`; the last good one stays
  *   - files those notes embed, from the same two folders, and no others
+ * All of it is Ryan's to read. Everyone else gets a note only from the day in its `published:` on,
+ * like a post on the blog, and the files it shows with it (PUBLIC).
  */
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
@@ -16,6 +18,9 @@ import { sha256Hex } from '../platform/crypto.ts';
 import { deletePassages, noteSource, replacePassages } from '../search/store.ts';
 
 const HELD = /^---\n(?:.*\n)*?note_check:\s*["']?held\b/;
+/** For notes and note_assets: what anyone may read on a day (blog/post.ts, dayOf). Takes the day as its value. */
+export const PUBLIC = "published <> '' AND published <= ?";
+
 /** In note_assets.r2_key: a file in the vault, not one in the file bucket. */
 export const VAULT_KEY = 'vault:';
 
@@ -63,7 +68,7 @@ export class NotesIndex {
 
 	async #sync(): Promise<number> {
 		const disk = await this.#walk();
-		const rows = (await this.#db.prepare('SELECT path, sha256, title, doc_date, recording FROM notes').all<{ path: string; sha256: string; title: string; doc_date: string; recording: string }>()).results;
+		const rows = (await this.#db.prepare('SELECT path, sha256, title, doc_date, recording, published FROM notes').all<{ path: string; sha256: string; title: string; doc_date: string; recording: string; published: string }>()).results;
 		if (!disk.size && rows.length) throw new Error('The vault has no notes. Keeping the index as it is');
 		// A restored backup has the notes but an empty search index: those are read again.
 		// (Its words, not only its passages: a copy restored from a dump has passages but no word index.)
@@ -84,15 +89,17 @@ export class NotesIndex {
 			}
 			if (HELD.test(text)) {
 				this.#seen.set(path, { stamp, embeds: embedsOf(text) });
+				// Taking a note back counts at once, whatever else is wrong with this version.
+				if (said.get(path)?.published && !metaOf(path, text).published) await this.#db.prepare("UPDATE notes SET published = '' WHERE path = ?").bind(path).run();
 				continue;
 			}
 			const sha = await sha256Hex(text);
 			this.#seen.set(path, { stamp, embeds: embedsOf(text) });
 			if (known.get(path) === sha) {
 				// The same text, but this version of the site may read its title or day differently.
-				const { title, date, recording } = metaOf(path, text);
+				const { title, date, recording, published } = metaOf(path, text);
 				const old = said.get(path)!;
-				if (title !== old.title || date !== old.doc_date || recording !== old.recording) await this.#db.prepare('UPDATE notes SET title = ?, doc_date = ?, recording = ? WHERE path = ?').bind(title, date, recording, path).run();
+				if (title !== old.title || date !== old.doc_date || recording !== old.recording || published !== old.published) await this.#db.prepare('UPDATE notes SET title = ?, doc_date = ?, recording = ?, published = ? WHERE path = ?').bind(title, date, recording, published, path).run();
 				continue;
 			}
 			await this.#store(path, text, sha, Number(stamp.split(':')[1]));
@@ -114,10 +121,10 @@ export class NotesIndex {
 		await this.#db.batch([
 			this.#db
 				.prepare(
-					`INSERT OR REPLACE INTO notes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json, recording)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+					`INSERT OR REPLACE INTO notes (path, course, title, content, sha256, size_bytes, updated_at, doc_date, tags_json, recording, published)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 				)
-				.bind(path, course, meta.title, text, sha, Buffer.byteLength(text), mtime, meta.date, JSON.stringify(meta.tags), meta.recording),
+				.bind(path, course, meta.title, text, sha, Buffer.byteLength(text), mtime, meta.date, JSON.stringify(meta.tags), meta.recording, meta.published),
 			...(await replacePassages(
 				this.#db,
 				noteSource(path),
@@ -126,27 +133,34 @@ export class NotesIndex {
 		]);
 	}
 
-	/** Which files published notes embed. Only these can be opened. */
+	/** Which files the notes embed, and from which day anyone may see each. Only these can be opened. */
 	async #files() {
-		const published = new Set((await this.#db.prepare('SELECT path FROM notes').all<{ path: string }>()).results.map((r) => r.path));
-		const want = new Map<string, string>();
+		const notes = new Map((await this.#db.prepare('SELECT path, published FROM notes').all<{ path: string; published: string }>()).results.map((r) => [r.path, r.published]));
+		const want = new Map<string, { stamp: string; published: string }>();
 		for (const [path, { embeds }] of this.#seen) {
-			if (!published.has(path)) continue;
+			const published = notes.get(path);
+			if (published === undefined) continue;
 			for (const e of embeds) {
 				const rel = resolveNotePath(path, e);
-				if (!rel || want.has(rel) || !IMAGE_TYPES[rel.split('.').pop()!.toLowerCase()]) continue;
-				const file = await this.#file(rel);
-				if (file) want.set(rel, file);
+				if (!rel || !IMAGE_TYPES[rel.split('.').pop()!.toLowerCase()]) continue;
+				const had = want.get(rel);
+				if (had) {
+					if (published && (!had.published || published < had.published)) had.published = published;
+					continue;
+				}
+				const stamp = await this.#file(rel);
+				if (stamp) want.set(rel, { stamp, published });
 			}
 		}
-		const have = new Map((await this.#db.prepare('SELECT path, sha256 FROM note_assets').all<{ path: string; sha256: string }>()).results.map((r) => [r.path, r.sha256]));
+		const have = new Map((await this.#db.prepare('SELECT path, sha256, published FROM note_assets').all<{ path: string; sha256: string; published: string }>()).results.map((r) => [r.path, r]));
 		const stmts: Statement[] = [];
-		for (const [rel, stamp] of want) {
-			if (have.get(rel) === stamp) continue;
+		for (const [rel, { stamp, published }] of want) {
+			const old = have.get(rel);
+			if (old?.sha256 === stamp && old.published === published) continue;
 			stmts.push(
 				this.#db
-					.prepare('INSERT OR REPLACE INTO note_assets (path, mime_type, sha256, size_bytes, r2_key, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-					.bind(rel, IMAGE_TYPES[rel.split('.').pop()!.toLowerCase()], stamp, Number(stamp.split('-')[0]), VAULT_KEY + rel, Date.now())
+					.prepare('INSERT OR REPLACE INTO note_assets (path, mime_type, sha256, size_bytes, r2_key, updated_at, published) VALUES (?, ?, ?, ?, ?, ?, ?)')
+					.bind(rel, IMAGE_TYPES[rel.split('.').pop()!.toLowerCase()], stamp, Number(stamp.split('-')[0]), VAULT_KEY + rel, Date.now(), published)
 			);
 		}
 		for (const rel of have.keys()) if (!want.has(rel)) stmts.push(this.#db.prepare('DELETE FROM note_assets WHERE path = ?').bind(rel));

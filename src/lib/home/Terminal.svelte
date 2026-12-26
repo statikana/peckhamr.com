@@ -245,7 +245,7 @@ let commands = {
         (args) => {
             const toolMap = {
                 courses: { url: "/courses/", desc: "UMich Course & Degree Planner" },
-                notes: { url: "/notes/", desc: "Class Notes & AI Search" },
+                notes: { url: "/notes/", desc: "Class notes that are published" },
                 studio: { url: "/studio/", desc: "Studio: media converter, OCR & transcription" },
                 magic: { url: "/magic/", desc: "MTG Commander Arena" },
                 cosmo: { url: "/cosmo/", desc: "Cosmo Bridge & Clipboard" }

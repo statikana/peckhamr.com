@@ -6,7 +6,7 @@
 	import '../../lib/cosmo/view.css';
 	import type { PageData } from './$types';
 
-	/** The class notes, for anyone to read. Ryan's own tools for them (asking, photos) are in Cosmo. */
+	/** The class notes that are published, for anyone to read; all of them for Ryan, whose own tools for them (asking, photos) are in Cosmo. */
 	let { data }: { data: PageData } = $props();
 	const heading = $derived.by(() => {
 		try {

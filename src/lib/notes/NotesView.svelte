@@ -63,7 +63,8 @@
 	// ---------------------------------------------------------------- the open note
 	let note = $state.raw<Note | null>(null);
 	let missing = $state('');
-	const version = $derived(notes.find((n) => n.path === path)?.sha256 ?? '');
+	const listed = $derived(notes.find((n) => n.path === path));
+	const version = $derived(listed?.sha256 ?? '');
 	const links = $derived(note ? linksFor(notes, note.path, href) : undefined);
 	const around = $derived(neighbours(groups, path));
 	const course = $derived(groups.find((c) => c.groups.some((g) => g.notes.some((n) => n.path === path))));
@@ -171,6 +172,8 @@
 				{:else}<p class="cv-msg">Nothing matches "{query.trim()}".</p>{/if}
 			{:else if !loaded}
 				<p class="cv-msg">Loading…</p>
+			{:else if !notes.length}
+				<p class="cv-msg">No notes are published right now.</p>
 			{:else}
 				{#each groups as c (c.meta.key)}
 					{@const o = overview[c.meta.key]}
@@ -193,7 +196,7 @@
 				<a class="cv-btn back" href={home}>Back</a>
 				<span class="where">{course ? `${course.meta.code} ${course.meta.name}` : ''}</span>
 				{#if mine}<a class="cv-btn" href="obsidian://open?vault=umich&file={encodeURIComponent(`classes/${path}`)}">Edit in Obsidian</a>{/if}
-				<button type="button" class="cv-btn" onclick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
+				{#if listed?.public}<button type="button" class="cv-btn" onclick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>{/if}
 			</header>
 			<div class="scroll" bind:this={reader}>
 				{#if note}
@@ -220,12 +223,14 @@
 						{/each}
 					</ul>
 				{/if}
-				<h2>Changed lately</h2>
-				<ul class="recent">
-					{#each recent as n (n.path)}
-						<li><a class="item" href={href(n.path)}><span>{n.title}</span><small>{groups.find((c) => c.meta.key === n.course)?.meta.code ?? ''}, {when(n.updated_at)}</small></a></li>
-					{/each}
-				</ul>
+				{#if recent.length}
+					<h2>Changed lately</h2>
+					<ul class="recent">
+						{#each recent as n (n.path)}
+							<li><a class="item" href={href(n.path)}><span>{n.title}</span><small>{groups.find((c) => c.meta.key === n.course)?.meta.code ?? ''}, {when(n.updated_at)}</small></a></li>
+						{/each}
+					</ul>
+				{/if}
 			</div>
 		{/if}
 	</main>
