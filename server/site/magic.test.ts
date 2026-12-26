@@ -5,9 +5,9 @@ import test from 'node:test';
 import type { Player } from '../../src/lib/server/auth/players.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
-test('the site keeps sign-in, Magic gets the rest of /magic', () => {
-	for (const u of ['/magic', '/magic/', '/magic/ws?code=A', '/magic/api/lobby', '/magic/api/authors']) assert.ok(forMagic(u), u);
-	for (const u of ['/magic/api/auth', '/magic/api/auth/?action=me', '/magical', '/', '/cosmo']) assert.ok(!forMagic(u), u);
+test('Magic gets all of /magic', () => {
+	for (const u of ['/magic', '/magic/', '/magic/ws?code=A', '/magic/api/lobby', '/magic/api/auth', '/magic/api/auth/?action=me']) assert.ok(forMagic(u), u);
+	for (const u of ['/magical', '/', '/cosmo']) assert.ok(!forMagic(u), u);
 });
 
 test('passes requests and sockets on, with the player’s name and without their cookies', async (t) => {
