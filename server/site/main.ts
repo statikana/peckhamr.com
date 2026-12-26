@@ -6,7 +6,7 @@
  * (src/lib/server/platform/platform.ts; migrations run here, so a bad one stops the start), runs the
  * nightly maintenance at 09:17 UTC, follows the vault for the class notes (VAULT_ROOT), checks for problems every minute (RIG_ALERTS=1), and decides who may connect (`admit` below).
  *
- * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), COSMO_ROOT (/srv/cosmo), PORT (3000), HOST (127.0.0.1),
+ * Environment: PECKHAMR_DATA (the rig sets /var/lib/peckhamr), COSMO_ROOT (/srv/cosmo), PORT (3000; on the rig 3003, behind the front door: ~/nixos/modules/rig/site/front-door.nix), HOST (127.0.0.1),
  * ORIGIN_SECRET, plus adapter-node's PROTOCOL_HEADER / BODY_SIZE_LIMIT. TAILNET_PORT opens a second
  * port on localhost for `tailscale serve` alone: whatever arrives there came over Tailscale, and
  * only such requests may open the rig's files.

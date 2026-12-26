@@ -42,8 +42,9 @@ test('passes requests and sockets on, with the player’s name and without their
 	const res = await fetch(`http://127.0.0.1:${port}/magic/api/lobby?x=1`, { method: 'POST', body: '{"a":1}', headers: { Cookie: 'peckhamr_session=me', 'X-Peckhamr-User': 'forged', 'X-Magic-Proxy-Secret': 'forged' } });
 	assert.deepEqual([res.status, await res.json()], [201, { path: '/magic/api/lobby?x=1', body: '{"a":1}' }]);
 	assert.deepEqual([nameIn(seen[0]).username, nameIn(seen[0]).provider, seen[0]['x-magic-proxy-secret'], seen[0].cookie], ['Zoë', 'google', 'shh', undefined]);
-	await fetch(`http://127.0.0.1:${port}/magic/`, { headers: { 'X-Peckhamr-User': 'forged' } });
+	await fetch(`http://127.0.0.1:${port}/magic/`, { headers: { 'X-Peckhamr-User': 'forged', 'X-Peckhamr-Host': 'peckhamr.com', Cookie: 'peckhamr_session=other; magic_player=abc; x=1' } });
 	assert.equal(seen[1]['x-peckhamr-user'], undefined, 'nobody can name themselves');
+	assert.deepEqual([seen[1].cookie, seen[1]['x-peckhamr-host']], ['magic_player=abc', 'peckhamr.com'], 'only its own cookie goes along');
 
 	const dial = (path: string, origin: string) =>
 		new Promise<string>((resolve) => {

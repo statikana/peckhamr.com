@@ -8,17 +8,13 @@
  *
  * A key is a path: parts separated by `/`, none empty and none starting with a dot. Content types
  * are kept by whoever stored the file (its database row), not here.
- *
- * Until 2026-12-24 files were kept under hashed names with an index in index.sqlite, a copy of
- * Cloudflare R2's API. `convertOldLayout` moves them to their keys' paths the first time it runs.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync } from 'node:fs';
+import { constants, createReadStream, createWriteStream, mkdirSync } from 'node:fs';
 import { copyFile, open, readdir, readFile, rename, rm, rmdir, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DatabaseSync } from 'node:sqlite';
 
 export type PutValue = string | ArrayBuffer | ArrayBufferView | ReadableStream | Blob | null | undefined;
 export type Range = { offset?: number; length?: number; suffix?: number };
@@ -138,7 +134,6 @@ export class FileStore {
 		this.root = root;
 		mkdirSync(join(root, INCOMING), { recursive: true });
 		mkdirSync(join(root, PARTS), { recursive: true });
-		convertOldLayout(root);
 	}
 
 	/** Size and free space of the disk underneath. */
@@ -314,56 +309,4 @@ export class PartialUpload {
 		await this.abort();
 		return (await this.#store.head(this.key))!;
 	}
-}
-
-/** Where a key of the old layout lives now: the nightly dumps left `_backups/d1/` for `backups/`. */
-export function keyAfterConversion(key: string): string {
-	if (key.startsWith('_backups/d1/')) return `backups/${key.slice('_backups/d1/'.length)}`;
-	if (key.startsWith('_backups/')) return `backups/${key.slice('_backups/'.length)}`;
-	return key;
-}
-
-/**
- * Moves files from the old layout (blobs/ab/<sha256 of the key>, listed in index.sqlite) to their
- * keys' paths. Only renames, so it's quick and loses nothing; safe to run again if interrupted.
- * The old index, and anything that couldn't move, ends up in .before-plain-folders/.
- */
-export function convertOldLayout(root: string): void {
-	const index = join(root, 'index.sqlite');
-	if (!existsSync(index)) return;
-	const db = new DatabaseSync(index);
-	const keys = (db.prepare('SELECT key FROM objects').all() as Array<{ key: string }>).map((r) => r.key);
-	db.close();
-	let moved = 0;
-	const stayed: string[] = [];
-	for (const key of keys) {
-		const h = createHash('sha256').update(key).digest('hex');
-		const from = join(root, 'blobs', h.slice(0, 2), h);
-		if (!existsSync(from)) continue; // moved on an earlier run, or never there
-		try {
-			const to = join(root, checkKey(keyAfterConversion(key)));
-			if (existsSync(to)) throw new Error('already there');
-			mkdirSync(dirname(to), { recursive: true });
-			renameSync(from, to);
-			moved++;
-		} catch (err) {
-			stayed.push(`${key} (${err instanceof Error ? err.message : err})`);
-		}
-	}
-	// Hash folders the moves emptied go, so whatever is left in blobs/ is what didn't move.
-	const blobs = existsSync(join(root, 'blobs')) ? readdirSync(join(root, 'blobs'), { withFileTypes: true }) : [];
-	for (const sub of blobs.filter((e) => e.isDirectory())) {
-		try {
-			rmdirSync(join(root, 'blobs', sub.name));
-		} catch {
-			// not empty
-		}
-	}
-	const aside = join(root, '.before-plain-folders');
-	mkdirSync(aside, { recursive: true });
-	for (const name of ['index.sqlite', 'index.sqlite-wal', 'index.sqlite-shm', 'blobs', 'multipart']) {
-		if (existsSync(join(root, name))) renameSync(join(root, name), join(aside, name));
-	}
-	console.log(`[files] moved ${moved} of ${keys.length} files to plain folders; the old index is in ${aside}`);
-	for (const s of stayed) console.error(`[files] left in ${aside}/blobs: ${s}`);
 }

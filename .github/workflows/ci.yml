@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    name: Typecheck, Validate Catalog, Test & Build
+    name: Typecheck, Test, Build & Walk
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,9 +25,6 @@ jobs:
 
       - name: Typecheck & Svelte diagnostics
         run: npm run check
-
-      - name: Validate UMich courses catalog integrity
-        run: npm run courses:validate
 
       - name: Run unit tests
         run: npm test

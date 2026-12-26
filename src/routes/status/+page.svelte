@@ -38,7 +38,9 @@
 	/** What each unit on the rig is, in words. */
 	const SERVICES: Record<string, string> = {
 		site: 'The site',
+		'front-door': 'Front door',
 		magic: 'Magic',
+		courses: 'Course planner',
 		'cloudflared-rig': 'Way in from the internet',
 		'rig-files': 'Rig file browser',
 		'rig-runner': 'Job runner',

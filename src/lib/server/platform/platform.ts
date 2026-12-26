@@ -1,9 +1,9 @@
 /**
  * The site's runtime resources: the two SQLite databases (migrated when first opened), the
- * file bucket, the static files and background tasks.
+ * file bucket and background tasks.
  *
  * Data lives in $PECKHAMR_DATA (/var/lib/peckhamr on the rig), else ./.data for local dev:
- *   db/site.sqlite                       everything real: accounts, keys, Cosmo's index, jobs, course plans,
+ *   db/site.sqlite                       everything real: accounts, keys, Cosmo's index, jobs,
  *                                        photos of pages (migrations: auth/, drive/); backed up nightly
  *   db/index.sqlite                      what can be rebuilt: the vault's notes, and the passages search and
  *                                        Ask look through (migrations: index/); not backed up
@@ -15,14 +15,13 @@
  *
  * Other code reaches these through `services()` and `env()` in services.ts, which tests can replace.
  */
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CosmoStore, CosmoTree } from '../cosmo/tree.ts';
 import type { FileStore } from './fileStore.ts';
 import { NotesIndex } from '../notes/vaultIndex.ts';
 import { OWNER_USER_ID } from '../auth/owner.ts';
 import type { MigrationDomain } from './migrations.ts';
-import { mergeIntoSite, takeNotesData } from './mergeSite.ts';
 import { applyMigrations, openSqlite, type SqliteDatabase } from './sqlite.ts';
 
 interface Runtime {
@@ -60,13 +59,11 @@ export function getDb(name: DatabaseName): SqliteDatabase {
 	if (open) return open;
 	const dir = join(rt.dataDir, 'db');
 	mkdirSync(dir, { recursive: true });
-	if (name === 'site') mergeIntoSite(dir);
 	const db = openSqlite(join(dir, `${name}.sqlite`));
 	for (const domain of DATABASES[name]) {
 		const ran = applyMigrations(db, domain);
 		if (ran.length) console.log(`[peckhamr] ${name}: applied ${domain}/${ran.join(`, ${domain}/`)}`);
 	}
-	if (name === 'site') takeNotesData(db.sqlite, dir);
 	rt.dbs[name] = db;
 	return db;
 }
@@ -123,13 +120,4 @@ export async function shutdown(timeoutMs = 10_000): Promise<number> {
 	rt.bucket = undefined;
 	rt.tree = undefined;
 	return waiting;
-}
-
-/**
- * The site's static files (static/ in the repo, build/client/ in a production build), for
- * server code that reads data files such as courses-data/*.json.
- */
-export function staticDir(): string {
-	if (process.env.PECKHAMR_STATIC) return resolve(process.env.PECKHAMR_STATIC);
-	return existsSync('static') ? resolve('static') : resolve('build/client');
 }

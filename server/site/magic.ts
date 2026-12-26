@@ -31,6 +31,11 @@ export function magicProxy(base: string, secret: string, playerOf: (req: Request
 		delete out.cookie;
 		delete out.authorization;
 		out['x-magic-proxy-secret'] = secret;
+		// Magic checks for itself which page a request came from, and how often strangers sign in.
+		for (const k of ['x-peckhamr-host', 'x-peckhamr-client-ip', 'x-forwarded-proto']) if (req.headers[k]) out[k] = one(req.headers[k]);
+		// Its own cookie goes along, the site's never does.
+		const mine = /(?:^|;\s*)(magic_player=[^;]*)/.exec(one(req.headers.cookie))?.[1];
+		if (mine) out.cookie = mine;
 		if (player) out['x-peckhamr-user'] = encodeURIComponent(JSON.stringify({ id: player.id, username: player.username, provider: player.isGuest ? 'guest' : player.provider, avatarUrl: player.avatarUrl }));
 		return out;
 	}

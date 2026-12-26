@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { FileStore, keyAfterConversion } from './fileStore.ts';
+import { FileStore } from './fileStore.ts';
 import { streamFile } from './streamFile.ts';
 
 function withStore(fn: (b: FileStore, dir: string) => Promise<void>) {
@@ -112,59 +112,6 @@ function oldLayout(dir: string, files: Record<string, string>, missing: string[]
 	db.close();
 	mkdirSync(join(dir, 'multipart'));
 }
-
-test('the old layout moves to plain folders on first open, and the dumps to backups/', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'filestore-old-'));
-	try {
-		oldLayout(dir, {
-			'_backups/d1/2026-12-20/peckhamr_drive.sql.gz': 'dump',
-			'_backups/last-run.json': '{}',
-			'studio-jobs/sjob_1/out': 'output',
-			'notes-assets/Lecture Data/quantum/Lecture 9 - QKD & BB84/slide_26.png': 'png',
-			'lost/one': 'never written'
-		}, ['lost/one']);
-		const b = new FileStore(dir);
-		assert.equal(readFileSync(join(dir, 'backups/2026-12-20/peckhamr_drive.sql.gz'), 'utf8'), 'dump');
-		assert.equal(readFileSync(join(dir, 'backups/last-run.json'), 'utf8'), '{}');
-		assert.equal(readFileSync(join(dir, 'studio-jobs/sjob_1/out'), 'utf8'), 'output');
-		assert.equal(readFileSync(join(dir, 'notes-assets/Lecture Data/quantum/Lecture 9 - QKD & BB84/slide_26.png'), 'utf8'), 'png');
-		assert.ok(!existsSync(join(dir, 'index.sqlite')) && !existsSync(join(dir, 'blobs')) && !existsSync(join(dir, 'multipart')));
-		assert.ok(existsSync(join(dir, '.before-plain-folders/index.sqlite')), 'the old index is kept');
-		assert.deepEqual(readdirSync(join(dir, '.before-plain-folders/blobs')), [], 'nothing left behind');
-		assert.equal(b.pathOf('studio-jobs/sjob_1/out'), join(dir, 'studio-jobs/sjob_1/out'));
-		new FileStore(dir); // a second start finds nothing to do
-		assert.equal(readFileSync(join(dir, 'studio-jobs/sjob_1/out'), 'utf8'), 'output');
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-test('an interrupted conversion finishes on the next start, and a clash is left alone', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'filestore-half-'));
-	try {
-		oldLayout(dir, { 'a/one': '1', 'a/two': '2', 'clash': 'old' });
-		mkdirSync(join(dir, 'a'));
-		writeFileSync(join(dir, 'clash'), 'new'); // already a file at that path
-		// As if the first run had moved a/one and stopped.
-		const h = createHash('sha256').update('a/one').digest('hex');
-		rmSync(join(dir, 'blobs', h.slice(0, 2), h));
-		writeFileSync(join(dir, 'a/one'), '1');
-		new FileStore(dir);
-		assert.equal(readFileSync(join(dir, 'a/one'), 'utf8'), '1');
-		assert.equal(readFileSync(join(dir, 'a/two'), 'utf8'), '2');
-		assert.equal(readFileSync(join(dir, 'clash'), 'utf8'), 'new');
-		const kept = readdirSync(join(dir, '.before-plain-folders/blobs'), { recursive: true });
-		assert.equal(kept.filter((p) => String(p).includes('/')).length, 1, 'the clashing old file is kept aside');
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-test('keys after the conversion', () => {
-	assert.equal(keyAfterConversion('_backups/d1/2026-12-20/x.sql.gz'), 'backups/2026-12-20/x.sql.gz');
-	assert.equal(keyAfterConversion('_backups/last-run.json'), 'backups/last-run.json');
-	assert.equal(keyAfterConversion('studio-jobs/a/in'), 'studio-jobs/a/in');
-});
 
 test('a file with any name can be sent', withStore(async (b) => {
 	await b.put('a.pdf', 'pages');

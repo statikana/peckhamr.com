@@ -20,7 +20,6 @@ test('the public pages open, fit a phone and need nothing from elsewhere', async
 		['/terminal/', /help/i],
 		['/studio/', 'Studio'],
 		['/tex/', 'TeX'],
-		['/courses/', 'Courses'],
 		['/notes/', 'STATS']
 	] as const) {
 		const page = await site.open(path, { phone: true });
@@ -170,7 +169,5 @@ test('math is typeset, and nothing came from anywhere else', async () => {
 	await page.locator('.md .katex').first().waitFor();
 	const tex = await site.open('/tex/');
 	await tex.locator('.katex').first().waitFor();
-	// The course planner's Mermaid: gone from here once the planner has its own repo.
-	site.outside.delete('cdn.jsdelivr.net');
 	assert.deepEqual([[...site.outside], site.errors], [[], []]);
 });

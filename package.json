@@ -14,8 +14,6 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "test": "node --test 'src/**/*.test.ts' '{server,scripts}/**/*.test.ts' 'ops/**/*.test.js'",
     "walk": "node --test test/browser/walk.test.ts",
-    "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
-    "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
     "verify": "npm run check && npm test"
   },
   "devDependencies": {

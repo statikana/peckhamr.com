@@ -16,7 +16,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/`, `/work/<id>`, `/resume` | Who I am, a page for each project and job, the résumé |
 | `/blog` | Posts, as Markdown files in Cosmo's `Blog` folder. I write them at `/blog/write` or in any editor |
 | `/notes` | Class notes from my Obsidian vault, read-only. Private, except those with a `published:` day |
-| `/courses` | UMich course planner, with a JSON API under `/courses/api` |
+| `/courses` | UMich course planner. A repo and service of its own: [statikana/courses](https://github.com/statikana/courses) |
 | `/studio` | Convert, trim, OCR and transcribe media, in the browser or on the rig |
 | `/tex` | LaTeX editor with a live preview, and PDFs built on the rig |
 | `/magic` | Commander with friends. A service of its own: this site passes requests on and signs players in |
@@ -39,7 +39,6 @@ Local secrets go in `.env`. `PECKHAMR_DATA` picks another data folder. Pushing t
 | To | Run |
 |---|---|
 | Look at the live databases, read-only | `scripts/rig-sql.sh site "SELECT ..."` (or `index`) |
-| Check or refresh the course catalog | `npm run courses:validate`, `npm run courses:sync` |
 | Measure Ask's search on real questions | `node scripts/search-eval.ts index.sqlite questions.json`, with `OLLAMA_URL` at the rig (the questions: `Homelab/ask-eval.json` in Cosmo) |
 | Work on the rig's part of Cosmo | `RIG_FILES_SOCKET=.data/rig.sock node server/files/main.ts`, then `RIG_FILES_SOCKET=.data/rig.sock RIG_ACCESS_LOCAL=1 npm run dev` |
 
@@ -48,7 +47,9 @@ Local secrets go in `.env`. `PECKHAMR_DATA` picks another data folder. Pushing t
 ```
 visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
         -> origin.peckhamr.com   Cloudflare Tunnel, outbound only: no open ports
-        -> rig 127.0.0.1:3000    node build/server.mjs (server/site/main.ts)
+        -> rig 127.0.0.1:3000    the front door (Caddy): /courses to the planner, the rest to
+        -> rig 127.0.0.1:3003    node build/server.mjs (server/site/main.ts), which passes /magic on
+Tailscale -> rig 127.0.0.1:3001  the same program, for Cosmo with the rig's disks
 ```
 
 Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code in `src/lib/server/<area>`. Most files say what they do at the top. Where to start:
