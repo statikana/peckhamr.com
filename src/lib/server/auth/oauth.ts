@@ -3,7 +3,6 @@ import { buildSessionCookies, isHttpsRequest, parseCookies, sanitizeNextPath } f
 import { env } from '../platform/services.ts';
 import { note, STRANGER } from '../status/activity.ts';
 import { signInPlayer } from './players.ts';
-import { grantMetricsAccess, isMetricsEmailAllowed } from '../status/metrics.ts';
 
 export type OAuthProvider = 'google' | 'github';
 
@@ -192,16 +191,6 @@ export async function handleOAuthCallback(
 				ua
 			);
 			token = res.token;
-
-			// Unlock the private metrics dashboard for this session only if Google
-			// itself verified one of the allow-listed emails.
-			if (profile.email_verified === true && isMetricsEmailAllowed(profile.email)) {
-				try {
-					await grantMetricsAccess(token, profile.email || '');
-				} catch (err) {
-					console.error('[auth] failed to record metrics grant', err);
-				}
-			}
 		} else {
 			const githubClientId = env('GITHUB_CLIENT_ID');
 			const githubSecret = env('GITHUB_CLIENT_SECRET');

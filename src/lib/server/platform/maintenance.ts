@@ -6,7 +6,7 @@
  *       are pruned only after that passes.
  *   2. Permanently delete Drive files and folders that have been in the trash for TRASH_RETENTION_MS,
  *      and forget files that vanished from Cosmo's folder as long ago.
- *   3. Release abandoned upload-link uploads, and drop expired sessions, pairing codes and metrics grants.
+ *   3. Release abandoned upload-link uploads, and drop expired sessions and pairing codes.
  * Each step runs even if an earlier one fails; the outcome is written to backups/last-run.json.
  *
  * Restoring a backup: docs/operations.md.
@@ -255,20 +255,18 @@ export async function purgeTrash(db: Database, bucket: MaintenanceStore, now: nu
 // ---- Expired auth rows ----
 
 export async function cleanupAuth(db: Database, now: number): Promise<Record<string, number>> {
-	const [sessions, guests, pairs, grants] = await db.batch([
+	const [sessions, guests, pairs] = await db.batch([
 		db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
 		// Magic's guests go with their last sign-in (a week unused): nobody can be them again.
 		db
 			.prepare(`DELETE FROM users WHERE role = 'guest' AND last_login_at < ? AND id NOT IN (SELECT user_id FROM sessions)`)
 			.bind(now - 7 * DAY_MS),
-		db.prepare('DELETE FROM device_pair_codes WHERE expires_at < ?').bind(now - DAY_MS),
-		db.prepare('DELETE FROM metrics_grants WHERE expires_at < ?').bind(now)
+		db.prepare('DELETE FROM device_pair_codes WHERE expires_at < ?').bind(now - DAY_MS)
 	]);
 	return {
 		sessions: sessions.meta.changes ?? 0,
 		guests: guests.meta.changes ?? 0,
-		pair_codes: pairs.meta.changes ?? 0,
-		metrics_grants: grants.meta.changes ?? 0
+		pair_codes: pairs.meta.changes ?? 0
 	};
 }
 

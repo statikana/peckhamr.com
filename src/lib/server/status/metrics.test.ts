@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { createSession, ensureOwnerSeed, OWNER_USER_ID } from '../auth/auth.ts';
+import { ensureOwnerSeed } from '../auth/auth.ts';
 import {
-	checkMetricsAccess,
 	getDashboard,
-	grantMetricsAccess,
 	METRICS_PATH,
 	parseUserAgent,
 	recordHit,
+	visitPath,
 	type HitPayload
 } from './metrics.ts';
 import { replaceServices } from '../platform/services.ts';
@@ -16,11 +15,9 @@ import { openSqlite, type SqliteDatabase } from '../platform/sqlite.ts';
 const CHROME =
 	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 
-function req(path: string, init: { cookie?: string; ua?: string; ip?: string; key?: string } = {}) {
+function req(path: string, init: { ua?: string; ip?: string } = {}) {
 	const headers: Record<string, string> = { 'user-agent': init.ua ?? CHROME };
-	if (init.cookie) headers.cookie = init.cookie;
 	if (init.ip) headers['cf-connecting-ip'] = init.ip;
-	if (init.key) headers['x-auth-key'] = init.key;
 	return new Request(`https://peckhamr.com${path}`, { headers });
 }
 
@@ -69,25 +66,9 @@ describe('private metrics', () => {
 		assert.equal(Number(withBots.totals.views), 4);
 	});
 
-	it('requires a Google-granted session for an allow-listed email', async () => {
-		assert.deepEqual(await checkMetricsAccess(req('/')), { status: 'anonymous' });
-		// master key never unlocks the dashboard
-		assert.deepEqual(await checkMetricsAccess(req('/', { key: 'master_key_abcdef' })), {
-			status: 'anonymous'
-		});
-
-		const { token } = await createSession(db, OWNER_USER_ID);
-		const cookie = `peckhamr_session=${token}`;
-		// owner session without a Google grant (e.g. GitHub login) is denied
-		assert.equal((await checkMetricsAccess(req('/', { cookie }))).status, 'forbidden');
-
-		assert.equal(await grantMetricsAccess(token, 'someone@else.com'), false);
-		assert.equal((await checkMetricsAccess(req('/', { cookie }))).status, 'forbidden');
-
-		assert.equal(await grantMetricsAccess(token, 'PeckhamR@umich.edu'), true);
-		assert.deepEqual(await checkMetricsAccess(req('/', { cookie })), {
-			status: 'granted',
-			email: 'peckhamr@umich.edu'
-		});
+	it('writes down where someone was, not what opens a link', async () => {
+		assert.deepEqual(['/cosmo/k/0123abcd/', '/k/0123abcd', '/cosmo/?pair=ABC123', '/courses/?course=EECS+280#x', '/kettle/x'].map(visitPath), ['/cosmo/k/a-link/', '/k/a-link', '/cosmo/', '/courses/', '/kettle/x']);
+		await hit(req('/'), { path: '/cosmo/k/0123abcd/?x=1' });
+		assert.equal((await db.prepare('SELECT path FROM page_views').first<{ path: string }>())!.path, '/cosmo/k/a-link/');
 	});
 });

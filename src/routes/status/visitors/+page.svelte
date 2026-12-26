@@ -71,15 +71,14 @@
 	{#if !data.authorized}
 		<section class="card denied">
 			<h1>Not authorized</h1>
-			<p>Signed in as <b>{data.who}</b>. This page needs a Google sign-in with an approved account.</p>
-			<a class="btn" href={data.loginUrl} data-sveltekit-reload>Sign in with Google</a>
+			<p>Only for the site's owner.</p>
 		</section>
 	{:else}
 		{@const d = data.dashboard}
 		<header>
 			<div>
 				<h1>Visitors</h1>
-				<p class="muted">{data.email} · times in {data.timeZone}</p>
+				<p class="muted">Times in {data.timeZone}</p>
 			</div>
 			<nav class="controls">
 				<div class="seg">
@@ -245,6 +244,4 @@
 	.ellip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 	.mono { font-variant-numeric: tabular-nums; }
 	.denied { max-width: 480px; margin: 4rem auto; text-align: center; }
-	.btn { display: inline-block; margin-top: 0.5rem; padding: 0.7rem 1.2rem; border-radius: 999px; background: var(--hot); color: #fff; font-weight: 600; text-decoration: none; }
-	.btn:hover { filter: brightness(1.06); }
 </style>

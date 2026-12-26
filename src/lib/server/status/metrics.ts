@@ -3,72 +3,18 @@
  *
  * - Page views are recorded by a client beacon (POST /api/metrics/hit) so that
  *   SvelteKit client-side navigations are counted, and non-JS crawlers mostly aren't.
- * - The dashboard is /status/visitors. Being the owner isn't enough: it
- *   requires a session that was created via *Google* OAuth with one of
- *   METRICS_ALLOWED_EMAILS (verified). That is tracked in `metrics_grants`, keyed
- *   by the sha256 of the session token, written only by the Google OAuth callback.
+ * - The dashboard is /status/visitors, for the owner like the rest of Status.
+ * - Only the path is kept, never what comes after it: addresses can carry pairing codes and searches.
+ *   A share link's token is what opens it, so that is left out too.
  */
-import { sha256Hex } from '../platform/crypto.ts';
 import { services } from '../platform/services.ts';
 import { resolveAuth } from '../auth/auth.ts';
 
 /** Looking at the numbers isn't a visit. */
 export const METRICS_PATH = '/status';
-export const METRICS_ALLOWED_EMAILS = ['peckhamr@umich.edu', 'ryanoc1026@gmail.com'];
-const GRANT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function isMetricsEmailAllowed(email: string | null | undefined): boolean {
-	const e = (email || '').trim().toLowerCase();
-	return Boolean(e) && METRICS_ALLOWED_EMAILS.includes(e);
-}
-
-// Tables (page_views, metrics_grants) are defined in migrations/auth/.
-
-// ---------------------------------------------------------------------------
-// Access grants
-// ---------------------------------------------------------------------------
-
-/** Called from the Google OAuth callback only, after Google verified the email. */
-export async function grantMetricsAccess(sessionToken: string,
-	email: string
-): Promise<boolean> {
-	if (!sessionToken || !isMetricsEmailAllowed(email)) return false;
-	const db = services().site;
-	if (!db) return false;
-	const now = Date.now();
-	await db
-		.prepare(
-			`INSERT OR REPLACE INTO metrics_grants (token_hash, email, created_at, expires_at)
-			 VALUES (?, ?, ?, ?)`
-		)
-		.bind(await sha256Hex(sessionToken), email.trim().toLowerCase(), now, now + GRANT_TTL_MS)
-		.run();
-	return true;
-}
-
-export type MetricsAccess =
-	| { status: 'granted'; email: string }
-	| { status: 'anonymous' }
-	| { status: 'forbidden'; who: string };
-
-export async function checkMetricsAccess(
-	request: Request
-): Promise<MetricsAccess> {
-	const db = services().site;
-	const auth = await resolveAuth(request);
-	// Only browser sessions count; master keys / API tokens never unlock the dashboard.
-	if (!auth || auth.authMethod !== 'session' || !auth.sessionToken || !db) {
-		return { status: 'anonymous' };
-	}
-	const row = await db
-		.prepare('SELECT email FROM metrics_grants WHERE token_hash = ? AND expires_at > ?')
-		.bind(await sha256Hex(auth.sessionToken), Date.now())
-		.first<{ email: string }>();
-	if (row && isMetricsEmailAllowed(row.email)) {
-		return { status: 'granted', email: row.email };
-	}
-	return { status: 'forbidden', who: auth.user.email || auth.user.username };
-}
+/** The path as it's written down. */
+export const visitPath = (path: string) => path.split(/[?#]/)[0].replace(/^\/(cosmo\/)?k\/[^/]+/, '/$1k/a-link');
 
 // ---------------------------------------------------------------------------
 // Recording
@@ -126,7 +72,7 @@ export async function recordHit(
 	cf: IncomingRequestCfProperties = {}
 ): Promise<boolean> {
 	const db = services().site;
-	const path = clip(payload.path, 512);
+	const path = visitPath(clip(payload.path, 512));
 	if (!path.startsWith('/') || path.startsWith(METRICS_PATH)) return false;
 
 	const ua = clip(request.headers.get('user-agent'), 512);

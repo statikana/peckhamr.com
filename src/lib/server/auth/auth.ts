@@ -60,43 +60,14 @@ export interface ApiTokenRow {
 	last_used_at: number;
 }
 
-const DEFAULT_OWNER_IDENTITIES: Array<{
-	provider: string;
-	providerId: string;
-	email: string;
-	displayName: string;
-}> = [
-	{
-		provider: 'google',
-		providerId: '105073032892360381649',
-		email: 'ryanoc1026@gmail.com',
-		displayName: 'Ryan (Gmail)'
-	},
-	{
-		provider: 'github',
-		providerId: '86629697',
-		email: '',
-		displayName: 'statikana (GitHub)'
-	},
-	{
-		provider: 'email_alias',
-		providerId: 'ryanoc1026@gmail.com',
-		email: 'ryanoc1026@gmail.com',
-		displayName: 'Primary Gmail'
-	},
-	{
-		provider: 'email_alias',
-		providerId: 'ryanoc102@gmail.com',
-		email: 'ryanoc102@gmail.com',
-		displayName: 'Secondary Gmail'
-	},
-	{
-		provider: 'email_alias',
-		providerId: 'peckhamr@umich.edu',
-		email: 'peckhamr@umich.edu',
-		displayName: 'UMich Google'
-	}
-];
+/**
+ * The owner's two sign-ins that a new database starts with. Everything else that's linked (more
+ * accounts, addresses) is only in the database: this code is public.
+ */
+const OWNER_SIGN_INS = [
+	{ provider: 'google', providerId: '105073032892360381649', displayName: 'Google' },
+	{ provider: 'github', providerId: '86629697', displayName: 'GitHub' }
+] as const;
 
 const initializedAuthDbs = new WeakSet<object>();
 const authInitPromises = new WeakMap<object, Promise<void>>();
@@ -123,19 +94,19 @@ export async function ensureOwnerSeed(db: Database | undefined): Promise<void> {
 				.prepare(
 					`INSERT OR IGNORE INTO users
 					(id, role, username, primary_email, avatar_url, stats_json, created_at, last_login_at)
-					VALUES (?, 'owner', 'Ryan', 'ryanoc1026@gmail.com', '', '{"gamesPlayed":0,"wins":0}', ?, ?)`
+					VALUES (?, 'owner', 'Ryan', '', '', '{"gamesPlayed":0,"wins":0}', ?, ?)`
 				)
 				.bind(OWNER_USER_ID, now, now)
 		];
-		for (const ident of DEFAULT_OWNER_IDENTITIES) {
+		for (const ident of OWNER_SIGN_INS) {
 			seedStmts.push(
 				db
 					.prepare(
 						`INSERT OR IGNORE INTO user_identities
 						(provider, provider_id, email, user_id, display_name, avatar_url, linked_at)
-						VALUES (?, ?, ?, ?, ?, '', ?)`
+						VALUES (?, ?, '', ?, ?, '', ?)`
 					)
-					.bind(ident.provider, ident.providerId, ident.email.toLowerCase(), OWNER_USER_ID, ident.displayName, now)
+					.bind(ident.provider, ident.providerId, OWNER_USER_ID, ident.displayName, now)
 			);
 		}
 		await db.batch(seedStmts);
@@ -212,7 +183,7 @@ export async function getOwnerUser(db: Database | undefined): Promise<AuthUser> 
 		id: OWNER_USER_ID,
 		role: 'owner',
 		username: 'Ryan',
-		email: 'ryanoc1026@gmail.com',
+		email: '',
 		avatarUrl: '',
 		provider: 'google',
 		stats: { gamesPlayed: 0, wins: 0 },
@@ -506,9 +477,7 @@ export async function ownerSignInTime(db: Database | undefined, sessionToken: st
 		.bind(sessionToken, OWNER_USER_ID, Date.now())
 		.first<{ signed_in_with: string; created_at: number }>();
 	if (!row) return 0;
-	const builtIn = DEFAULT_OWNER_IDENTITIES.some(
-		(i) => (i.provider === 'google' || i.provider === 'github') && `${i.provider}:${i.providerId}` === row.signed_in_with
-	);
+	const builtIn = OWNER_SIGN_INS.some((i) => `${i.provider}:${i.providerId}` === row.signed_in_with);
 	return builtIn ? Number(row.created_at) : 0;
 }
 

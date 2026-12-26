@@ -36,22 +36,23 @@ describe('Unified Site Auth (multi-Google linking, QR device pairing, API tokens
 	});
 
 	it('maps all linked Google accounts & newly added aliases to the ONE unified owner account', async () => {
-		// 1. Primary Gmail
+		// 1. The one a new database starts with, by its id alone
 		const g1 = await upsertOAuthIdentity(db, {
 			provider: 'google',
 			providerId: '105073032892360381649',
-			email: 'ryanoc1026@gmail.com',
+			email: 'first@example.com',
 			username: 'Ryan',
 			avatarUrl: ''
 		});
 		assert.equal(g1.user.id, OWNER_USER_ID);
 		assert.equal(g1.user.role, 'owner');
 
-		// 2. UMich Google Workspace account (brand new Google sub, pre-seeded email alias!)
+		// 2. A second Google account whose address was linked before it ever signed in
+		await addEmailAlias(db, OWNER_USER_ID, 'school@example.edu', 'School');
 		const g2 = await upsertOAuthIdentity(db, {
 			provider: 'google',
 			providerId: '999888777666555',
-			email: 'PECKHAMR@umich.edu',
+			email: 'SCHOOL@example.edu',
 			username: 'Ryan Peckham',
 			avatarUrl: ''
 		});

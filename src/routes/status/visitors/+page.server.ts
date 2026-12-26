@@ -1,14 +1,8 @@
-import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import {
-	checkMetricsAccess,
-	getDashboard,
-	RANGES,
-	type RangeKey
-} from '../../../lib/server/status/metrics.ts';
+import { getDashboard, RANGES, type RangeKey } from '../../../lib/server/status/metrics.ts';
+import { ownerPage } from '../../../lib/server/status/ownerPage.ts';
 
 export const prerender = false;
-export const ssr = true;
 
 const TZ = 'America/New_York';
 
@@ -27,39 +21,11 @@ function tzOffsetMinutes(timeZone: string, at = new Date()): number {
 	return Math.round((asUtc - Math.floor(at.getTime() / 60000) * 60000) / 60000);
 }
 
-export const load: PageServerLoad = async ({ request, url, setHeaders }) => {
-	setHeaders({
-		'Cache-Control': 'private, no-store',
-		'X-Robots-Tag': 'noindex, nofollow, noarchive',
-		'Referrer-Policy': 'no-referrer'
+export const load: PageServerLoad = ({ request, url, setHeaders }) =>
+	ownerPage(request, setHeaders, '/status/visitors/', async () => {
+		const asked = url.searchParams.get('range') || '7d';
+		const range: RangeKey = asked in RANGES ? (asked as RangeKey) : '7d';
+		const includeBots = url.searchParams.get('bots') === '1';
+		const includeMe = url.searchParams.get('me') === '1';
+		return { range, includeBots, includeMe, timeZone: TZ, dashboard: await getDashboard({ range, includeBots, includeMe, tzOffsetMin: tzOffsetMinutes(TZ) }) };
 	});
-
-	const access = await checkMetricsAccess(request);
-	const loginUrl = `/api/auth?action=login&provider=google&select=1&next=${encodeURIComponent('/status/visitors/')}`;
-	if (access.status === 'anonymous') {
-		redirect(302, loginUrl);
-	}
-	if (access.status === 'forbidden') {
-		return { authorized: false as const, who: access.who, loginUrl };
-	}
-
-	const rawRange = url.searchParams.get('range') || '7d';
-	const range: RangeKey = rawRange in RANGES ? (rawRange as RangeKey) : '7d';
-	const includeBots = url.searchParams.get('bots') === '1';
-	const includeMe = url.searchParams.get('me') === '1';
-	const dashboard = await getDashboard({
-		range,
-		includeBots,
-		includeMe,
-		tzOffsetMin: tzOffsetMinutes(TZ)
-	});
-	return {
-		authorized: true as const,
-		email: access.email,
-		range,
-		includeBots,
-		includeMe,
-		timeZone: TZ,
-		dashboard
-	};
-};
