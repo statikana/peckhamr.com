@@ -117,7 +117,8 @@ async function freshTicket(db: Database, id: string, ticket: Ticket, now: number
 	return fresh;
 }
 
-export async function claimJob(db: Database, runner: string, types: string[], now: number): Promise<Claimed | null> {
+/** `batch`: whether those may start now, or wait for a long run (runs.ts). */
+export async function claimJob(db: Database, runner: string, types: string[], now: number, batch = true): Promise<Claimed | null> {
 	const known = types.filter((t) => t in RUNNER_TYPES);
 	if (!known.length) return null;
 	await requeueStale(db, now);
@@ -125,10 +126,10 @@ export async function claimJob(db: Database, runner: string, types: string[], no
 	const placeholders = known.map(() => '?').join(', ');
 	const candidates = await db
 		.prepare(
-			`SELECT id FROM studio_jobs WHERE status = 'queued' AND ticket <> '' AND op IN (${placeholders})
+			`SELECT id FROM studio_jobs WHERE status = 'queued' AND ticket <> '' AND op IN (${placeholders}) AND (batch = 0 OR ?)
 			 ORDER BY batch ASC, created_at ASC LIMIT 5`
 		)
-		.bind(...known)
+		.bind(...known, batch ? 1 : 0)
 		.all<{ id: string }>();
 	for (const c of candidates.results || []) {
 		const won = await db

@@ -5,6 +5,7 @@
  */
 import { jsonResponse } from '../platform/http.ts';
 import { claimJob, cleanRunnerName, completeJob, failJob, releaseJob, reportProgress } from './queue.ts';
+import { batchMay } from './runs.ts';
 
 const refused = (err: unknown, or: string) => jsonResponse({ ok: false, error: err instanceof Error ? err.message : or }, 409);
 
@@ -28,7 +29,7 @@ export async function runnerAction(
 	switch (action) {
 		case 'runner_claim': {
 			const types = Array.isArray(body.types) ? body.types.map((t: unknown) => String(t)) : [];
-			const claimed = await claimJob(db, runner, types, now);
+			const claimed = await claimJob(db, runner, types, now, await batchMay(now));
 			if (!claimed) return jsonResponse({ ok: true, job: null });
 			return jsonResponse({ ok: true, ...claimed, input_url: `/cosmo/api?action=studio_download&id=${encodeURIComponent(claimed.job.id)}&part=input` });
 		}

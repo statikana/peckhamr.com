@@ -42,7 +42,7 @@ Start at [`/status`](https://peckhamr.com/status), and its Log for when it began
 | Site errors | `journalctl -u peckhamr -e` |
 | Search, notes or Cosmo's list don't follow changes | "What the site does by itself" on `/status` says which task fails, and why |
 | `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status srv-cosmo.mount var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
-| TeX or Studio jobs stuck, or no answer from the chat, Ask or `opencode` | Does a game or a reservation have the GPU (`/status`)? If not, `journalctl -u rig-runner -e`, or `-u ollama` |
+| TeX or Studio jobs stuck, or no answer from the chat, Ask or `opencode` | Does a game, a reservation or a run have the GPU (`/status`)? If not, `journalctl -u rig-runner -e`, or `-u ollama` |
 | A note job says the note couldn't be saved | `journalctl -u vault-service -e` |
 | A note edited on one side doesn't reach the other | `systemctl status syncthing` on the rig, `systemctl --user status syncthing` on the laptop |
 | "The rig file service isn't running" | `journalctl -u rig-files -e` |
@@ -73,6 +73,8 @@ The numbers come from three timers on the rig, `rig-status`, `rig-speed` and `ri
 The site signs each job and the runner checks it. The limits in `src/lib/server/runner/ticket.ts` and the runner's `src/ticket.rs` have to match.
 
 **Who gets the GPU:** games, then whoever reserved it, then local AI and jobs. During a game or a reservation Ollama is stopped and jobs wait. Reserve it on `/status`, or with `gpu` on the rig (`gpu --help`).
+
+**Runs** (`/status/runs/`, over Tailscale only): scripts from Cosmo's `Runs/<name>/` folders, each in a sandbox that sees its own folder, the internet and the GPU. The site leaves a request in `/run/rig-runs/ask`, and `rig-runs` checks and carries it out ([`rig_runs.py`](https://github.com/statikana/nixos/blob/master/modules/rig/runs/rig_runs.py) says how). One with the GPU counts as a reservation, but makes way for jobs asked for by hand; batches wait until 3 to 6 at night. It starts again after a game or a reboot. A script that doesn't start: `journalctl -u rig-runs -e`.
 
 ## Data and migrations
 

@@ -63,7 +63,7 @@ test('the public site has nothing private, whatever it is asked and by whom', as
 
 test('what is Ryan’s stays closed to strangers', async () => {
 	for (const path of ['/cosmo/api?action=list', '/cosmo/rig/api?op=list&path=/', '/notes/api?action=uploads', '/studio/api']) assert.equal(await status(path), 401, path);
-	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/visitors/', '/blog/write/']) assert.equal(await status(path), 302, path);
+	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/visitors/', '/status/runs/', '/blog/write/']) assert.equal(await status(path), 302, path);
 	const page = await site.open('/cosmo/');
 	await sees(page, /sign in/i);
 });
@@ -174,6 +174,12 @@ test('Status opens for Ryan', async () => {
 		assert.equal(await page.getByText('failing for').count(), 0);
 		await page.close();
 	}
+});
+
+test('Runs says it wants Tailscale, also to Ryan', async () => {
+	const page = await site.open('/status/runs/', { owner: true, phone: true });
+	await sees(page, 'This works over Tailscale only');
+	assert.equal(await page.getByRole('button', { name: 'Start' }).count(), 0);
 });
 
 test('math is typeset, and nothing came from anywhere else', async () => {

@@ -39,6 +39,8 @@
 		<p>
 			{#if state.hold.by === 'game'}
 				A game is streaming.
+			{:else if state.hold.run}
+				<a href="/status/runs/">{state.hold.why}</a>, one of your runs.
 			{:else}
 				Reserved{state.hold.why ? ` for ${state.hold.why}` : ''}, until {state.hold.until ? clock(state.hold.until) : 'it ends'}.
 			{/if}

@@ -18,6 +18,8 @@ export interface GpuHold {
 	since: number;
 	/** Null: until the game, or the program it was reserved for, ends. */
 	until: number | null;
+	/** One of his scripts has it (runs.ts). */
+	run?: boolean;
 }
 
 export interface GpuJob {
@@ -43,14 +45,14 @@ export interface GpuState {
 const file = (name: string, fallback: string) => env(name) || fallback;
 const heldFile = () => file('RIG_GPU_HELD', '/run/rig-gpu/held');
 const askFile = () => file('RIG_GPU_ASK', '/run/rig-gpu/ask/reserve.json');
-const read = (path: string) => readFile(path, 'utf8').then((s) => JSON.parse(s) as Partial<GpuHold> & { pid?: number }, () => null);
+const read = (path: string) => readFile(path, 'utf8').then((s) => JSON.parse(s) as Partial<Omit<GpuHold, 'run'>> & { pid?: number; run?: string }, () => null);
 
 /** The rig follows a reservation within seconds, so what was asked for counts as what is. */
 export async function readHold(now: number): Promise<GpuHold | null> {
 	const [held, asked] = await Promise.all([read(heldFile()), read(askFile())]);
 	if (held?.by === 'game') return { by: 'game', why: '', since: Number(held.since) || now, until: null };
 	if (!asked || (!asked.pid && !(Number(asked.until) > now))) return null;
-	return { by: 'reservation', why: String(asked.why || ''), since: Number(asked.since) || now, until: asked.pid ? null : Number(asked.until) };
+	return { by: 'reservation', why: String(asked.why || ''), since: Number(asked.since) || now, until: asked.pid || asked.run ? null : Number(asked.until), ...(asked.run ? { run: true } : {}) };
 }
 
 export async function reserveGpu(hours: number, why: string, now: number): Promise<void> {

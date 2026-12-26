@@ -37,6 +37,7 @@ import { OWNER_USER_ID } from '../../src/lib/server/auth/owner.ts';
 import { playerOf } from '../../src/lib/server/auth/players.ts';
 import { cosmoRoot, dataDir, IS_PUBLIC, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
 import { services } from '../../src/lib/server/platform/services.ts';
+import { makeWay, tellWhenOver } from '../../src/lib/server/runner/runs.ts';
 import { every } from '../../src/lib/server/platform/tasks.ts';
 import { readNextPlan } from '../../src/lib/server/notes/dates.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
@@ -90,6 +91,10 @@ function work() {
 	// Only on the rig: elsewhere there's no model to read them.
 	const runnerSecret = process.env.RIG_RUNNER_SECRET;
 	if (runnerSecret) void every(MINUTE, 'Pages for the rig to read', () => queueReadings(services(), getBucket(), getTree(), { ownerId: OWNER_USER_ID, runnerSecret }, Date.now()));
+	void every(5000, 'Runs and the GPU', async () => {
+		await makeWay(services().site, Date.now());
+		await tellWhenOver(services().site, OWNER_USER_ID, Date.now());
+	});
 	void every(MINUTE, 'Exam dates', async () => {
 		const { courses } = await noteCourses(services().index);
 		const plan = await readNextPlan(services().site, services().index, courses);
