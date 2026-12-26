@@ -25,7 +25,7 @@ import {
 import { API_CORS_HEADERS, buildSessionCookies, clearSessionCookies, inferDeviceLabel, jsonResponse } from '../../../lib/server/platform/http.ts';
 import { env, services } from '../../../lib/server/platform/services.ts';
 import { handleOAuthCallback, handleOAuthLogin } from '../../../lib/server/auth/oauth.ts';
-import { note } from '../../../lib/server/status/activity.ts';
+import { note } from '../../../lib/server/platform/activity.ts';
 
 export const trailingSlash = 'ignore';
 

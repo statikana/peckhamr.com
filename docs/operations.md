@@ -165,7 +165,7 @@ The copied databases can be mid-write. If one doesn't open, restore it from its 
 
 | Coming from | Needs |
 |---|---|
-| Tailscale, at `/cosmo/` on `RIG_TAILNET_URL` | A signed-in session. Google and GitHub can't send you back to that address, so pair each device once |
+| Tailscale, at `/cosmo/` on `RIG_TAILNET_URL` | Nothing: Tailscale says whose device it is, and the rig's own account is Ryan (`auth/door.ts`). Under Account, a device can have peckhamr.com/cosmo and /status open there |
 | peckhamr.com | Outside access turned on, and a sign-in from the last 12 hours with one of the owner's built-in accounts. Pairing codes and accounts linked later don't count |
 
 Outside access can only be turned on over Tailscale, and turns itself off after 12 hours. API tokens never work here.

@@ -1,7 +1,7 @@
 import { randomHex, randomPairCode, sha256Hex, timingSafeEqualStr } from '../platform/crypto.ts';
 import { inferDeviceLabel, jsonResponse, parseCookies } from '../platform/http.ts';
 import { services } from '../platform/services.ts';
-import { note } from '../status/activity.ts';
+import { note } from '../platform/activity.ts';
 import { isOwnerByTailscale } from './door.ts';
 import { OWNER_USER_ID } from './owner.ts';
 

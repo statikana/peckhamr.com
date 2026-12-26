@@ -2,24 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { applyMigrations, openSqlite } from './sqlite.ts';
+import { applyMigrations, openSqlite } from '../../src/lib/server/platform/sqlite.ts';
 import {
-	BACKUP_PREFIX,
 	DAY_MS,
-	LAST_RUN_KEY,
-	TRASH_RETENTION_MS,
 	backupDatabases,
 	cleanupAuth,
 	dumpDatabase,
 	pruneBackups,
-	purgeTrash,
 	runMaintenance,
 	verifyBackups,
 	gzip,
 	sqlLiteral,
 	type MaintenanceStore
 } from './maintenance.ts';
-import { STALE_PENDING_MS } from '../cosmo/keys.ts';
+import { purgeTrash, TRASH_RETENTION_MS } from '../../src/lib/server/cosmo/trash.ts';
+import { BACKUP_PREFIX, LAST_RUN_KEY } from '../../src/lib/server/platform/backups.ts';
+import { STALE_PENDING_MS } from '../../src/lib/server/cosmo/keys.ts';
 
 function fakeStore() {
 	const objects = new Map<string, Uint8Array | string>();

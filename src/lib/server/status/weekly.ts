@@ -4,9 +4,9 @@
  */
 import { ago, bytes } from '../../status/format.ts';
 import { OWNER_USER_ID } from '../auth/owner.ts';
-import { BACKUP_PREFIX } from '../platform/maintenance.ts';
+import { BACKUP_PREFIX } from '../platform/backups.ts';
 import { notifyOwner, type Fetcher } from '../platform/webPush.ts';
-import { readActivity } from './activity.ts';
+import { readActivity } from '../platform/activity.ts';
 import { series, uptime } from './history.ts';
 import { readLaptopCopy, type LaptopCopy } from './laptopCopy.ts';
 import { cost } from './power.ts';

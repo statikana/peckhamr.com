@@ -5,6 +5,7 @@
  */
 import { randomHex } from '../platform/crypto.ts';
 import { KeyError, UPLOAD_PART_BYTES, checkRoom, getPending, joinParts, mimeFor, partCount, type PartStore } from './keys.ts';
+import { addFile } from './rows.ts';
 
 /** Links' tokens are long and random. This can't be looked up as one: it has no row in drive_keys. */
 export const OWNER_UPLOAD = { token: 'owner' } as const;
@@ -66,13 +67,7 @@ export async function completeOwnerUpload(
 			: null;
 		const file: OwnerFile = { id: p.file_id, name: p.name, mime_type: p.mime_type, size_bytes: p.size_bytes, folder_id: folder?.id ?? '' };
 		await db.batch([
-			db
-				.prepare(
-					`INSERT INTO drive_files
-					 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', 'web', 0, ?, ?)`
-				)
-				.bind(file.id, file.folder_id, ownerId, file.name, file.mime_type, file.size_bytes, p.r2_key, now, now),
+			addFile(db, { id: file.id, folderId: file.folder_id, ownerId, name: file.name, mime: file.mime_type, size: file.size_bytes, key: p.r2_key, from: 'web' }, now),
 			db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id)
 		]);
 		return file;

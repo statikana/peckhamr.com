@@ -161,14 +161,6 @@ async function plainText(path: string, name: string): Promise<Piece[]> {
 	return [{ place: '', at: 0, text }];
 }
 
-/** The lines of an SRT file with the second each starts at. */
-export function cuesOf(srt: string): Array<[number, string]> {
-	return srt.split(/\n\s*\n/).flatMap((block) => {
-		const m = /(\d+):(\d\d):(\d\d)[,.]\d+ --> [^\n]*\n([\s\S]+)/.exec(block);
-		return m ? [[Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]), m[4].replace(/\s+/g, ' ').trim()] as [number, string]] : [];
-	});
-}
-
 /** A transcript with times ([seconds, text] per line of speech) in stretches of about two minutes. */
 export function stretches(cues: Array<[number, string]>, seconds = 120): Piece[] {
 	const out: Piece[] = [];

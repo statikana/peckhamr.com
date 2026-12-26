@@ -14,7 +14,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readAlerts, type OpenProblem } from './alerts.ts';
 import { readingProgress } from '../search/pages.ts';
-import { readHold, readQueue, type GpuState } from './gpu.ts';
+import { readHold, readQueue, type GpuState } from '../runner/gpu.ts';
 import { series, uptime, type Point, type Uptime } from './history.ts';
 import { cost, wattsNow, type Watts } from './power.ts';
 import { env, services } from '../platform/services.ts';

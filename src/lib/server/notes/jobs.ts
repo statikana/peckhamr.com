@@ -15,7 +15,7 @@ import { getCourseMeta } from '../../notes/organization.ts';
 import { randomHex } from '../platform/crypto.ts';
 import { KeyError } from '../cosmo/keys.ts';
 import { notifyOwner, type PushMessage } from '../platform/webPush.ts';
-import { queueJob, type JobInput, type JobRow } from '../studio/api.ts';
+import { queueJob, type JobInput, type JobRow } from '../runner/jobs.ts';
 import { placeInVault, type Place } from './vault.ts';
 
 export interface ReadPage {

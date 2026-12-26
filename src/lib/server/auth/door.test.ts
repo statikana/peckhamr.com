@@ -51,6 +51,7 @@ test('another website can’t act as Ryan, only link here', () => {
 		'a script’s request': ask({ ...cross, 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }),
 		'the same tailnet': ask({ 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'cors' }),
 		'an older browser': ask({ origin: 'https://evil.example' }, 'POST'),
+		'a change that doesn’t say where it’s from': ask({}, 'POST'),
 		'a sandboxed page': ask({ origin: 'null' }, 'POST')
 	}))
 		assert.equal(isOwnerByTailscale(req), false, why);

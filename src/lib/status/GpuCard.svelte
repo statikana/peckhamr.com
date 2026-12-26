@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import type { GpuJob, GpuState } from '../server/status/gpu';
+	import type { GpuJob, GpuState } from '../server/runner/gpu';
 	import type { StatusReport } from '../server/status/status';
 	import { bytes, JOBS, pct, takes } from './format';
 

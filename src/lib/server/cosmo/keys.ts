@@ -21,8 +21,9 @@
  */
 
 import { randomHex } from '../platform/crypto.ts';
-import { note } from '../status/activity.ts';
+import { note } from '../platform/activity.ts';
 import { cosmoRoom, type HasCapacity } from './room.ts';
+import { addFile, newContents, renameFileRow, trashFileRow } from './rows.ts';
 
 export const MB = 1024 * 1024;
 /** Part size for every upload. Equal parts, except the last. */
@@ -806,13 +807,7 @@ async function finishAdd(db: Database, key: KeyRow, p: PendingRow, now: number):
 	}
 
 	await db.batch([
-		db
-			.prepare(
-				`INSERT INTO drive_files
-				 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, ?, 'upload-link', 0, ?, ?)`
-			)
-			.bind(p.file_id, folderId, p.owner_id, p.name, p.mime_type, p.size_bytes, p.r2_key, uploadDescription(key.label, p.uploader), now, now),
+		addFile(db, { id: p.file_id, folderId, ownerId: p.owner_id, name: p.name, mime: p.mime_type, size: p.size_bytes, key: p.r2_key, description: uploadDescription(key.label, p.uploader), from: 'upload-link' }, now),
 		db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id),
 		db.prepare('UPDATE drive_keys SET bytes_uploaded = bytes_uploaded + ? WHERE token = ?').bind(p.size_bytes, key.token),
 		db
@@ -833,14 +828,7 @@ async function finishReplace(db: Database, bucket: PartStore, key: KeyRow, p: Pe
 		throw err instanceof KeyError ? new KeyError(`Can’t replace this file anymore: ${err.message}`, 410) : err;
 	}
 	await db.batch([
-		db
-			.prepare(
-				`UPDATE drive_files SET r2_key = ?, name = ?, mime_type = ?, size_bytes = ?, sha256 = '', updated_at = ?
-				 WHERE id = ? AND owner_id = ?`
-			)
-			.bind(p.r2_key, p.name, p.mime_type, p.size_bytes, now, target.id, p.owner_id),
-		// Text pulled from the old contents (OCR, PDF, transcript) no longer applies.
-		db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(target.id),
+		...newContents(db, target.id, { size: p.size_bytes, key: p.r2_key, name: p.name, mime: p.mime_type }, now),
 		db.prepare('DELETE FROM drive_upload_pending WHERE file_id = ?').bind(p.file_id),
 		db.prepare('UPDATE drive_keys SET bytes_uploaded = bytes_uploaded + ? WHERE token = ?').bind(p.size_bytes, key.token)
 	]);
@@ -853,7 +841,7 @@ export async function renameFile(db: Database, key: KeyRow, fileId: string, name
 	const file = await resolveFile(db, key, fileId, key.can_edit, 'change');
 	const clean = cleanName(String(name || ''), '');
 	if (!clean) throw new KeyError('Name can’t be empty', 400);
-	await db.prepare('UPDATE drive_files SET name = ?, updated_at = ? WHERE id = ?').bind(clean, now, file.id).run();
+	await renameFileRow(db, file.id, clean, now).run();
 	return { id: file.id, name: clean };
 }
 
@@ -862,7 +850,7 @@ export async function deleteFile(db: Database, key: KeyRow, fileId: string, now:
 	assertOpen(key, now);
 	const file = await resolveFile(db, key, fileId, key.can_delete, 'delete');
 	await db.batch([
-		db.prepare('UPDATE drive_files SET trashed_at = ?, updated_at = ? WHERE id = ?').bind(now, now, file.id),
+		trashFileRow(db, file.id, now),
 		...(file.own
 			? [
 					db.prepare('DELETE FROM drive_upload_files WHERE file_id = ? AND token = ?').bind(file.id, key.token),

@@ -10,7 +10,7 @@
  *
  * The site can't report its own death: an outside uptime check does that.
  */
-import { write } from './activity.ts';
+import { write } from '../platform/activity.ts';
 import { connection, forecast, type Slower } from './history.ts';
 import { readLaptopCopy, type LaptopCopy } from './laptopCopy.ts';
 import { readLecturesSeen, signInWanted, type LecturesSeen } from '../notes/arrivals.ts';

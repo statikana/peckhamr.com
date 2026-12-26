@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openSqlite } from '../platform/sqlite.ts';
-import { write } from './activity.ts';
+import { write } from '../platform/activity.ts';
 import { findProblems } from './alerts.ts';
 import { record } from './history.ts';
 import { readLaptopCopy, saveLaptopCopy } from './laptopCopy.ts';

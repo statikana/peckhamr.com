@@ -1,7 +1,8 @@
 /** Files coming in: from a form, as a raw body (the `cosmo` command, shortcuts), or big ones in parts. */
-import { randomHex, sha256Hex } from '../../platform/crypto.ts';
+import { sha256Hex } from '../../platform/crypto.ts';
 import { KeyError, UPLOAD_PART_BYTES, abortUpload, uploadPart, type PartStore } from '../keys.ts';
 import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from '../ownerUploads.ts';
+import { addFile, newContents, newFileId, newKey } from '../rows.ts';
 import { cleanName, no, ok, refusals, type Action, type Call } from './call.ts';
 import { folderNamed } from './organize.ts';
 
@@ -18,18 +19,11 @@ interface Incoming {
 	device: string;
 }
 
-async function addFile({ db, files, ownerId, now }: Call, f: Incoming) {
-	const id = `fil_${now.toString(36)}_${randomHex(5)}`;
-	const key = `drive/${ownerId}/${id}`;
+async function takeIn({ db, files, ownerId, now }: Call, f: Incoming) {
+	const id = newFileId(now);
+	const key = newKey(ownerId, id);
 	await files.put(key, f.bytes);
-	await db
-		.prepare(
-			`INSERT INTO drive_files
-			 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?)`
-		)
-		.bind(id, f.folderId, ownerId, f.name, f.mime, f.bytes.byteLength, key, await hashOf(f.bytes), f.description, f.device, now, now)
-		.run();
+	await addFile(db, { id, folderId: f.folderId, ownerId, name: f.name, mime: f.mime, size: f.bytes.byteLength, key, sha256: await hashOf(f.bytes), description: f.description, from: f.device }, now).run();
 	return { id, name: f.name, size_bytes: f.bytes.byteLength, folder_id: f.folderId };
 }
 
@@ -47,7 +41,7 @@ export const uploadForm: Action = async (call) => {
 	const created = [];
 	for (const f of files) {
 		const mime = f.type || 'application/octet-stream';
-		const file = await addFile(call, { name: cleanName(f.name, `file_${call.now}`), mime, bytes: await f.arrayBuffer(), folderId, description: text('description').slice(0, 500), device: text('source_device', 'web').slice(0, 40) });
+		const file = await takeIn(call, { name: cleanName(f.name, `file_${call.now}`), mime, bytes: await f.arrayBuffer(), folderId, description: text('description').slice(0, 500), device: text('source_device', 'web').slice(0, 40) });
 		created.push({ ...file, mime_type: mime });
 	}
 	return ok({ files: created, id: created[0].id });
@@ -70,18 +64,14 @@ export const uploadRaw: Action = async (call) => {
 		if (seen && seen !== (await sha256Hex((await (await files.get(old.r2_key))?.arrayBuffer()) ?? new ArrayBuffer(0)))) return no('It changed in Cosmo since you opened it', 409);
 		const bytes = await request.arrayBuffer();
 		await files.put(old.r2_key, bytes);
-		await db.batch([
-			db.prepare('UPDATE drive_files SET mime_type = ?, size_bytes = ?, sha256 = ?, source_device = ?, updated_at = ? WHERE id = ? AND owner_id = ?').bind(mime, bytes.byteLength, await hashOf(bytes), device, now, old.id, ownerId),
-			// The text read out of the old contents no longer fits; the browser reads it again.
-			db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(old.id)
-		]);
+		await db.batch(newContents(db, old.id, { size: bytes.byteLength, sha256: await hashOf(bytes), mime, from: device }, now));
 		return ok({ id: old.id, name: old.name, size_bytes: bytes.byteLength, folder_id: old.folder_id, replaced: true });
 	}
 
 	const fallback = `upload_${now}.bin`;
 	const folderId = await targetFolder(call, header('x-folder-id'), decodeURIComponent(header('x-folder-name')));
 	return ok(
-		await addFile(call, {
+		await takeIn(call, {
 			name: cleanName(decodeURIComponent(header('x-filename') || fallback), fallback),
 			mime,
 			bytes: await request.arrayBuffer(),

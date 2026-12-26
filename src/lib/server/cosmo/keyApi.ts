@@ -17,7 +17,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { jsonResponse } from '../platform/http.ts';
 import { services } from '../platform/services.ts';
-import { note } from '../status/activity.ts';
+import { note } from '../platform/activity.ts';
 import {
 	KeyError,
 	abortUpload,

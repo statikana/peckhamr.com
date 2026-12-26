@@ -7,7 +7,8 @@ import { applyMigrations, openSqlite } from '../platform/sqlite.ts';
 import { KeyError, createKey, getKey, parseKeyOptions } from '../cosmo/keys.ts';
 import { verifyTicket } from '../runner/ticket.ts';
 import { tempStore } from '../platform/testStore.ts';
-import { buildJobOptions, getJob, jobView, mediaTypeOf, pageJob, purgeOldJobs, queueJob, saveJobResult, saveTarget } from './api.ts';
+import { buildJobOptions, getJob, jobView, mediaTypeOf, pageJob, saveTarget } from './api.ts';
+import { purgeOldJobs, queueJob, saveJobResult } from '../runner/jobs.ts';
 
 const NOW = 5_000_000;
 

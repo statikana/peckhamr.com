@@ -5,7 +5,8 @@
  * vault from elsewhere: recordings.ts), or have one waiting, are skipped. The jobs wait behind everyone else's (studio_jobs.batch), so a semester of
  * lectures never holds up Studio.
  */
-import { buildJobOptions, queueJob } from '../studio/api.ts';
+import { buildJobOptions } from '../studio/api.ts';
+import { queueJob } from '../runner/jobs.ts';
 import { COSMO_KEY, type CosmoTree } from '../cosmo/tree.ts';
 import { KeyError } from '../cosmo/keys.ts';
 import { queueLecture } from './jobs.ts';

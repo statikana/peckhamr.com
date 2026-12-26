@@ -13,17 +13,16 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
-import { deleteKeysForTarget, pruneKeyFiles, releaseAllStale, type PartStore } from '../cosmo/keys.ts';
-import type { CosmoTree } from '../cosmo/tree.ts';
-import { pruneActivity } from '../status/activity.ts';
-import { pruneReadings } from '../status/history.ts';
-import { purgeOldJobs } from '../studio/api.ts';
+import { pruneKeyFiles, releaseAllStale, type PartStore } from '../../src/lib/server/cosmo/keys.ts';
+import type { CosmoTree } from '../../src/lib/server/cosmo/tree.ts';
+import { pruneActivity } from '../../src/lib/server/platform/activity.ts';
+import { pruneReadings } from '../../src/lib/server/status/history.ts';
+import { purgeOldJobs } from '../../src/lib/server/runner/jobs.ts';
+import { purgeTrash } from '../../src/lib/server/cosmo/trash.ts';
+import { BACKUP_PREFIX, LAST_RUN_KEY } from '../../src/lib/server/platform/backups.ts';
 
 export const DAY_MS = 24 * 3600 * 1000;
-export const TRASH_RETENTION_MS = 30 * DAY_MS;
 export const BACKUP_RETENTION_DAYS = 30;
-export const BACKUP_PREFIX = 'backups/';
-export const LAST_RUN_KEY = 'backups/last-run.json';
 
 /** What the backups and the trash purge need from the file store. */
 export interface MaintenanceStore extends PartStore {
@@ -202,54 +201,6 @@ export async function pruneBackups(bucket: MaintenanceStore, now: number, keepDa
 	}
 	for (const keys of byDay.values()) await bucket.delete(keys);
 	return [...byDay.keys()].sort();
-}
-
-// ---- Trash ----
-
-/**
- * Permanently deletes files and folders trashed more than TRASH_RETENTION_MS ago, with their
- * share links and search text. Anything still live inside a purged folder (restored on its own)
- * moves to the top of My Drive so it never points at a missing folder.
- */
-export async function purgeTrash(db: Database, bucket: MaintenanceStore, now: number, batch = 200): Promise<{ files: number; folders: number }> {
-	const cutoff = now - TRASH_RETENTION_MS;
-	let files = 0;
-	for (;;) {
-		const res = await db
-			.prepare('SELECT id, r2_key FROM drive_files WHERE trashed_at > 0 AND trashed_at < ? LIMIT ?')
-			.bind(cutoff, batch)
-			.all<{ id: string; r2_key: string }>();
-		const rows = res.results || [];
-		if (!rows.length) break;
-		const keys = rows.map((r) => r.r2_key).filter(Boolean);
-		if (keys.length) await bucket.delete(keys);
-		await db.batch(
-			rows.flatMap((r) => [
-				...deleteKeysForTarget(db, 'file', r.id),
-				db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(r.id),
-				db.prepare('DELETE FROM drive_files WHERE id = ?').bind(r.id)
-			])
-		);
-		files += rows.length;
-		if (rows.length < batch) break;
-	}
-
-	const folderRes = await db
-		.prepare('SELECT id FROM drive_folders WHERE trashed_at > 0 AND trashed_at < ?')
-		.bind(cutoff)
-		.all<{ id: string }>();
-	const folderIds = (folderRes.results || []).map((r) => r.id);
-	for (let i = 0; i < folderIds.length; i += 50) {
-		await db.batch(
-			folderIds.slice(i, i + 50).flatMap((id) => [
-				db.prepare("UPDATE drive_files SET folder_id = '' WHERE folder_id = ?").bind(id),
-				db.prepare("UPDATE drive_folders SET parent_id = '' WHERE parent_id = ?").bind(id),
-				...deleteKeysForTarget(db, 'folder', id),
-				db.prepare('DELETE FROM drive_folders WHERE id = ?').bind(id)
-			])
-		);
-	}
-	return { files, folders: folderIds.length };
 }
 
 // ---- Expired auth rows ----

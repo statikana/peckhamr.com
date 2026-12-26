@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openSqlite } from '../platform/sqlite.ts';
 import { replaceServices } from '../platform/services.ts';
-import { cancelBatch, claimJob, releaseJob } from '../runner/queue.ts';
+import { cancelBatch, claimJob, releaseJob } from './queue.ts';
 import { readHold, readQueue, releaseGpu, reserveGpu } from './gpu.ts';
 
 const NOW = 1_800_000_000_000;

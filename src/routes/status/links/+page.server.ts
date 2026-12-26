@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { OWNER_NAME } from '../../../lib/server/auth/owner.ts';
 import { deadLinks, fixDeadLinks } from '../../../lib/server/notes/vault.ts';
-import { note } from '../../../lib/server/status/activity.ts';
+import { note } from '../../../lib/server/platform/activity.ts';
 import { ownerOnly, ownerPage } from '../../../lib/server/status/ownerPage.ts';
 
 export const prerender = false;

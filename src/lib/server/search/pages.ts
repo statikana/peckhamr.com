@@ -9,8 +9,8 @@
  */
 import { COSMO_KEY, type CosmoTree } from '../cosmo/tree.ts';
 import { env } from '../platform/services.ts';
-import { readHold } from '../status/gpu.ts';
-import { queueJob } from '../studio/api.ts';
+import { readHold } from '../runner/gpu.ts';
+import { queueJob } from '../runner/jobs.ts';
 import { fileKind, MAX_FILE_BYTES } from './extract.ts';
 
 export const PAGES_PER_JOB = 20;

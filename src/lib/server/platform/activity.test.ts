@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sentence } from '../../status/activity.ts';
-import { currentRequest } from '../platform/current.ts';
-import { replaceServices } from '../platform/services.ts';
-import { openSqlite } from '../platform/sqlite.ts';
-import { nextAlerts } from './alerts.ts';
+import { currentRequest } from './current.ts';
+import { replaceServices } from './services.ts';
+import { openSqlite } from './sqlite.ts';
+import { nextAlerts } from '../status/alerts.ts';
 import { KINDS, note, noteVersion, pruneActivity, readActivity, write, type What } from './activity.ts';
 
 const HOUR = 3_600_000;

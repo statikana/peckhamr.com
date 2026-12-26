@@ -19,19 +19,8 @@ import { KeyError, assertOpen, getKey, mimeFor, type KeyRow } from '../../../lib
 import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
 import { streamFile } from '../../../lib/server/platform/streamFile.ts';
 import { cancelJob, runnerOnline } from '../../../lib/server/runner/queue.ts';
-import {
-	MEDIA_OPS,
-	OWNER_MAX_BYTES,
-	STUDIO_OPS,
-	TEX_MAX_BYTES,
-	buildJobOptions,
-	buildTexOptions,
-	getJob,
-	jobView,
-	queueJob,
-	saveTarget,
-	type StudioOp
-} from '../../../lib/server/studio/api.ts';
+import { MEDIA_OPS, OWNER_MAX_BYTES, STUDIO_OPS, TEX_MAX_BYTES, buildJobOptions, buildTexOptions, getJob, jobView, saveTarget, type StudioOp } from '../../../lib/server/studio/api.ts';
+import { queueJob } from '../../../lib/server/runner/jobs.ts';
 import { texProject } from '../../../lib/server/studio/texProject.ts';
 
 export const trailingSlash = 'ignore';

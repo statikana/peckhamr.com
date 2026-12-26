@@ -1,7 +1,7 @@
 import { randomHex, timingSafeEqualStr } from '../platform/crypto.ts';
 import { buildSessionCookies, isHttpsRequest, parseCookies, sanitizeNextPath } from '../platform/http.ts';
 import { env } from '../platform/services.ts';
-import { note, STRANGER } from '../status/activity.ts';
+import { note, STRANGER } from '../platform/activity.ts';
 import { signInPlayer } from './players.ts';
 
 export type OAuthProvider = 'google' | 'github';

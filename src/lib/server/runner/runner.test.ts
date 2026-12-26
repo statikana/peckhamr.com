@@ -5,7 +5,8 @@ import { KeyError, createKey, getKey, parseKeyOptions } from '../cosmo/keys.ts';
 import { RUNNER_TICKET_VECTOR, RUNNER_TYPES, canonicalJson, signTicket, verifyTicket, type Ticket } from './ticket.ts';
 import { tempStore } from '../platform/testStore.ts';
 import { CLAIM_GRACE_MS, MAX_ATTEMPTS, SILENT_MS, cancelJob, claimJob, completeJob, failJob, reportProgress, runnerOnline, storeOutput } from './queue.ts';
-import { buildJobOptions, buildTexOptions, cleanTexPath, getJob, jobView, queueJob } from '../studio/api.ts';
+import { buildJobOptions, buildTexOptions, cleanTexPath, getJob, jobView } from '../studio/api.ts';
+import { queueJob } from './jobs.ts';
 
 const NOW = 9_000_000;
 const SECRET = 'unit-test-secret';

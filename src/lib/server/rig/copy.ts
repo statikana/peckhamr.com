@@ -1,6 +1,6 @@
 /** Copy files and folders from the rig's disks into Cosmo, reporting progress as it goes. */
 import { mimeOf } from '../../cosmo/rig/fileTypes.ts';
-import { randomHex } from '../platform/crypto.ts';
+import { addFile, addFolder, newFileId, newFolderId, newKey } from '../cosmo/rows.ts';
 import { cosmoRoom } from '../cosmo/room.ts';
 import type { RigEntry } from './fs.ts';
 
@@ -101,20 +101,14 @@ export async function* copyToCosmo(
 		const now = Date.now();
 		const name = freeName(node.name, taken);
 		if (node.children) {
-			const id = `fld_${now.toString(36)}_${randomHex(5)}`;
-			await db
-				.prepare(
-					`INSERT INTO drive_folders (id, parent_id, owner_id, name, color, starred, trashed_at, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, '', 0, 0, ?, ?)`
-				)
-				.bind(id, into, ownerId, name, now, now)
-				.run();
+			const id = newFolderId(now);
+			await addFolder(db, { id, parentId: into, ownerId, name }, now).run();
 			const inside = new Set<string>();
 			for (const c of node.children) yield* put(c, id, inside);
 			return;
 		}
-		const id = `fil_${now.toString(36)}_${randomHex(5)}`;
-		const key = `drive/${ownerId}/${id}`;
+		const id = newFileId(now);
+		const key = newKey(ownerId, id);
 		const mime = mimeOf(node.name);
 		let size: number;
 		try {
@@ -124,14 +118,7 @@ export async function* copyToCosmo(
 			skipped.push(node.path);
 			return;
 		}
-		await db
-			.prepare(
-				`INSERT INTO drive_files
-				 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, ?, 'rig', 0, ?, ?)`
-			)
-			.bind(id, into, ownerId, name, mime, size, key, `Copied from ${node.path}`.slice(0, 500), now, now)
-			.run();
+		await addFile(db, { id, folderId: into, ownerId, name, mime, size, key, description: `Copied from ${node.path}`, from: 'rig' }, now).run();
 		copied++;
 		copiedBytes += size;
 		yield { copied, bytes: copiedBytes, name };

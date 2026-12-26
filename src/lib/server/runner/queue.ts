@@ -15,7 +15,7 @@
  */
 import { RUNNER_TYPES, signTicket, TICKET_TTL_MS, type Ticket } from './ticket.ts';
 import { env } from '../platform/services.ts';
-import { keepText, saveJobResult, type JobRow } from '../studio/api.ts';
+import { keepText, saveJobResult, type JobRow } from './jobs.ts';
 
 export const MAX_ATTEMPTS = 3;
 export const CLAIM_GRACE_MS = 2 * 60 * 1000;

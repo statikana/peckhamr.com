@@ -16,7 +16,7 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 - `+page.svelte` and `+page.ts` are sent to the browser. Secrets and database access belong in `+page.server.ts`, `+server.ts` or `src/lib/server/`.
 - Reach databases, files, Cosmo's folder and settings through `services()` and `env()` in `src/lib/server/platform/services.ts`. Tests put their own in place with `replaceServices`.
 - A new action in Cosmo goes in the file for its topic in `src/lib/server/cosmo/api/`, listed in the route.
-- A new server file goes in the area it serves, `src/lib/server/<area>/`: `platform`, `auth`, `cosmo`, `notes`, `search`, `blog`, `runner`, `studio`, `status`, `rig`.
+- A new server file goes in the area it serves, `src/lib/server/<area>/`. Areas only use the ones before them, and only `cosmo/rows.ts` and `tree.ts` write the rows of Cosmo's files: `boundaries.test.ts` has the order and checks both.
 - Migrations: add a new numbered file, never edit an applied one.
 - `site.sqlite` holds everything real and is backed up; `index.sqlite` holds only what can be rebuilt, so it gets no nightly dump. Anything a person made or decided goes in `site`.
 - Scripts, fonts and libraries come from npm and are served from here, never from a CDN: the content policy in `vite.config.ts` stops anything else.

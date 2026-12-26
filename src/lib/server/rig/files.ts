@@ -10,7 +10,7 @@ import { viaOf, type Via } from '../auth/door.ts';
 import { OWNER_NAME } from '../auth/owner.ts';
 import { disposition } from '../platform/http.ts';
 import { services } from '../platform/services.ts';
-import { note, STRANGER } from '../status/activity.ts';
+import { note, STRANGER } from '../platform/activity.ts';
 
 export const OUTSIDE_MS = 12 * 3600 * 1000;
 

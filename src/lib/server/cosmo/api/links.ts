@@ -1,7 +1,7 @@
 /** Links that open a file or folder for someone else (/cosmo/k/<token>), to view, add, edit or delete. */
 import { createKey, listKeys, parseKeyOptions, revokeKey, updateKey, type PartStore } from '../keys.ts';
 import { OWNER_NAME } from '../../auth/owner.ts';
-import { note } from '../../status/activity.ts';
+import { note } from '../../platform/activity.ts';
 import { ok, refusals, type Action } from './call.ts';
 
 export const keys: Action = async ({ db, ownerId, now }) => ok({ keys: await listKeys(db, ownerId, now) });

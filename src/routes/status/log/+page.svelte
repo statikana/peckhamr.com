@@ -3,7 +3,7 @@
 	import StatusTabs from '../../../lib/StatusTabs.svelte';
 	import WeekCard from '../../../lib/status/WeekCard.svelte';
 	import { sentence } from '../../../lib/status/activity';
-	import type { Entry } from '../../../lib/server/status/activity';
+	import type { Entry } from '../../../lib/server/platform/activity';
 	import '../../../lib/status/status.css';
 	import type { PageData } from './$types';
 

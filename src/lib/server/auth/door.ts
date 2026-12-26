@@ -49,7 +49,9 @@ export function isOwnerByTailscale(request: Request): boolean {
 	const origin = h.get('origin');
 	if (origin && origin !== here.origin) return false;
 	const from = h.get('sec-fetch-site');
-	if (!from || from === 'same-origin' || from === 'none') return true;
+	// Browsers always say where a change comes from. What doesn't say only gets to look.
+	if (!from) return !!origin || request.method === 'GET' || request.method === 'HEAD';
+	if (from === 'same-origin' || from === 'none') return true;
 	return request.method === 'GET' && h.get('sec-fetch-mode') === 'navigate' && h.get('sec-fetch-dest') === 'document';
 }
 

@@ -1,5 +1,5 @@
 /** A line of the log as a sentence: who, and what they did. */
-import type { Entry } from '../server/status/activity';
+import type { Entry } from '../server/platform/activity';
 
 /** "a, b and 4 more". The rest is counted only where every time is a new thing. */
 function list(e: Entry): string {

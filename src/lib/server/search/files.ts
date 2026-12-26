@@ -2,7 +2,7 @@
  * The files that say something, for Cosmo's search box: by word, as it's typed, each with the page,
  * slide or minute that says it best. Questions are for Ask, which searches by meaning too.
  */
-import { ftsWords, unmarked } from '../notes/search.ts';
+import { ftsWords, unmarked } from './words.ts';
 
 export interface FileHit {
 	id: string;

@@ -6,9 +6,9 @@
  * The same thing by the same subject on the same device within an hour is one line that counts up,
  * so opening thirty files doesn't bury the rest. Logging never stops or fails what it logs.
  */
-import { currentRequest } from '../platform/current.ts';
-import { inferDeviceLabel } from '../platform/http.ts';
-import { services } from '../platform/services.ts';
+import { currentRequest } from './current.ts';
+import { inferDeviceLabel } from './http.ts';
+import { services } from './services.ts';
 
 const HOUR = 3_600_000;
 const KEPT_DAYS = 400;

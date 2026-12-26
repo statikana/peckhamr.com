@@ -4,7 +4,7 @@
  * passage that explains what the question describes in other words. Their rankings are merged by
  * reciprocal rank fusion, so neither's scores have to be comparable to the other's.
  */
-import { ftsWords } from '../notes/search.ts';
+import { ftsWords } from './words.ts';
 import type { PassageKind } from './store.ts';
 import { nearest } from './vectors.ts';
 

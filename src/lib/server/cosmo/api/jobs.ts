@@ -8,7 +8,8 @@ import { isRunning, runnerAction as runnerCall } from '../../runner/api.ts';
 import { cancelJob, cleanRunnerName, runnerOnline, storeOutput } from '../../runner/queue.ts';
 import { env, services } from '../../platform/services.ts';
 import { streamFile } from '../../platform/streamFile.ts';
-import { pageJob, queueJob } from '../../studio/api.ts';
+import { pageJob } from '../../studio/api.ts';
+import { queueJob } from '../../runner/jobs.ts';
 import { cleanName, no, ok, refusals, type Action, type Call } from './call.ts';
 
 /** What the jobs that anyone may ask about get: the job's id can't be guessed. */

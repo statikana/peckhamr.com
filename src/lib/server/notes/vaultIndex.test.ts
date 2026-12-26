@@ -4,8 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { embedsOf, resolveNotePath, sectionsOf } from '../../notes/sections.ts';
-import { dumpDatabase } from '../platform/maintenance.ts';
-import { ftsWords, searchNotes, searchSections } from './search.ts';
+import { dumpDatabase } from '../../../../server/site/maintenance.ts';
+import { searchNotes, searchSections } from './search.ts';
+import { ftsWords } from '../search/words.ts';
 import { openSqlite } from '../platform/sqlite.ts';
 import { NotesIndex, PUBLIC } from './vaultIndex.ts';
 
