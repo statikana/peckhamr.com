@@ -39,6 +39,7 @@
 	const SERVICES: Record<string, string> = {
 		site: 'The site',
 		'front-door': 'Front door',
+		'peckhamr-public': 'Public pages',
 		magic: 'Magic',
 		courses: 'Course planner',
 		'cloudflared-rig': 'Way in from the internet',

@@ -38,11 +38,14 @@ interface Seen {
 export class NotesIndex {
 	readonly root: string;
 	readonly #db: Database;
+	readonly #mayBeEmpty: boolean;
 	#seen = new Map<string, Seen>();
 	#running: Promise<number> | null = null;
 
-	constructor(db: Database, root: string) {
+	/** `mayBeEmpty`: having no notes is an answer, not a missing disk (the public site, public/publish.ts). */
+	constructor(db: Database, root: string, mayBeEmpty = false) {
 		this.#db = db;
+		this.#mayBeEmpty = mayBeEmpty;
 		this.root = root;
 	}
 
@@ -69,7 +72,7 @@ export class NotesIndex {
 	async #sync(): Promise<number> {
 		const disk = await this.#walk();
 		const rows = (await this.#db.prepare('SELECT path, sha256, title, doc_date, recording, published FROM notes').all<{ path: string; sha256: string; title: string; doc_date: string; recording: string; published: string }>()).results;
-		if (!disk.size && rows.length) throw new Error('The vault has no notes. Keeping the index as it is');
+		if (!disk.size && rows.length && !this.#mayBeEmpty) throw new Error('The vault has no notes. Keeping the index as it is');
 		// A restored backup has the notes but an empty search index: those are read again.
 		// (Its words, not only its passages: a copy restored from a dump has passages but no word index.)
 		const searchable = this.#seen.size

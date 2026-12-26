@@ -1,5 +1,6 @@
 /** Walks the main pages in a real browser, before every deploy: `npm run build && npm run walk`. */
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { startSite, type Site } from './site.ts';
@@ -46,6 +47,18 @@ test('strangers read published notes only', async () => {
 	assert.equal(await page.getByText('My own note').count(), 0);
 	const mine = await site.open('/cosmo/#notes=stats/mine.md', { owner: true });
 	await sees(mine, 'Bayes is mine.');
+});
+
+test('the public site has nothing private, whatever it is asked and by whom', async () => {
+	const all = (readdirSync(site.published, { recursive: true }) as string[]).filter((p) => /\.\w+$/.test(p) && !p.endsWith('/.cosmo') && !/\/\.(trash|incoming)$/.test(p)).sort();
+	assert.deepEqual(all, ['cosmo/Blog/First flight.md', 'cosmo/Blog/drone.png', 'vault/classes/stats/out.md', 'vault/classes/stats/seen.png']);
+	const signIn = (await (await site.open('/', { owner: true })).context().cookies()).map((c) => `${c.name}=${c.value}`).join('; ');
+	const headers = { cookie: signIn, 'X-Peckhamr-Via': 'tailnet', 'Tailscale-User-Login': 'ryan@example.com' };
+	const ask = (path: string) => fetch(site.publicUrl + path, { headers, redirect: 'manual' });
+	assert.match(signIn, /peckhamr_session=/);
+	for (const path of ['/notes/api?action=note&path=stats/mine.md', '/blog/idea/', '/blog/picture/secret.png']) assert.equal((await ask(path)).status, 404, path);
+	assert.equal((await ask('/cosmo/api?action=list')).status, 401);
+	assert.equal(((await (await ask('/notes/api?action=tree')).json()) as { notes: unknown[] }).notes.length, 1);
 });
 
 test('what is Ryan’s stays closed to strangers', async () => {

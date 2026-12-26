@@ -33,6 +33,9 @@ interface Runtime {
 	pending: Set<Promise<unknown>>;
 }
 
+/** This program is the public site, with only what's published (server/site/main.ts). */
+export const IS_PUBLIC = process.env.SITE_ROLE === 'public';
+
 const KEY = Symbol.for('peckhamr.platform');
 
 function runtime(): Runtime {
@@ -93,7 +96,7 @@ export function getTree(): CosmoTree {
 export function getNotesIndex(): NotesIndex | null {
 	const rt = runtime();
 	const root = process.env.VAULT_ROOT;
-	return (rt.notes ??= root ? new NotesIndex(getDb('index'), resolve(root)) : null);
+	return (rt.notes ??= root ? new NotesIndex(getDb('index'), resolve(root), IS_PUBLIC) : null);
 }
 
 /**

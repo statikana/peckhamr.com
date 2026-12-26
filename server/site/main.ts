@@ -12,6 +12,13 @@
  * only such requests may open the rig's files. There Tailscale also says who it is, so nobody signs in
  * (src/lib/server/auth/door.ts). TAILNET_OWNER_FILE names the account, RIG_TAILNET_URL the address.
  *
+ * On the rig it runs twice, from the same build:
+ *   - the private one has everything, and answers /cosmo, /status, the APIs, and anyone with a
+ *     sign-in. With PUBLISH_TO it keeps a folder of what's published (src/lib/server/public/publish.ts).
+ *   - the public one (SITE_ROLE=public) answers everybody else. It gets that folder as its COSMO_ROOT and
+ *     VAULT_ROOT, a data folder of its own, and no secrets. It only reads.
+ * The front door decides who gets which. Without SITE_ROLE, as in local dev, one does it all.
+ *
  * MAGIC_URL and MAGIC_PROXY_SECRET: where Magic's own service listens (magic.ts here).
  *
  * Who may connect: requests through Cloudflare (they carry cf-ray) must come from the edge
@@ -28,7 +35,7 @@ import { checkAlerts } from '../../src/lib/server/status/alerts.ts';
 import { runMaintenance } from './maintenance.ts';
 import { OWNER_USER_ID } from '../../src/lib/server/auth/owner.ts';
 import { playerOf } from '../../src/lib/server/auth/players.ts';
-import { cosmoRoot, dataDir, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
+import { cosmoRoot, dataDir, IS_PUBLIC, getBucket, getDb, getNotesIndex, getTree, openAll, shutdown as closePlatform } from '../../src/lib/server/platform/platform.ts';
 import { services } from '../../src/lib/server/platform/services.ts';
 import { every } from '../../src/lib/server/platform/tasks.ts';
 import { readNextPlan } from '../../src/lib/server/notes/dates.ts';
@@ -41,6 +48,7 @@ import { noteVersion } from '../../src/lib/server/platform/activity.ts';
 import { record } from '../../src/lib/server/status/history.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
 import { sendWeekly } from '../../src/lib/server/status/weekly.ts';
+import { publish } from '../../src/lib/server/public/publish.ts';
 import { forMagic, magicProxy } from './magic.ts';
 
 const log = (msg: string) => console.log(`[peckhamr] ${msg}`);
@@ -57,64 +65,74 @@ await every(10_000, 'Class notes', async () => {
 	if (n) log(`notes: ${n} changed`);
 });
 
-// What search and Ask look through: a little each minute, newest first. Each step by itself, so one
-// that keeps failing doesn't hold up the others.
-const MINUTE = 60_000;
-void every(MINUTE, 'Reading documents', async () => {
-	const { courses } = await noteCourses(services().index);
-	const r = await syncDocuments(services().site, services().index, getTree(), courses);
-	if (r.indexed || r.removed || r.failed) log(`documents: ${r.indexed} read, ${r.removed} gone, ${r.failed} unreadable${r.left ? `, ${r.left} to go` : ''}`);
-});
-void every(MINUTE, 'Search by meaning', async () => {
-	const v = await embedPending(services().index);
-	if (v.made) log(`vectors: ${v.made} made${v.left ? `, ${v.left} to go` : ''}`);
-});
-void every(MINUTE, 'Finding copies', () => syncHashes(services().site, services().index, getTree()));
-// Only on the rig: elsewhere there's no model to read them.
-const runnerSecret = process.env.RIG_RUNNER_SECRET;
-if (runnerSecret) void every(MINUTE, 'Pages for the rig to read', () => queueReadings(services(), getBucket(), getTree(), { ownerId: OWNER_USER_ID, runnerSecret }, Date.now()));
-void every(MINUTE, 'Exam dates', async () => {
-	const { courses } = await noteCourses(services().index);
-	const plan = await readNextPlan(services().site, services().index, courses);
-	if (plan) log(`dates: read ${plan}`);
-});
+if (!IS_PUBLIC) work();
 
-function scheduleMaintenance() {
-	const now = new Date();
-	const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9, 17));
-	if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
-	setTimeout(async () => {
-		try {
-			const steps = await runMaintenance(services());
-			log(`maintenance: ${JSON.stringify(steps)}`);
-		} catch (err) {
-			console.error('[peckhamr] maintenance failed:', err);
-		}
-		scheduleMaintenance();
-	}, next.getTime() - now.getTime()).unref();
-}
-scheduleMaintenance();
+/** All that only the private site does by itself. */
+function work() {
+	// What search and Ask look through: a little each minute, newest first. Each step by itself, so one
+	// that keeps failing doesn't hold up the others.
+	const MINUTE = 60_000;
+	const publishTo = process.env.PUBLISH_TO;
+	if (publishTo) void every(10_000, 'What’s public', async () => {
+		const n = await publish(publishTo, getNotesIndex());
+		if (n) log(`public: ${n} files changed`);
+	});
+	void every(MINUTE, 'Reading documents', async () => {
+		const { courses } = await noteCourses(services().index);
+		const r = await syncDocuments(services().site, services().index, getTree(), courses);
+		if (r.indexed || r.removed || r.failed) log(`documents: ${r.indexed} read, ${r.removed} gone, ${r.failed} unreadable${r.left ? `, ${r.left} to go` : ''}`);
+	});
+	void every(MINUTE, 'Search by meaning', async () => {
+		const v = await embedPending(services().index);
+		if (v.made) log(`vectors: ${v.made} made${v.left ? `, ${v.left} to go` : ''}`);
+	});
+	void every(MINUTE, 'Finding copies', () => syncHashes(services().site, services().index, getTree()));
+	// Only on the rig: elsewhere there's no model to read them.
+	const runnerSecret = process.env.RIG_RUNNER_SECRET;
+	if (runnerSecret) void every(MINUTE, 'Pages for the rig to read', () => queueReadings(services(), getBucket(), getTree(), { ownerId: OWNER_USER_ID, runnerSecret }, Date.now()));
+	void every(MINUTE, 'Exam dates', async () => {
+		const { courses } = await noteCourses(services().index);
+		const plan = await readNextPlan(services().site, services().index, courses);
+		if (plan) log(`dates: read ${plan}`);
+	});
 
-// Keep the rig's readings, and tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
-if (process.env.RIG_ALERTS === '1') {
-	if (process.env.PECKHAMR_VERSION) void noteVersion(getDb('site'), process.env.PECKHAMR_VERSION).catch((err) => console.error('[activity]', err));
-	const readings = async () => {
-		const now = Date.now();
-		const rig = await readRig(now);
-		return { now, rig };
-	};
-	void every(MINUTE, 'The rig’s readings', async () => {
-		const { now, rig } = await readings();
-		if (rig && !rig.stale) await record(getDb('site'), rig, now);
-	});
-	void every(MINUTE, 'Alerts', async () => {
-		const { now, rig } = await readings();
-		const { messages, sent } = await checkAlerts(getDb('site'), rig, await readMaintenance(), now);
-		if (sent) log(`alerts sent: ${messages.join(' | ')}`);
-	});
-	void every(MINUTE, 'The weekly summary', async () => {
-		if (await sendWeekly(getDb('site'), services().files, Date.now())) log('the weekly summary is sent');
-	});
+	function scheduleMaintenance() {
+		const now = new Date();
+		const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9, 17));
+		if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+		setTimeout(async () => {
+			try {
+				const steps = await runMaintenance(services());
+				log(`maintenance: ${JSON.stringify(steps)}`);
+			} catch (err) {
+				console.error('[peckhamr] maintenance failed:', err);
+			}
+			scheduleMaintenance();
+		}, next.getTime() - now.getTime()).unref();
+	}
+	scheduleMaintenance();
+
+	// Keep the rig's readings, and tell the owner's phone when something is wrong. Only on the rig: elsewhere there is no report to read.
+	if (process.env.RIG_ALERTS === '1') {
+		if (process.env.PECKHAMR_VERSION) void noteVersion(getDb('site'), process.env.PECKHAMR_VERSION).catch((err) => console.error('[activity]', err));
+		const readings = async () => {
+			const now = Date.now();
+			const rig = await readRig(now);
+			return { now, rig };
+		};
+		void every(MINUTE, 'The rig’s readings', async () => {
+			const { now, rig } = await readings();
+			if (rig && !rig.stale) await record(getDb('site'), rig, now);
+		});
+		void every(MINUTE, 'Alerts', async () => {
+			const { now, rig } = await readings();
+			const { messages, sent } = await checkAlerts(getDb('site'), rig, await readMaintenance(), now);
+			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
+		});
+		void every(MINUTE, 'The weekly summary', async () => {
+			if (await sendWeekly(getDb('site'), services().files, Date.now())) log('the weekly summary is sent');
+		});
+	}
 }
 
 // adapter-node's request handler (static files, prerendered pages, then the app).
@@ -138,6 +156,12 @@ const magic = process.env.MAGIC_URL
 function admit(req: IncomingMessage, tailnet: boolean): boolean {
 	const h = req.headers;
 	delete h['x-peckhamr-via'];
+	// The front door has checked it, and there's nothing here to protect: no sign-ins, no secrets.
+	if (IS_PUBLIC) {
+		h['x-peckhamr-host'] ||= one(h.host);
+		h['x-peckhamr-client-ip'] ||= req.socket.remoteAddress || '127.0.0.1';
+		return true;
+	}
 	if (!tailnet) for (const k of Object.keys(h)) if (k.startsWith('tailscale-')) delete h[k]; // only `tailscale serve` may say who it is
 	const given = Buffer.from(one(h['x-origin-auth']));
 	const fromEdge = originSecret.length > 0 && given.length === originSecret.length && timingSafeEqual(given, originSecret);

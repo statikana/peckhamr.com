@@ -47,9 +47,11 @@ Local secrets go in `.env`. `PECKHAMR_DATA` picks another data folder. Pushing t
 ```
 visitor -> peckhamr.com          Cloudflare Worker "peckhamr-edge" (ops/edge)
         -> origin.peckhamr.com   Cloudflare Tunnel, outbound only: no open ports
-        -> rig 127.0.0.1:3000    the front door (Caddy): /courses to the planner, the rest to
-        -> rig 127.0.0.1:3003    node build/server.mjs (server/site/main.ts), which passes /magic on
-Tailscale -> rig 127.0.0.1:3001  the same program, for Cosmo with the rig's disks
+        -> rig 127.0.0.1:3000    the front door (Caddy): /courses to the planner, strangers to
+        -> rig 127.0.0.1:3004    the public pages: node build/server.mjs, which can read only what's
+                                 published. /cosmo, /status, /magic, the APIs and anyone signed in to
+        -> rig 127.0.0.1:3003    the private site: the same build with everything (server/site/main.ts)
+Tailscale -> rig 127.0.0.1:3001  the private site, with the rig's disks and no sign-in
 ```
 
 Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code in `src/lib/server/<area>`. Most files say what they do at the top. Where to start:
@@ -69,6 +71,7 @@ Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code i
 | Jobs for the rig (TeX, media, notes) | `src/lib/server/runner/queue.ts` |
 | Status and phone alerts | `src/lib/server/status/status.ts`, `alerts.ts` |
 | The blog's file format / who sees what | `src/lib/blog/post.ts` / `src/lib/server/blog/posts.ts` |
+| What the public pages can read | `src/lib/server/public/publish.ts` |
 
 Database columns called `r2_key` hold file store keys: a path under `files/`, or `cosmo:<path>` for a file in Cosmo. The name is from when this ran on Cloudflare.
 

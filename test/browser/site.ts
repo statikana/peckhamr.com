@@ -1,10 +1,12 @@
 /**
  * The built site (`npm run build` first) on a throwaway folder of made-up data, and a browser to walk
- * through it. Nothing leaves this machine: every request to another address is stopped and written
+ * through it. Like on the rig it runs twice, the private one and the public one, with a door in front
+ * that goes by the front door's rule (~/nixos/modules/rig/site/_front-door-caddyfile.nix). Nothing leaves this machine: every request to another address is stopped and written
  * down in `outside`, so a page that needs one shows up.
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createDoor, request, type IncomingMessage } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -36,6 +38,10 @@ const browserPath = () => process.env.CHROMIUM ?? ['/run/current-system/sw/bin/c
 
 export interface Site {
 	url: string;
+	/** The public program, past the door. */
+	publicUrl: string;
+	/** The folder it reads. */
+	published: string;
 	/** Opens a page as a stranger, or signed in as Ryan. Errors on it end up in `errors`. */
 	open(path: string, as?: { owner?: boolean; phone?: boolean }): Promise<Page>;
 	/** The site's API with Ryan's key. */
@@ -53,27 +59,50 @@ export async function startSite(): Promise<Site> {
 		mkdirSync(dirname(join(dir, path)), { recursive: true });
 		writeFileSync(join(dir, path), text);
 	}
-	const port = await freePort();
+	const [port, mine, theirs] = [await freePort(), await freePort(), await freePort()];
 	const url = `http://127.0.0.1:${port}`;
-	const env = { ...process.env, NODE_ENV: 'production', PORT: String(port), PECKHAMR_DATA: join(dir, 'data'), COSMO_ROOT: join(dir, 'cosmo'), VAULT_ROOT: join(dir, 'vault'), ORIGIN: url, RIG_ALERTS: '', MAGIC_URL: '', RIG_RUNNER_SECRET: '' };
-	const server = spawn('node', ['build/server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+	const base = { ...process.env, NODE_ENV: 'production', ORIGIN: url, RIG_ALERTS: '', MAGIC_URL: '', RIG_RUNNER_SECRET: '' };
+	const published = join(dir, 'public');
 	let log = '';
-	for (const s of [server.stdout, server.stderr]) s.on('data', (d) => (log += d));
-	const up = async () => {
-		for (let i = 0; i < 100; i++) {
-			if (server.exitCode !== null) break;
-			if (await fetch(url).then((r) => r.ok, () => false)) return;
+	const start = (env: Record<string, string>) => {
+		const p = spawn('node', ['build/server.mjs'], { env: { ...base, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+		for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (log += d));
+		return p;
+	};
+	const until = async (what: string, ready: () => Promise<boolean> | boolean) => {
+		for (let i = 0; i < 150; i++) {
+			if (servers.some((s) => s.exitCode !== null)) break;
+			if (await ready()) return;
 			await new Promise((r) => setTimeout(r, 100));
 		}
-		throw new Error(`The site didn't start:\n${log}`);
+		throw new Error(`${what} didn't start:\n${log}`);
+	};
+	const answers = (at: number) => () => fetch(`http://127.0.0.1:${at}/`).then((r) => r.ok, () => false);
+
+	const servers = [start({ PORT: String(mine), PECKHAMR_DATA: join(dir, 'data'), COSMO_ROOT: join(dir, 'cosmo'), VAULT_ROOT: join(dir, 'vault'), PUBLISH_TO: published })];
+	const isPrivate = (req: IncomingMessage) =>
+		/^\/(cosmo|status|api|magic|studio\/api|blog\/write)([/?]|$)/.test(req.url!) || /(^|;\s*)(peckhamr|magic)_session=/.test(req.headers.cookie ?? '') || ['authorization', 'x-auth-key', 'x-notes-sync-key'].some((h) => h in req.headers);
+	const door = createDoor((req, res) => {
+		const to = request({ host: '127.0.0.1', port: isPrivate(req) ? mine : theirs, path: req.url, method: req.method, headers: req.headers }, (from) => (res.writeHead(from.statusCode!, from.rawHeaders), from.pipe(res)));
+		to.on('error', () => res.destroy());
+		req.pipe(to);
+	});
+	const stopServers = async () => {
+		door.closeAllConnections();
+		door.close();
+		await Promise.all(servers.map((s) => (s.kill(), s.exitCode === null && new Promise((r) => s.once('exit', r)))));
+		rmSync(dir, { recursive: true, force: true });
 	};
 	let browser: Browser;
 	try {
-		await up();
+		await until('The private site', answers(mine));
+		await until('What’s public', () => existsSync(join(published, 'vault/classes/stats/out.md')));
+		servers.push(start({ PORT: String(theirs), SITE_ROLE: 'public', PECKHAMR_DATA: join(dir, 'data-public'), COSMO_ROOT: join(published, 'cosmo'), VAULT_ROOT: join(published, 'vault') }));
+		await until('The public site', answers(theirs));
+		await new Promise<void>((r) => door.listen(port, '127.0.0.1', r));
 		browser = await chromium.launch({ executablePath: browserPath() });
 	} catch (err) {
-		server.kill();
-		rmSync(dir, { recursive: true, force: true });
+		await stopServers();
 		throw err;
 	}
 	const db = openSqlite(join(dir, 'data/db/site.sqlite'));
@@ -105,6 +134,8 @@ export async function startSite(): Promise<Site> {
 	};
 	return {
 		url,
+		publicUrl: `http://127.0.0.1:${theirs}`,
+		published,
 		errors,
 		outside,
 		async open(path, { owner = false, phone = false } = {}) {
@@ -122,9 +153,7 @@ export async function startSite(): Promise<Site> {
 		},
 		async stop() {
 			await browser.close();
-			server.kill();
-			await new Promise((r) => (server.exitCode === null ? server.once('exit', r) : r(0)));
-			rmSync(dir, { recursive: true, force: true });
+			await stopServers();
 		}
 	};
 }

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 
 const ROOT = 'src/lib/server';
 /** Cosmo's API is last but one: it's where everything Ryan can do in Cosmo comes together. */
-const ORDER = ['platform', 'auth', 'cosmo', 'runner', 'studio', 'search', 'notes', 'rig', 'blog', 'status', 'cosmo/api'];
+const ORDER = ['platform', 'auth', 'cosmo', 'runner', 'studio', 'search', 'notes', 'rig', 'blog', 'public', 'status', 'cosmo/api'];
 /** Where the site is put together from its parts, so it knows them. */
 const ASSEMBLY = ['platform/platform.ts', 'platform/services.ts'];
 

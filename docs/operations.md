@@ -38,7 +38,7 @@ Start at [`/status`](https://peckhamr.com/status), and its Log for when it began
 
 | Symptom | Check |
 |---|---|
-| "Back soon" page | Is the rig on? Then `systemctl status front-door peckhamr cloudflared-rig` |
+| "Back soon" page | Is the rig on? Then `systemctl status front-door peckhamr-public cloudflared-rig`. Only Cosmo or Status is away: `systemctl status peckhamr` |
 | Site errors | `journalctl -u peckhamr -e` |
 | Search, notes or Cosmo's list don't follow changes | "What the site does by itself" on `/status` says which task fails, and why |
 | `peckhamr` won't start: "Dependency failed" | The hard disk isn't mounted: `systemctl status srv-cosmo.mount var-lib-peckhamr-files.mount`, `lsblk`. Once it's back, `systemctl start peckhamr` |
@@ -85,6 +85,7 @@ On the rig:
 | `/var/lib/peckhamr/db/site.sqlite` | NVMe | Everything real: accounts, sign-ins, keys, Cosmo's index, jobs, photos of pages, readings |
 | `/var/lib/peckhamr/db/index.sqlite` | NVMe | What can be rebuilt: the notes' index and what search reads. Delete it and it fills again, which takes the GPU a few hours |
 | `/var/lib/peckhamr/files/` | 4 TB hard disk | Database dumps (`backups/`), work in progress for Studio and notes |
+| `/srv/public` | NVMe | Copies of what's published: posts, notes and their pictures. The private site (`peckhamr`) fills it, and it's all the public one (`peckhamr-public`) can read. Something published or taken back takes up to a minute |
 | `/var/lib/magic` | NVMe | Magic's own database, copied every night to `db/magic-service.sqlite` |
 
 `auth`, `drive`, `notes` and `magic.sqlite` in `db/` are retired: kept as a way back, no longer opened.

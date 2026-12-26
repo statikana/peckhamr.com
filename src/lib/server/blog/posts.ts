@@ -87,10 +87,18 @@ export async function toEdit(id: string): Promise<(Piece & { sha: string }) | nu
 
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif' };
 
+const shows = (p: Piece, name: string) => p.body.includes(name) || p.body.includes(encodeURIComponent(name)) || p.body.includes(encodeURI(name));
+
+/** The files everyone may see: what's out, and the pictures in it (public/publish.ts). */
+export async function publicFiles(): Promise<Array<{ name: string; r2_key: string }>> {
+	const out = await pieces(false);
+	return (await inBlog('%')).filter((f) => out.some((p) => p.id === f.id || (PICTURE.test(f.name) && shows(p, f.name))));
+}
+
 /** A picture from the Blog folder. For everyone else only once something they can read shows it. */
 export async function picture(name: string, owner: boolean, request: Request): Promise<Response | null> {
 	if (!PICTURE.test(name)) return null;
-	const shown = owner || (await pieces(false)).some((p) => p.body.includes(name) || p.body.includes(encodeURIComponent(name)) || p.body.includes(encodeURI(name)));
+	const shown = owner || (await pieces(false)).some((p) => shows(p, name));
 	const file = shown && (await inBlog(name.replace(/[\\%_]/g, '\\$&'))).find((f) => f.name === name);
 	return file ? streamFile(services().files, file.r2_key, name, MIME[name.split('.').pop()!.toLowerCase()], request, false) : null;
 }
