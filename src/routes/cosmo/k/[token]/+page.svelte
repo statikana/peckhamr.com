@@ -2,6 +2,7 @@
 	import SiteBar from '../../../../lib/bloom/SiteBar.svelte';
 	import MarkdownView from '../../../../lib/cosmo/MarkdownView.svelte';
 	import { isMarkdown } from '../../../../lib/cosmo/fileKinds';
+	import { fullViewHref } from '../../../../lib/cosmo/fullView';
 	import { onMount } from 'svelte';
 	import { isCancelled, putPart, sendParts } from '../../../../lib/cosmo/sendParts';
 	import { page } from '$app/state';
@@ -383,7 +384,8 @@
 					{#if isFileKey && single}
 						<div class="single-head">
 							<div class="meta">{fmtBytes(single.size_bytes)} · {single.mime_type}</div>
-							<a class="btn primary" href={fileUrl(single.id, true)} download={single.name}>Download</a>
+							<span class="single-acts"><a class="btn" href={fullViewHref({ src: fileUrl(single.id), name: single.name, size: single.size_bytes })} target="_blank" rel="noopener">Full screen</a>
+							<a class="btn primary" href={fileUrl(single.id, true)} download={single.name}>Download</a></span>
 						</div>
 						<div class="preview">
 							{#if single.mime_type.startsWith('image/')}
@@ -650,6 +652,10 @@
 		gap: 0.75rem;
 		flex-wrap: wrap;
 		margin-bottom: 0.8rem;
+	}
+	.single-acts {
+		display: flex;
+		gap: 0.5rem;
 	}
 	.meta {
 		font: 400 0.78rem var(--ui-font);
