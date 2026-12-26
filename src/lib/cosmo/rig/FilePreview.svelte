@@ -51,6 +51,11 @@
 		return out.join('\n');
 	}
 
+	// Plain values, so the effect below runs again only when one of them changes. The drive's
+	// refresh passes a new `entry` every 12 seconds, and `src` changes when the file does.
+	const size = $derived(entry.size);
+	const unreadable = $derived(!!entry.locked || entry.type === 'other');
+
 	$effect(() => {
 		const url = src;
 		const known = kind === 'text' || kind === 'markdown';
@@ -58,8 +63,8 @@
 		text = null;
 		hex = '';
 		error = '';
-		if (media || entry.locked || entry.type === 'other') return;
-		if (entry.size === 0) {
+		if (media || unreadable) return;
+		if (size === 0) {
 			text = '';
 			return;
 		}
