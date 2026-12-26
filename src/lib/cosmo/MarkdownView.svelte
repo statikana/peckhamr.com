@@ -26,9 +26,12 @@
 	let failed = $state(false);
 	let root = $state<HTMLElement | null>(null);
 
+	// Copies, so that a parent that builds its props again doesn't have it all drawn again (FileContent.svelte says why).
+	const wanted = $derived(source);
+	const own = $derived(notes);
 	$effect(() => {
-		const text = source;
-		const links = notes;
+		const text = wanted;
+		const links = own;
 		let stale = false;
 		failed = false;
 		(async () => {

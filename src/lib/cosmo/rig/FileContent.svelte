@@ -43,10 +43,13 @@
 		return out.join('\n');
 	}
 
-	// Reads only plain values, so it runs again only when one of them changes. The drive's refresh
-	// passes new props every 12 seconds, and `src` changes when the file does.
+	// A prop is a getter into the parent: an effect that reads one runs again whenever the parent's
+	// state behind it is replaced, equal or not, and the drive replaces it every 12 seconds. A $derived
+	// compares, and stays quiet. So the effect below reads only these, never a prop.
+	const url = $derived(src);
+	const length = $derived(size);
 	$effect(() => {
-		const url = src;
+		const from = url;
 		const known = kind === 'text' || kind === 'markdown';
 		const max = known ? limit : 64 * 1024;
 		broken = false;
@@ -54,13 +57,13 @@
 		hex = '';
 		error = '';
 		if (media) return;
-		if (size === 0) {
+		if (length === 0) {
 			text = '';
 			return;
 		}
 		const stop = new AbortController();
 		(async () => {
-			const res = await fetch(url, { headers: { Range: `bytes=0-${max - 1}` }, signal: stop.signal });
+			const res = await fetch(from, { headers: { Range: `bytes=0-${max - 1}` }, signal: stop.signal });
 			if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'Could not open this file');
 			const buf = new Uint8Array(await res.arrayBuffer());
 			const utf16 = buf[0] === 0xff && buf[1] === 0xfe;
