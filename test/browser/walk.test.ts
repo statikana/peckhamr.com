@@ -118,6 +118,42 @@ test('links: a stranger reads one, and sends a file through another', async () =
 	assert.equal(await status(`/cosmo/api/key?token=${'0'.repeat(24)}`), 404);
 });
 
+test('Studio works in the browser: words in a picture, and a sound as MP3', async () => {
+	const page = await site.open('/studio/');
+	const words = await page.evaluate(() => {
+		const c = Object.assign(document.createElement('canvas'), { width: 900, height: 160 });
+		const x = c.getContext('2d')!;
+		x.fillStyle = '#fff';
+		x.fillRect(0, 0, 900, 160);
+		x.fillStyle = '#000';
+		x.font = '56px sans-serif';
+		x.fillText('Hello from the walk', 30, 95);
+		return c.toDataURL('image/png').split(',')[1];
+	});
+	const input = page.locator('input[type=file]').first();
+	const convert = page.getByRole('button', { name: 'Convert', exact: true });
+	await input.setInputFiles({ name: 'words.png', mimeType: 'image/png', buffer: Buffer.from(words, 'base64') });
+	await page.getByLabel(/^ocr/).check();
+	await convert.click();
+	const text = page.locator('textarea[readonly]').first();
+	await text.waitFor({ timeout: 60_000 });
+	assert.match(await text.inputValue(), /Hello from the walk/);
+
+	// A second of silence.
+	const wav = Buffer.alloc(44 + 16_000);
+	wav.write('RIFF', 0);
+	wav.writeUInt32LE(36 + 16_000, 4);
+	wav.write('WAVEfmt ', 8);
+	for (const [at, v] of [[16, 16], [24, 8000], [28, 16_000]] as const) wav.writeUInt32LE(v, at);
+	for (const [at, v] of [[20, 1], [22, 1], [32, 2], [34, 16]] as const) wav.writeUInt16LE(v, at);
+	wav.write('data', 36);
+	wav.writeUInt32LE(16_000, 40);
+	await input.setInputFiles({ name: 'quiet.wav', mimeType: 'audio/wav', buffer: wav });
+	await page.locator('select').first().selectOption('mp3');
+	await convert.click();
+	await page.getByRole('link', { name: /quiet.*\.mp3/ }).first().waitFor({ timeout: 60_000 });
+});
+
 test('Status opens for Ryan', async () => {
 	for (const [path, text] of [['/status/', 'Status'], ['/status/log/', 'Log'], ['/status/visitors/', 'Visitors'], ['/status/storage/', 'Storage']] as const) {
 		const page = await site.open(path, { owner: true, phone: true });
@@ -126,4 +162,13 @@ test('Status opens for Ryan', async () => {
 	}
 });
 
-test('no page threw an error', () => assert.deepEqual(site.errors, []));
+test('math is typeset, and nothing came from anywhere else', async () => {
+	const { files } = await site.api('/cosmo/api?action=list&q=plan');
+	const page = await site.open(`/cosmo/#file=${files.find((f: { name: string }) => f.name === 'plan.md').id}`, { owner: true });
+	await page.locator('.md .katex').first().waitFor();
+	const tex = await site.open('/tex/');
+	await tex.locator('.katex').first().waitFor();
+	// The course planner's Mermaid: gone from here once the planner has its own repo.
+	site.outside.delete('cdn.jsdelivr.net');
+	assert.deepEqual([[...site.outside], site.errors], [[], []]);
+});

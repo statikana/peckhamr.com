@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { replaceState } from '$app/navigation';
+	import { loadKatex, type Katex } from '../../lib/bloom/katex';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import { CosmoDoc } from '../../lib/tex/cosmoDoc.svelte';
 	import { STARTER, escapeHtml, firstErrorLine, texToPreviewHtml } from '../../lib/tex/preview';
@@ -21,7 +22,7 @@
 	/** The document lives in Cosmo (?file=): it saves itself there, and its PDF goes next to it. */
 	let doc = $state.raw<CosmoDoc | null>(null);
 
-	let katexReady = $state(false);
+	let katex = $state.raw<Katex | null>(null);
 	let isOwner = $state(false);
 	let ownerChecked = $state(false);
 	let runnerOnline = $state<boolean | null>(null);
@@ -47,10 +48,9 @@
 	let previewTimer: ReturnType<typeof setTimeout> | undefined;
 
 	function renderMath(tex: string, display: boolean): string {
-		const k = (globalThis as { katex?: { renderToString: (t: string, o: object) => string } }).katex;
-		if (!k || !katexReady) return `<code>${escapeHtml(tex)}</code>`;
+		if (!katex) return `<code>${escapeHtml(tex)}</code>`;
 		try {
-			return k.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html', strict: 'ignore', trust: false });
+			return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html', strict: 'ignore', trust: false });
 		} catch {
 			return `<code class="tp-bad">${escapeHtml(tex)}</code>`;
 		}
@@ -58,7 +58,7 @@
 
 	$effect(() => {
 		const src = source;
-		const _ready = katexReady;
+		void katex; // again once it's there
 		clearTimeout(previewTimer);
 		previewTimer = setTimeout(() => {
 			try {
@@ -136,7 +136,7 @@
 			// ignore
 		}
 		if (!source) source = STARTER;
-		if ((globalThis as { katex?: unknown }).katex) katexReady = true;
+		void loadKatex().then((k) => (katex = k), () => {});
 		void checkOwner();
 		const mq = window.matchMedia('(max-width: 820px)');
 		const sync = () => {
@@ -305,8 +305,6 @@
 
 <svelte:head>
 	<title>TeX · peckhamr.com</title>
-	<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
-	<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous" onload={() => (katexReady = true)}></script>
 </svelte:head>
 
 <div class="tex-app">

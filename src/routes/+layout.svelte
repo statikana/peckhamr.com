@@ -30,7 +30,7 @@
 		try {
 			if (!to?.url) return;
 			const path = to.url.pathname + to.url.search;
-			if (path === lastTrackedPath || to.url.pathname.startsWith('/stats-')) return;
+			if (path === lastTrackedPath || to.url.pathname.startsWith('/status')) return;
 			lastTrackedPath = path;
 			const body = JSON.stringify({
 				path,
@@ -113,9 +113,6 @@
 <svelte:head>
 	<link rel="icon" href={favicon} />
 	<title>Ryan Peckham</title>
-	<link rel="preconnect" href="https://fonts.googleapis.com" />
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
-	<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet" />
 	{#each PRELOAD_FONTS as href (href)}
 		<link rel="preload" {href} as="font" type="font/woff2" crossorigin="anonymous" />
 	{/each}

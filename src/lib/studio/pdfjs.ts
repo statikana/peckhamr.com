@@ -1,19 +1,7 @@
-/** Reading PDFs, with pdf.js from a CDN: loaded the first time it's needed. */
-const BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build';
-let loading: Promise<any> | null = null;
+/** Reading PDFs in the browser. */
+import { loadPdfJs } from './engines.ts';
 
-function pdfJs(): Promise<any> {
-	return (loading ??= (async () => {
-		const lib: any = await import(/* @vite-ignore */ `${BASE}/pdf.min.mjs`);
-		lib.GlobalWorkerOptions.workerSrc = `${BASE}/pdf.worker.min.mjs`;
-		return lib;
-	})().catch((e) => {
-		loading = null;
-		throw e;
-	}));
-}
-
-export const openPdf = async (file: File): Promise<any> => (await pdfJs()).getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+export const openPdf = async (file: File): Promise<any> => (await loadPdfJs()).getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
 
 /** One page as a picture. */
 export async function drawPage(doc: any, number: number, dpi: number): Promise<HTMLCanvasElement> {

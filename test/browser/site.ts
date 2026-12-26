@@ -47,7 +47,8 @@ export interface Site {
 
 export async function startSite(): Promise<Site> {
 	if (!existsSync('build/server.mjs')) throw new Error('Build it first: npm run build');
-	const dir = mkdtempSync(join(tmpdir(), 'walk-'));
+	// In memory where there is such a place: Cosmo takes no files on a disk that's nearly full.
+	const dir = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'walk-'));
 	for (const [path, text] of Object.entries(FILES)) {
 		mkdirSync(dirname(join(dir, path)), { recursive: true });
 		writeFileSync(join(dir, path), text);
@@ -109,7 +110,10 @@ export async function startSite(): Promise<Site> {
 		async open(path, { owner = false, phone = false } = {}) {
 			const page = await (await context(owner, phone)).newPage();
 			page.on('pageerror', (e) => errors.push(`${path}: ${e.message}`));
-			await page.goto(url + path);
+			// What the content policy stopped (vite.config.ts).
+			page.on('console', (m) => /Content Security Policy/i.test(m.text()) && errors.push(`${path}: ${m.text().slice(0, 300)}`));
+			// Until the page has woken up: a file chosen before that would be missed.
+			await page.goto(url + path, { waitUntil: 'networkidle' });
 			return page;
 		},
 		async api(path, body) {

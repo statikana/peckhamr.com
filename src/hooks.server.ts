@@ -81,7 +81,11 @@ export function createHandle(): Handle {
 			return renamedRedirect;
 		}
 
-		return resolve(event);
+		const page = await resolve(event);
+		// The course planner still loads Mermaid from a CDN; it's on its way to a repo of its own.
+		const csp = event.url.pathname.startsWith('/courses') && page.headers.get('content-security-policy');
+		if (csp) page.headers.set('content-security-policy', csp.replace("script-src 'self'", "script-src 'self' https://cdn.jsdelivr.net"));
+		return page;
 	}
 }
 

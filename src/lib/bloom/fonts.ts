@@ -1,8 +1,11 @@
 // Self-hosted Bloom fonts (OFL-1.1), served from our origin so they can be preloaded.
 import serifUrl from '@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2?url';
 import serifItalicUrl from '@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2?url';
+import monoUrl from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
+import monoItalicUrl from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-italic.woff2?url';
 import sansUrl from '@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2?url';
 
+/** The mono font only comes when a page has code on it. */
 export const PRELOAD_FONTS = [serifUrl, serifItalicUrl, sansUrl];
 
 // font-display: optional + preload: the files arrive in parallel with the page and
@@ -15,4 +18,6 @@ export const FONT_FACES_HTML = `<style>
 @font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:optional;src:url(${serifUrl}) format('woff2');unicode-range:${LATIN}}
 @font-face{font-family:'Instrument Serif';font-style:italic;font-weight:400;font-display:optional;src:url(${serifItalicUrl}) format('woff2');unicode-range:${LATIN}}
 @font-face{font-family:'Inter Tight';font-style:normal;font-weight:100 900;font-display:optional;src:url(${sansUrl}) format('woff2-variations');unicode-range:${LATIN}}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:100 800;font-display:swap;src:url(${monoUrl}) format('woff2-variations');unicode-range:${LATIN}}
+@font-face{font-family:'JetBrains Mono';font-style:italic;font-weight:100 800;font-display:swap;src:url(${monoItalicUrl}) format('woff2-variations');unicode-range:${LATIN}}
 </style>`;

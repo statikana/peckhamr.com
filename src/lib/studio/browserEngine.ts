@@ -1,3 +1,4 @@
+import { loadFfmpeg, loadTesseract, loadTransformers } from './engines.ts';
 /**
  * browserEngine.ts — 100% client-side media processing engine for Studio (/studio).
  *
@@ -512,58 +513,21 @@ export function applyDocScanToCanvas(canvas: HTMLCanvasElement): void {
 	ctx.putImageData(fg, 0, 0);
 }
 
-// --- Lazy-Loaded Single-Threaded ffmpeg.wasm ---
-
-const FFMPEG_ESM_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm';
-const FFMPEG_CORE_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
+// --- ffmpeg, single-threaded, in the browser ---
 
 let _ffmpegInstance: any = null;
 let _ffmpegLoadingPromise: Promise<any> | null = null;
 
-async function fetchAsBlobUrl(url: string, mimeType: string, transform?: (txt: string) => string): Promise<string> {
-	const resp = await fetch(url);
-	if (!resp.ok) throw new Error(`Failed to fetch ${url} (${resp.status})`);
-	if (transform) {
-		const txt = await resp.text();
-		return URL.createObjectURL(new Blob([transform(txt)], { type: mimeType }));
-	}
-	const buf = await resp.arrayBuffer();
-	return URL.createObjectURL(new Blob([buf], { type: mimeType }));
-}
-
 export async function getBrowserFfmpeg(onProgress?: ProgressCallback): Promise<any> {
 	if (_ffmpegInstance?.loaded) return _ffmpegInstance;
-	if (_ffmpegLoadingPromise) return _ffmpegLoadingPromise;
-
-	_ffmpegLoadingPromise = (async () => {
-		onProgress?.(5, 'loading ffmpeg.wasm runtime...');
-		const mod: any = await import(/* @vite-ignore */ `${FFMPEG_ESM_BASE}/index.js`);
-		const ffmpeg = new mod.FFmpeg();
-
-		onProgress?.(20, 'fetching ffmpeg worker & wasm core (~31 MB cached once)...');
-		const [classWorkerURL, coreURL, wasmURL] = await Promise.all([
-			fetchAsBlobUrl(`${FFMPEG_ESM_BASE}/worker.js`, 'text/javascript', (txt) =>
-				txt
-					.replaceAll('from "./', `from "${FFMPEG_ESM_BASE}/`)
-					.replaceAll("from './", `from '${FFMPEG_ESM_BASE}/`)
-			),
-			fetchAsBlobUrl(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, 'text/javascript'),
-			fetchAsBlobUrl(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, 'application/wasm')
-		]);
-
-		onProgress?.(85, 'initializing ffmpeg.wasm...');
-		await ffmpeg.load({ classWorkerURL, coreURL, wasmURL });
-		_ffmpegInstance = ffmpeg;
-		onProgress?.(100, 'ffmpeg.wasm ready');
-		return ffmpeg;
-	})();
-
-	try {
-		return await _ffmpegLoadingPromise;
-	} catch (err) {
+	onProgress?.(5, 'loading ffmpeg (31 MB, once)...');
+	_ffmpegLoadingPromise ??= loadFfmpeg().catch((err) => {
 		_ffmpegLoadingPromise = null;
 		throw err;
-	}
+	});
+	_ffmpegInstance = await _ffmpegLoadingPromise;
+	onProgress?.(100, 'ffmpeg is ready');
+	return _ffmpegInstance;
 }
 
 export function mimeForMediaFormat(fmt: string): string {
@@ -636,17 +600,12 @@ export async function runBrowserPhotoOcr(
 	source: HTMLCanvasElement | Blob | string,
 	onProgress?: ProgressCallback
 ): Promise<string> {
-	onProgress?.(10, 'loading tesseract.js OCR...');
-	const tesseractUrl: string = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js';
-	const mod: any = await import(/* @vite-ignore */ tesseractUrl);
-	const Tesseract = mod.default || mod;
-	const res = await Tesseract.recognize(source, 'eng', {
-		logger: (m: { status?: string; progress?: number }) => {
-			if (typeof m.progress === 'number') {
-				onProgress?.(Math.round(m.progress * 100), `browser ocr: ${m.status || 'recognizing'}...`);
-			}
-		}
+	onProgress?.(10, 'loading the reader (4 MB, once)...');
+	const start = await loadTesseract();
+	const worker = await start((m) => {
+		if (typeof m.progress === 'number') onProgress?.(Math.round(m.progress * 100), `browser ocr: ${m.status || 'recognizing'}...`);
 	});
+	const res = await worker.recognize(source).finally(() => void worker.terminate());
 	return String(res?.data?.text || '').trim();
 }
 
@@ -714,12 +673,7 @@ export async function runBrowserWhisperTranscribe(
 
 	if (!_whisperPipe) {
 		onProgress?.(18, 'loading browser whisper-tiny.en (cached after first load)...');
-		const transformersUrl: string =
-			'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0/dist/transformers.min.js';
-		const transformers: any = await import(/* @vite-ignore */ transformersUrl);
-		if (transformers.env) {
-			transformers.env.allowLocalModels = false;
-		}
+		const transformers: any = await loadTransformers();
 		// `navigator.gpu` exists on browsers that then hand back no adapter (Linux Chrome without the
 		// flag, headless); picking WebGPU there poisons the ORT session, so require a real adapter.
 		let hasWebGpu = false;

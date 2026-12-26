@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import type { Config } from 'dompurify';
 	import type { NoteLinks } from './markdown';
+	import { loadKatex } from '../bloom/katex';
 	import { scrollToward } from './scroll';
 
 	/**
@@ -67,21 +68,6 @@
 		};
 	});
 
-	type Katex = { render: (tex: string, el: HTMLElement, options: object) => void };
-	const KATEX = 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min';
-	let katexLoad: Promise<Katex | null> | null = null;
-	function loadKatex(): Promise<Katex | null> {
-		const have = () => (globalThis as { katex?: Katex }).katex ?? null;
-		if (have()) return Promise.resolve(have());
-		return (katexLoad ??= new Promise((resolve) => {
-			const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${KATEX}.css`, crossOrigin: 'anonymous' });
-			const js = Object.assign(document.createElement('script'), { src: `${KATEX}.js`, crossOrigin: 'anonymous' });
-			js.onload = () => resolve(have());
-			js.onerror = () => resolve(null);
-			document.head.append(css, js);
-		}));
-	}
-
 	// Math is typeset after sanitizing, from plain text. Without KaTeX (offline) the TeX stays readable.
 	$effect(() => {
 		const to = heading;
@@ -90,7 +76,7 @@
 		void (async () => {
 			await tick();
 			const math = [...el.querySelectorAll<HTMLElement>('.md-math')];
-			const katex = math.length ? await loadKatex() : null;
+			const katex = math.length ? await loadKatex().catch(() => null) : null;
 			for (const m of katex ? math : []) {
 				if (!m.isConnected || m.querySelector('.katex')) continue;
 				katex!.render(m.textContent ?? '', m, { displayMode: m.classList.contains('md-display'), throwOnError: false, trust: false });
