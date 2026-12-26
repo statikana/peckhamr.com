@@ -1,7 +1,7 @@
 /**
  * /magic is another program: the Rust server from the magic-web repo, on this machine. This passes
- * requests and the game's socket on to it, and says who is asking. Signing in stays with the site
- * (src/routes/magic/api/auth).
+ * requests and the game's socket on to it. Magic signs its players in itself, by name. For a few weeks
+ * this still says who is signed in here, so they keep their decks (magic-web, site_bridge.rs).
  */
 import { request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -13,7 +13,7 @@ const HOP = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 't
 
 export function forMagic(url: string | undefined): boolean {
 	const path = (url ?? '').split('?')[0];
-	return (path === '/magic' || path.startsWith('/magic/')) && !/^\/magic\/api\/auth(\/|$)/.test(path);
+	return path === '/magic' || path.startsWith('/magic/');
 }
 
 export function magicProxy(base: string, secret: string, playerOf: (req: Request) => Promise<Player | null>) {
