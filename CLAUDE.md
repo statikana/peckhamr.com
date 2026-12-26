@@ -26,7 +26,7 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 - Secrets never go in files. This repo is public.
 - OAuth callbacks are `https://peckhamr.com/api/auth/callback/{google,github}`.
 - GPU work runs on the rig, never on the laptop.
-- Magic's game, table and rules live in `~/statikana/magic-web` and `~/statikana/mtg-engine`. Here it's only the proxy (`server/site/magic.ts`) and sign-in (`src/routes/magic/api/auth`, `players.ts`).
+- Magic's game, table and rules live in `~/statikana/magic-web` (server, page) and `~/statikana/magic-engine` (rules). Here it's only the proxy (`server/site/magic.ts`) and sign-in (`src/routes/magic/api/auth`, `players.ts`).
 
 ## Style
 - Check layouts at phone width; cosmo and notes get used from a phone.
