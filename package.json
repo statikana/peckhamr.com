@@ -13,6 +13,7 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "test": "node --test 'src/**/*.test.ts' '{server,scripts}/**/*.test.ts'",
+    "walk": "node --test test/browser/walk.test.ts",
     "courses:validate": "node scripts/sync-umich-catalog.mjs --validate",
     "courses:sync": "node scripts/sync-umich-catalog.mjs --sync",
     "verify": "npm run check && npm test"
@@ -23,6 +24,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/qrcode": "^1.5.6",
     "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
     "svelte": "^5.57.2",
     "svelte-check": "^4.7.7",
     "typescript": "^6.0.3",

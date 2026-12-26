@@ -30,6 +30,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 npm install
 npm run dev       # data goes in ./.data
 npm run verify    # types and tests
+npm run walk      # after a build: the main pages in a real browser, on made-up data (test/browser)
 npm run preview   # production build on ./.data, port 3000
 ```
 

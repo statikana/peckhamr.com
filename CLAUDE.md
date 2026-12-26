@@ -9,6 +9,7 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 
 ## Before every commit
 - `npm run verify` (types and tests). A hook runs it again before `master` is pushed
+- `npm run build && npm run walk` if you changed a page, who may see something, or how it loads. A page or a way in that's new gets a line in `test/browser/walk.test.ts`
 - `npm run build` if you touched dependencies, `server/site/` or anything loaded at startup
 
 ## Rules

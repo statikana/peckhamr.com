@@ -34,3 +34,6 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Walk through it in a browser
+        run: npm run walk
