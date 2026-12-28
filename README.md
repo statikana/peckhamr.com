@@ -70,7 +70,7 @@ Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code i
 | Ask and search | `src/lib/server/search/ask.ts` |
 | Jobs for the rig (TeX, media, notes) | `src/lib/server/runner/queue.ts` |
 | My own scripts on the rig (Cosmo's `Runs` folder) | `src/lib/server/runner/runs.ts`, and what runs them: `modules/rig/runs/` in nixos |
-| Status and phone alerts | `src/lib/server/status/status.ts`, `alerts.ts` |
+| Status and phone alerts | `src/lib/server/status/status.ts`, `alerts.ts`; from other programs on the rig, `notices.ts` |
 | The blog's file format / who sees what | `src/lib/blog/post.ts` / `src/lib/server/blog/posts.ts` |
 | What the public pages can read | `src/lib/server/public/publish.ts` |
 

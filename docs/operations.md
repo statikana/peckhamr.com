@@ -52,7 +52,7 @@ Start at [`/status`](https://peckhamr.com/status), and its Log for when it began
 
 ### Alerts
 
-The site checks the rig every minute and notifies the devices that have notifications turned on (on `/status`, or in Cosmo under Links and keys): once when a problem starts, now and then while it lasts, once when it's over. What counts as a problem, and after how long, is in [`alerts.ts`](../src/lib/server/status/alerts.ts). On Sundays at 18:00 they get a summary of the week.
+The site checks the rig every minute and notifies the devices that have notifications turned on (on `/status`, or in Cosmo under Links and keys): once when a problem starts, now and then while it lasts, once when it's over. What counts as a problem, and after how long, is in [`alerts.ts`](../src/lib/server/status/alerts.ts). On Sundays at 18:00 they get a summary of the week. Another program on the rig can notify them too, by leaving a file in `/run/rig-notices`: [`notices.ts`](../src/lib/server/status/notices.ts).
 
 UptimeRobot watches from outside, since the site can't report that it's down itself.
 

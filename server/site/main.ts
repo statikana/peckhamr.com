@@ -47,6 +47,7 @@ import { queueReadings } from '../../src/lib/server/search/pages.ts';
 import { embedPending } from '../../src/lib/server/search/vectors.ts';
 import { noteVersion } from '../../src/lib/server/platform/activity.ts';
 import { record } from '../../src/lib/server/status/history.ts';
+import { passOnNotices } from '../../src/lib/server/status/notices.ts';
 import { readMaintenance, readRig } from '../../src/lib/server/status/status.ts';
 import { sendWeekly } from '../../src/lib/server/status/weekly.ts';
 import { publish } from '../../src/lib/server/public/publish.ts';
@@ -133,6 +134,10 @@ function work() {
 			const { now, rig } = await readings();
 			const { messages, sent } = await checkAlerts(getDb('site'), rig, await readMaintenance(), now);
 			if (sent) log(`alerts sent: ${messages.join(' | ')}`);
+		});
+		void every(MINUTE, 'Notifications from the rig', async () => {
+			const n = await passOnNotices(services().site, OWNER_USER_ID, Date.now());
+			if (n) log(`notices sent: ${n}`);
 		});
 		void every(MINUTE, 'The weekly summary', async () => {
 			if (await sendWeekly(getDb('site'), services().files, Date.now())) log('the weekly summary is sent');
