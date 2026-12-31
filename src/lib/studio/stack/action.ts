@@ -34,6 +34,8 @@ export interface ColorKind extends Kind<string> {
 	kind: 'color';
 	/** "See-through" is one of the choices. It's kept as 'none'. */
 	clear: boolean;
+	/** The value that gets the place, when the color is taken from the picture. */
+	spot?: string;
 }
 export interface YesKind extends Kind<boolean> {
 	kind: 'yes';
@@ -68,7 +70,7 @@ export const choice = <T extends string>(label: string, start: NoInfer<T>, optio
 	options: (Object.keys(options) as T[]).map((value) => ({ value, label: options[value] })),
 	clean: (raw) => (typeof raw === 'string' && Object.hasOwn(options, raw) ? (raw as T) : start)
 });
-export const color = (label: string, start: string, { clear = false, ...more }: { clear?: boolean } & When = {}): ColorKind => ({
+export const color = (label: string, start: string, { clear = false, ...more }: { clear?: boolean; spot?: string } & When = {}): ColorKind => ({
 	kind: 'color', label, start, clear, ...more,
 	clean: (raw) => (typeof raw === 'string' && (/^#[0-9a-f]{6}$/i.test(raw) || (clear && raw === 'none')) ? raw.toLowerCase() : start)
 });

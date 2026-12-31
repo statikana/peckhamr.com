@@ -4,7 +4,10 @@ import { blur } from './blur.ts';
 import { border } from './border.ts';
 import { convert } from './convert.ts';
 import { crop } from './crop.ts';
+import { denoise, grain, pixelate, scan, sharpen, vignette } from './detail.ts';
 import { flip } from './flip.ts';
+import { brightness, contrast, duotone, fewer, gamma, gray, hue, invert, levels, saturation, sepia, shadows, threshold, warmth } from './light.ts';
+import { replace } from './replace.ts';
 import { resize } from './resize.ts';
 import { rotate } from './rotate.ts';
 import { round } from './round.ts';
@@ -18,7 +21,28 @@ export const PICTURE_ACTIONS: PictureAction[] = [
 	straighten,
 	border,
 	round,
+	replace,
+	brightness,
+	contrast,
+	saturation,
+	warmth,
+	hue,
+	gamma,
+	shadows,
+	levels,
+	gray,
+	sepia,
+	invert,
+	duotone,
+	fewer,
+	threshold,
 	blur,
+	pixelate,
+	sharpen,
+	denoise,
+	vignette,
+	grain,
+	scan,
 	convert
 ];
 export const byId = new Map(PICTURE_ACTIONS.map((a) => [a.id, a]));

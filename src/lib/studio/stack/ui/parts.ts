@@ -5,6 +5,9 @@
 import type { Component } from 'svelte';
 import type { Values } from '../action.ts';
 import type { Step } from '../stack.ts';
+import Corners from './Corners.svelte';
+import CropControls from './CropControls.svelte';
+import CropFrame from './CropFrame.svelte';
 import Level from './Level.svelte';
 import RotateControls from './RotateControls.svelte';
 import type { Stage } from './stage.svelte.ts';
@@ -30,5 +33,7 @@ export interface Parts {
 }
 
 export const PARTS: Record<string, Parts> = {
+	crop: { over: CropFrame, controls: CropControls, shows: () => 'before' },
+	straighten: { over: Corners, shows: () => 'before' },
 	rotate: { over: Level, controls: RotateControls }
 };

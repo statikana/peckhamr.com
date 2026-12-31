@@ -3,8 +3,9 @@
 	import type { ColorKind } from '../action.ts';
 	import Icon from './Icon.svelte';
 	import type { Stage } from './stage.svelte.ts';
+	import type { Place } from './view.svelte.ts';
 
-	let { kind, value, set, stage }: { kind: ColorKind; value: string; set: (value: string, more?: boolean) => void; stage: Stage } = $props();
+	let { kind, value, set, stage }: { kind: ColorKind; value: string; set: (value: string, more?: boolean, at?: Place) => void; stage: Stage } = $props();
 	const USUAL = ['#ffffff', '#000000', '#808080', '#ff6188', '#fc9867', '#ffd866', '#a9dc76', '#78dce8', '#ab9df2'];
 	const id = $props.id();
 	let typed = $state<string | null>(null);

@@ -13,7 +13,7 @@
 	{#if kind.kind === 'number'}
 		<NumberField {kind} value={values[name]} set={(v, more) => set({ [name]: v }, more)} />
 	{:else if kind.kind === 'color'}
-		<ColorField {kind} value={values[name]} set={(v, more) => set({ [name]: v }, more)} {stage} />
+		<ColorField {kind} value={values[name]} set={(v, more, at) => set({ [name]: v, ...(at && kind.spot ? { [kind.spot]: at } : {}) }, more)} {stage} />
 	{:else if kind.kind === 'choice'}
 		<div class="choice" role="radiogroup" aria-label={kind.label}>
 			<span class="s-label">{kind.label}</span>
