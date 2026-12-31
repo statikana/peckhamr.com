@@ -82,7 +82,7 @@ export const text = (label: string, { hint = '', most = 200, ...more }: { hint?:
 export const own = <T>(start: T, clean: (raw: unknown) => T): OwnKind<T> => ({ kind: 'own', label: '', start, clean });
 
 // ---------------------------------------------------------------- actions
-export const GROUPS = ['Shape', 'Light and color', 'Blur and detail', 'Draw', 'Save as'] as const;
+export const GROUPS = ['Time', 'Sound', 'Shape', 'Light and color', 'Blur and detail', 'Draw', 'Save as'] as const;
 export type Group = (typeof GROUPS)[number];
 
 /** What the cards need to know. Pictures, and video and sound, each add how theirs is done. */

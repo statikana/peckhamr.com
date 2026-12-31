@@ -6,12 +6,12 @@ type Corners = 'keep' | 'cut' | 'same';
 const slanted = (v: { angle: number }) => v.angle % 90 !== 0;
 
 /** By how many quarters, and what's left: -45 to 45 degrees. */
-const parts = (angle: number) => {
+export const parts = (angle: number) => {
 	const quarters = Math.round(angle / 90);
 	return { quarters: quarters * 90, rest: ((angle - quarters * 90) * Math.PI) / 180, swap: quarters % 2 !== 0 };
 };
 /** The new size, and how many times as large the picture is drawn in it. */
-function layout(angle: number, corners: Corners, w: number, h: number) {
+export function layout(angle: number, corners: Corners, w: number, h: number) {
 	const { rest, swap } = parts(angle);
 	const [bw, bh] = swap ? [h, w] : [w, h];
 	const [c, s] = [Math.cos(rest), Math.abs(Math.sin(rest))];

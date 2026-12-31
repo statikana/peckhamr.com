@@ -8,8 +8,9 @@ import { resized } from '../pixels/resize.ts';
 const MOST = 100e6;
 const side = { min: 1, max: 20_000, step: 10, unit: ' px' };
 interface Values {
-	how: 'longest' | 'percent' | 'width' | 'height' | 'box';
+	how: 'longest' | 'shortest' | 'percent' | 'width' | 'height' | 'box';
 	longest: number;
+	shortest: number;
 	percent: number;
 	width: number;
 	height: number;
@@ -18,6 +19,7 @@ interface Values {
 function target(v: Values, w: number, h: number): [number, number] {
 	const by = (k: number): [number, number] => [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
 	if (v.how === 'longest') return by(Math.min(1, v.longest / Math.max(w, h)));
+	if (v.how === 'shortest') return by(Math.min(1, v.shortest / Math.min(w, h)));
 	if (v.how === 'percent') return by(v.percent / 100);
 	if (v.how === 'width') return [v.width, Math.max(1, Math.round((h * v.width) / w))];
 	if (v.how === 'height') return [Math.max(1, Math.round((w * v.height) / h)), v.height];
@@ -31,8 +33,9 @@ export const resize = pictureAction({
 	icon: 'M4 4h16v16H4zM4 12h8v8M12 12l5-5M13 7h4v4',
 	words: 'smaller larger bigger shrink scale enlarge upscale downscale dimensions pixels percent width height 1080p thumbnail',
 	values: {
-		how: choice('By', 'longest', { longest: 'Longest side', percent: 'Percent', width: 'Width', height: 'Height', box: 'Both sides' }),
-		longest: number('At most', 1920, { ...side, usual: [[1080, '1080'], [1280, '1280'], [1920, '1080p'], [2560, '1440p'], [3840, '4K']], when: (v) => v.how === 'longest' }),
+		how: choice('By', 'longest', { longest: 'Longest side', shortest: 'Shortest side', percent: 'Percent', width: 'Width', height: 'Height', box: 'Both sides' }),
+		longest: number('At most', 1920, { ...side, usual: [[1080, '1080'], [1280, '1280'], [1920, '1920'], [2560, '2560'], [3840, '3840']], when: (v) => v.how === 'longest' }),
+		shortest: number('At most', 720, { ...side, usual: [[360, '360p'], [480, '480p'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']], when: (v) => v.how === 'shortest' }),
 		percent: number('Percent', 50, { min: 1, max: 800, step: 5, unit: '%', usual: [25, 50, 75, 200], when: (v) => v.how === 'percent' }),
 		width: number('Width', 1080, { ...side, when: (v) => v.how === 'width' || v.how === 'box' }),
 		height: number('Height', 1080, { ...side, when: (v) => v.how === 'height' || v.how === 'box' }),
@@ -40,7 +43,7 @@ export const resize = pictureAction({
 	},
 	says(v) {
 		if (v.how === 'box') return `Resize to ${{ inside: 'fit', fill: 'fill', stretch: 'exactly' }[v.fit]} ${v.width} × ${v.height}`;
-		return `Resize to ${{ longest: `at most ${v.longest} px`, percent: `${v.percent}%`, width: `${v.width} px wide`, height: `${v.height} px high` }[v.how]}`;
+		return `Resize to ${{ longest: `at most ${v.longest} px`, shortest: `${v.shortest}p`, percent: `${v.percent}%`, width: `${v.width} px wide`, height: `${v.height} px high` }[v.how]}`;
 	},
 	// Something smaller than 1920 already would stay as it is.
 	begin: (p) => ({ width: Math.min(side.max, p.fullW), height: Math.min(side.max, p.fullH), ...(Math.max(p.fullW, p.fullH) > 1920 ? {} : { how: 'percent' as const }) }),
