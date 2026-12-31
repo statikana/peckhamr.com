@@ -34,6 +34,8 @@ npm run walk      # after a build: the main pages in a real browser, on made-up 
 npm run preview   # production build on ./.data, port 3000
 ```
 
+I work on it on the rig (`ssh dev@rig`, then `work`), or on the laptop when the rig is away. On the rig, pick a port from 3900 to 5999: `PORT=3919 npm run preview`.
+
 Local secrets go in `.env`. `PECKHAMR_DATA` picks another data folder. Pushing to `master` [puts it live](docs/operations.md#deploy).
 
 | To | Run |

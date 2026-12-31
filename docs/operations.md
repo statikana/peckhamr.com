@@ -20,6 +20,7 @@ Push to `master`. The rig looks at GitHub every two minutes, and builds and star
 - **If it doesn't start,** the rig goes back to the version before, and skips the new one until the next push.
 - **Some changes wait for an OK:** migrations that delete or rewrite data, and changes to the program that reads the rig's disks (`server/files/`).
 - **While a game streams,** nothing is built.
+- **On the rig,** where the site is worked on as the user `dev`, `npm run deploy` works too, but giving an OK and skipping the tests only work from the laptop ([`dev.nix`](https://github.com/statikana/nixos/blob/master/modules/rig/dev/dev.nix)).
 
 A version that failed or waits shows on `/status` and sends an [alert](#alerts).
 

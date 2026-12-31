@@ -15,4 +15,6 @@ fi
 args=("$(git rev-parse HEAD)")
 [[ "${DEPLOY_SKIP_CI:-}" == 1 ]] && args+=(--skip-ci)
 [[ "${DEPLOY_APPROVE:-}" == 1 ]] && args+=(--approve)
+# On the rig itself, as `dev`: the same, without the two OKs above. Those are given from the laptop.
+command -v dev-deploy >/dev/null && exec dev-deploy "${args[@]}"
 exec ssh -o BatchMode=yes root@rig peckhamr-deploy now "${args[@]}"
