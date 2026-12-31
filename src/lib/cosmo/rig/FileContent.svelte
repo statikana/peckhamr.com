@@ -96,7 +96,7 @@
 	<p class="note">This file is empty.</p>
 {:else if text !== null}
 	{#if size > limit}<p class="cut">The first {bytes(limit)} of {bytes(size)}.</p>{/if}
-	<TextView {name} {text} markdown={kind === 'markdown'} cut={size > limit} {full} />
+	<TextView {name} {text} {src} markdown={kind === 'markdown'} cut={size > limit} {full} />
 {:else if hex}
 	<p class="cut">Not a text file. Its first 512 bytes:</p>
 	<pre class="hex">{hex}</pre>

@@ -31,28 +31,6 @@ export function howFar({ position, length }: Pick<Place, 'position' | 'length'>)
 	return short ? `${at} of ${clock(length)}` : `${at} of ${Math.round(length / 60)} min`;
 }
 
-/**
- * The file behind one of Cosmo's download addresses, as its place is kept. `mine`: a file of Ryan's in
- * Cosmo, whose place is on the server. What a link shows and the rig's disks have it in this browser only.
- */
-export function recordingAt(src: string): { key: string; mine: boolean } | null {
-	const [path, query] = src.split('?');
-	const q = new URLSearchParams(query);
-	const found = (key: string | null, mine = false) => (key ? { key, mine } : null);
-	switch (path.replace(/\/$/, '')) {
-		case '/cosmo/api': return q.get('action') === 'download' ? found(q.get('id'), true) : null;
-		case '/cosmo/api/key': return found(q.get('file'));
-		case '/cosmo/rig/api': return q.get('op') === 'file' ? found(q.get('path')) : null;
-	}
-	return null;
-}
-
-/** The places kept in a browser with one more, and without the oldest once there are too many. */
-export function withPlace(all: Record<string, Place>, key: string, place: Place, max = 100): Record<string, Place> {
-	const rest = Object.entries(all).filter(([k]) => k !== key).sort(([, a], [, b]) => b.at - a.at);
-	return Object.fromEntries([[key, place], ...rest.slice(0, max - 1)]);
-}
-
 /** While it plays, its place is kept this often. */
 const EVERY = 12_000;
 /** The buttons for 15 seconds don't make it another spot. */

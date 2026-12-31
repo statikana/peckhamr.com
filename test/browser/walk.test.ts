@@ -1,6 +1,6 @@
 /** Walks the main pages in a real browser, before every deploy: `npm run build && npm run walk`. */
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { startSite, type Site } from './site.ts';
@@ -134,6 +134,31 @@ test('a table sorts, JSON folds and code has colors, also through a link', async
 	const code = await site.open(`/cosmo/k/${link.token}/`, { phone: true });
 	await code.locator('.hljs-keyword').first().waitFor();
 	assert.equal(await code.locator('pre').textContent(), 'def hello():\n    return "<b>hi</b>"  # greet\n');
+});
+
+test('a table is also a plot, that reads out its values and can be saved, also through a link', async () => {
+	const { files } = await site.api('/cosmo/api?action=list&q=sweep.csv');
+	const { id } = files.find((f: { name: string }) => f.name === 'sweep.csv');
+	const page = await site.open(`/cosmo/#file=${id}`, { owner: true, phone: true });
+	await page.getByRole('button', { name: 'Plot', exact: true }).click();
+	await page.getByRole('img', { name: 'count over alpha' }).focus();
+	for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+	assert.match(await page.locator('.reading').innerText(), /^2\s+20 left\s+48 right$/);
+	await page.getByRole('button', { name: 'right', exact: true }).click();
+	await page.locator('canvas').focus();
+	await page.keyboard.press('ArrowRight');
+	assert.match(await page.locator('.reading').innerText(), /^0\s+0 left$/);
+	const [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'SVG' }).click()]);
+	assert.equal(saved.suggestedFilename(), 'sweep.svg');
+	assert.match(readFileSync((await saved.path())!, 'utf8'), /^<svg .*>alpha<\/text>/s);
+	await page.getByLabel('log y').check();
+	await sees(page, '1 point isn’t shown');
+
+	const link = await site.api('/cosmo/api', { action: 'create_key', target_type: 'file', target_id: id, view: 'all' });
+	const guest = await site.open(`/cosmo/k/${link.token}/`, { phone: true });
+	await guest.getByRole('button', { name: 'Plot', exact: true }).click();
+	await guest.locator('canvas').waitFor();
+	assert.equal(await guest.getByRole('button', { name: 'Save in Cosmo' }).count(), 0);
 });
 
 test('a recording has its words beside it: a click goes there, and the line follows', async () => {

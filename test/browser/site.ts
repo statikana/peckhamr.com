@@ -31,6 +31,7 @@ const FILES: Record<string, string | Buffer> = {
 	'cosmo/Blog/secret.png': PNG,
 	'cosmo/Class/plan.md': '# The plan\n\n- [ ] Water the *plants*\n\nWave speed is $c = 3$.\n',
 	'cosmo/Class/table.csv': 'a,b\n1,2\n',
+	'cosmo/Data/sweep.csv': `alpha,branch,count\n${[0, 1, 2, 3, 4, 5].map((a) => `${a},left,${a * 10}\n${a},right,${50 - a}`).join('\n')}\n`,
 	'cosmo/Data/scores.csv': 'name,score\nAda,9\n"Peck, R",120\nBo,30\n',
 	'cosmo/Data/settings.json': '{"id": 12345678901234567890, "deep": {"er": {"est": "found it"}}}',
 	'cosmo/Data/talk.wav': wav(120),

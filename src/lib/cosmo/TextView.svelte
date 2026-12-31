@@ -8,19 +8,22 @@
 	let {
 		name,
 		text,
+		src,
 		markdown = false,
 		cut = false,
 		full = false
 	}: {
 		name: string;
 		text: string;
+		/** Where it's from: what's chosen for a plot is remembered by it. */
+		src: string;
 		markdown?: boolean;
 		/** The file goes on after this text. */
 		cut?: boolean;
 		full?: boolean;
 	} = $props();
 
-	let mode = $state<'table' | 'tree' | 'source'>('table');
+	let mode = $state<'table' | 'plot' | 'tree' | 'source'>('table');
 	const ext = $derived(extOf(name));
 	const shape = $derived(ext === 'csv' || ext === 'tsv' ? 'table' : ext === 'json' && !cut ? 'tree' : null);
 	// Copies: FileContent.svelte says why.
@@ -48,8 +51,12 @@
 {:else if shape === 'table'}
 	{#await table() then { table, TableView }}
 		{#if table.columns}
-			<ViewModes bind:mode={() => (mode === 'source' ? 'source' : 'table'), (m) => (mode = m)} options={['table', 'source']} />
-			{#if mode === 'source'}{@render code()}{:else}<TableView {table} {full} />{/if}
+			<ViewModes bind:mode={() => (mode === 'tree' ? 'table' : mode), (m) => (mode = m)} options={['table', 'plot', 'source']} />
+			{#if mode === 'source'}{@render code()}{:else if mode === 'plot'}
+				{#await import('./plot/Plot.svelte') then { default: Plot }}
+					{#key table}<Plot {table} {name} {src} cut={half} {full} />{/key}
+				{:catch}<p>The plot didn’t load. Check the connection and open the file again.</p>{/await}
+			{:else}<TableView {table} {full} />{/if}
 		{:else}{@render code()}{/if}
 	{:catch}{@render code()}{/await}
 {:else if shape === 'tree'}
@@ -64,6 +71,7 @@
 {/if}
 
 <style>
+	p { font: 0.86rem/1.5 var(--ui-font); color: var(--mp-text-muted); }
 	.tree { font: 0.76rem/1.6 var(--mono-font); color: var(--mp-text-body); overflow-wrap: anywhere; }
 	.tree.full { font-size: 0.85rem; }
 </style>

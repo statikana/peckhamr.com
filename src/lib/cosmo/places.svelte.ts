@@ -3,7 +3,8 @@
  * rig's disks play is kept only here. For Ryan's files in Cosmo it's a copy, for when there's no
  * connection: the server has the place, so that every device goes on from the same one.
  */
-import { recordingAt, withPlace, type Place } from './playback';
+import { fileAt, withNewest } from './kept';
+import type { Place } from './playback';
 
 type Kept = Place & { /** The server doesn't have it yet. */ unsent?: boolean };
 const KEY = 'cosmo-places';
@@ -19,7 +20,7 @@ function read() {
 }
 function write(key: string, place: Kept) {
 	read(); // another tab may have played something else
-	all = withPlace(all, key, place);
+	all = withNewest(all, key, place);
 	try {
 		localStorage.setItem(KEY, JSON.stringify(all));
 	} catch {
@@ -46,7 +47,7 @@ async function ask(id: string, place?: Place): Promise<Place | null> {
 
 /** What's kept for the recording at this address. Throws when only the server knows, and it doesn't answer. */
 export async function placeFor(src: string): Promise<Place | null> {
-	const rec = recordingAt(src);
+	const rec = fileAt(src);
 	const here = rec && all[rec.key];
 	if (!rec?.mine) return here ?? null;
 	try {
@@ -58,7 +59,7 @@ export async function placeFor(src: string): Promise<Place | null> {
 }
 
 export function keepPlace(src: string, place: Place) {
-	const rec = recordingAt(src);
+	const rec = fileAt(src);
 	if (!rec) return;
 	write(rec.key, rec.mine ? { ...place, unsent: true } : place);
 	if (rec.mine) ask(rec.key, place).catch(() => {}); // it goes along with the next one, or when it's opened again

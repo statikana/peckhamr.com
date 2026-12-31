@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Follower, howFar, recordingAt, SETTLED, STARTED, stateOf, withPlace, type Place } from './playback.ts';
+import { Follower, howFar, SETTLED, STARTED, stateOf, type Place } from './playback.ts';
 
 const at = (position: number, length = 0, when = 0): Place => ({ position, length, at: when });
 
@@ -18,20 +18,6 @@ test('how far, in words', () => {
 	assert.equal(howFar(at(95, 200)), '1:35 of 3:20');
 	assert.equal(howFar(at(95)), '1:35 in');
 	assert.equal(howFar(at(1400)), '23 min in');
-});
-
-test('what a place is kept under', () => {
-	assert.deepEqual(recordingAt('/cosmo/api?action=download&id=fil_1&v=3'), { key: 'fil_1', mine: true });
-	assert.deepEqual(recordingAt('/cosmo/api/key?token=t&file=fil_2'), { key: 'fil_2', mine: false });
-	assert.deepEqual(recordingAt('/cosmo/rig/api?op=file&v=9&path=%2Fmnt%2Fa%20b.mp4'), { key: '/mnt/a b.mp4', mine: false });
-	for (const src of ['/cosmo/api/key?token=t', '/cosmo/rig/api?op=list&path=a.mp4', '/cosmo/api?action=zip&id=x', '/cosmo/api', 'blob:x']) assert.equal(recordingAt(src), null, src);
-});
-
-test('the oldest places in a browser make room', () => {
-	let all: Record<string, Place> = {};
-	for (let i = 0; i < 5; i++) all = withPlace(all, `f${i}`, at(100, 0, i), 3);
-	all = withPlace(all, 'f2', at(200, 0, 9), 3);
-	assert.deepEqual(Object.keys(all), ['f2', 'f4', 'f3']);
 });
 
 /** Plays from where it is for so many seconds, four steps a second, like a browser. */

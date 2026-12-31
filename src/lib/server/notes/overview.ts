@@ -1,6 +1,6 @@
 /**
  * What's open in each course, for Ryan in Cosmo's Notes: recordings nobody made notes of, photos of
- * pages that couldn't be filed, exams coming up (dates.ts), and how far he is in the recordings.
+ * pages that couldn't be filed, exams coming up (dates.ts), and how far each recording was played.
  * Everything is worked out from what is there, so nothing has to be ticked off.
  */
 import { stateOf, type Place } from '../../cosmo/playback.ts';

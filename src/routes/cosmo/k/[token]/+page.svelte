@@ -4,7 +4,7 @@
 	import HowFar from '../../../../lib/cosmo/HowFar.svelte';
 	import { placeHere } from '../../../../lib/cosmo/places.svelte';
 	import FileContent from '../../../../lib/cosmo/rig/FileContent.svelte';
-	import { kindWith } from '../../../../lib/cosmo/rig/fileTypes';
+	import { extOf, kindWith } from '../../../../lib/cosmo/rig/fileTypes';
 	import { onMount } from 'svelte';
 	import { isCancelled, putPart, sendParts } from '../../../../lib/cosmo/sendParts';
 	import { page } from '$app/state';
@@ -111,7 +111,8 @@
 	}
 
 	const fullHref = (f: KeyFile) => fullViewHref({ src: fileUrl(f.id), name: f.name, size: f.size_bytes });
-	const isRecording = (f: KeyFile) => ['video', 'audio'].includes(kindWith(f.name, f.mime_type));
+	/** The browser's own way to show it has no transcript, or no plot. */
+	const isBetterHere = (f: KeyFile) => ['video', 'audio'].includes(kindWith(f.name, f.mime_type)) || ['csv', 'tsv'].includes(extOf(f.name));
 	const canShow = (f: KeyFile) => !['archive', 'program', 'other'].includes(kindWith(f.name, f.mime_type));
 
 	async function api(body: Record<string, unknown>) {
@@ -455,7 +456,7 @@
 											{:else}
 												<div class="item-top">
 													{#if perms.view !== 'none'}
-														<a class="item-name link" href={isRecording(f) ? fullHref(f) : fileUrl(f.id)} target="_blank" rel="noopener">{f.name}</a>
+														<a class="item-name link" href={isBetterHere(f) ? fullHref(f) : fileUrl(f.id)} target="_blank" rel="noopener">{f.name}</a>
 													{:else}
 														<span class="item-name">{f.name}</span>
 													{/if}
