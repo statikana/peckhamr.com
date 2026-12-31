@@ -40,7 +40,7 @@
     "@fontsource-variable/inter-tight": "^5.3.1",
     "@fontsource/instrument-serif": "^5.3.1",
     "@types/node": "^26.6.5",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.2",
     "marked": "^18.4.4",
     "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4"
