@@ -5,6 +5,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { isRunner, requireOwner } from '../../../lib/server/auth/auth.ts';
 import { no, type Action } from '../../../lib/server/cosmo/api/call.ts';
+import * as capture from '../../../lib/server/cosmo/api/capture.ts';
 import * as devices from '../../../lib/server/cosmo/api/devices.ts';
 import * as files from '../../../lib/server/cosmo/api/files.ts';
 import * as jobs from '../../../lib/server/cosmo/api/jobs.ts';
@@ -23,7 +24,7 @@ export const trailingSlash = 'ignore';
 const PUBLIC_GET = new Map(Object.entries({ device_status: jobs.deviceStatus, studio_job: jobs.studioJob, studio_download: jobs.studioDownload }));
 
 const GET_ACTIONS = new Map<string, Action>(
-	Object.entries({ list, download: files.download, locate: files.locate, transcript: files.transcript, zip: files.zip, place: playback.place, keys: links.keys, clipboard: devices.clipboard, push_devices: devices.pushDevices })
+	Object.entries({ list, download: files.download, locate: files.locate, transcript: files.transcript, zip: files.zip, place: playback.place, keys: links.keys, clipboard: devices.clipboard, push_devices: devices.pushDevices, captures: capture.captures, capture_words: capture.captureWords })
 );
 
 /** These rename, move or remove things: nothing else may touch the folder meanwhile. */
@@ -57,12 +58,13 @@ const POST_ACTIONS = new Map<string, Action>(
 		push_subscribe: devices.pushSubscribe,
 		push_unsubscribe: devices.pushUnsubscribe,
 		push_remove: devices.pushRemove,
-		laptop_copy: devices.laptopCopy
+		laptop_copy: devices.laptopCopy,
+		capture_retry: capture.captureRetry
 	})
 );
 
 /** An empty folder id means all of My Drive, which none of these may be aimed at. */
-const NEEDS_ID = new Set(['rename', 'move', 'star', 'trash', 'restore', 'delete_forever', 'place', 'place_off']);
+const NEEDS_ID = new Set(['rename', 'move', 'star', 'trash', 'restore', 'delete_forever', 'place', 'place_off', 'capture_retry']);
 
 const call = (request: Request, url: URL) => ({ db: services().site, files: services().files, tree: services().cosmo, now: Date.now(), url, request, body: {} as Record<string, any> });
 

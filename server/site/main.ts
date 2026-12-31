@@ -44,6 +44,7 @@ import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
 import { syncHashes } from '../../src/lib/server/cosmo/duplicates.ts';
 import { syncDocuments } from '../../src/lib/server/search/documents.ts';
 import { queueReadings } from '../../src/lib/server/search/pages.ts';
+import { askForWords, nameByWords } from '../../src/lib/server/inbox/recordings.ts';
 import { embedPending } from '../../src/lib/server/search/vectors.ts';
 import { noteVersion } from '../../src/lib/server/platform/activity.ts';
 import { record } from '../../src/lib/server/status/history.ts';
@@ -92,6 +93,12 @@ function work() {
 	// Only on the rig: elsewhere there's no model to read them.
 	const runnerSecret = process.env.RIG_RUNNER_SECRET;
 	if (runnerSecret) void every(MINUTE, 'Pages for the rig to read', () => queueReadings(services(), getBucket(), getTree(), { ownerId: OWNER_USER_ID, runnerSecret }, Date.now()));
+	if (runnerSecret) void every(MINUTE, 'Recordings in the Inbox', async () => {
+		const [site, tree] = [services().site, getTree()];
+		await nameByWords(site, tree, OWNER_USER_ID, Date.now());
+		const n = await askForWords({ db: site, bucket: getBucket(), tree, ownerId: OWNER_USER_ID, runnerSecret }, Date.now());
+		if (n) log(`inbox: ${n} recordings for the rig to write out`);
+	});
 	void every(5000, 'Runs and the GPU', async () => {
 		await makeWay(services().site, Date.now());
 		await tellWhenOver(services().site, OWNER_USER_ID, Date.now());

@@ -22,6 +22,9 @@ export const PAGES_PER_JOB = 20;
 const IN_LINE = 150;
 const DAY = 86_400_000;
 
+/** A picture the model reads. A drawing in SVG is text already. */
+export const isPicture = (f: { name: string; mime_type: string; size_bytes: number }) => fileKind(f.name, f.mime_type) === 'image' && !/svg/i.test(f.mime_type + f.name) && f.size_bytes <= MAX_FILE_BYTES;
+
 /** A file as it is now: when this changes, its pages are read again. */
 export const fileStamp = (f: { size_bytes: number; updated_at: number }) => `${f.size_bytes}:${f.updated_at}`;
 
@@ -80,8 +83,7 @@ export async function queueReadings(
 
 	let queued = 0;
 	for (const f of files.results) {
-		const kind = fileKind(f.name, f.mime_type);
-		const pages = kind === 'pdf' ? (pagesOf.get(f.id) ?? 0) : kind === 'image' && !/svg/i.test(f.mime_type + f.name) ? 1 : 0;
+		const pages = fileKind(f.name, f.mime_type) === 'pdf' ? (pagesOf.get(f.id) ?? 0) : isPicture(f) ? 1 : 0;
 		const stamp = fileStamp(f);
 		const have = read.get(`${f.id} ${stamp}`);
 		if (!pages || f.size_bytes > MAX_FILE_BYTES || (have?.size ?? 0) >= pages) continue;

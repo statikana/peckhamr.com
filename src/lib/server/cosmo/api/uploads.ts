@@ -3,7 +3,9 @@ import { sha256Hex } from '../../platform/crypto.ts';
 import { KeyError, UPLOAD_PART_BYTES, abortUpload, uploadPart, type PartStore } from '../keys.ts';
 import { OWNER_UPLOAD, completeOwnerUpload, resumeOwnerUpload, startOwnerUpload } from '../ownerUploads.ts';
 import { addFile, folderNamed, newContents, newFileId, newKey } from '../rows.ts';
+import { INBOX } from '../../../cosmo/capture/names.ts';
 import { cleanName, no, ok, refusals, type Action, type Call } from './call.ts';
+import { cameIn } from './capture.ts';
 
 const HASH_UP_TO = 15 * 1024 ** 2;
 const hashOf = (bytes: ArrayBuffer) => (bytes.byteLength <= HASH_UP_TO ? sha256Hex(bytes) : '');
@@ -105,7 +107,9 @@ export const uploadComplete: Action = (call) =>
 		// Asked for by name, it may have to be made: one at a time, or two uploads make two.
 		const folder = name ? await tree.change(() => targetFolder(call, '', name)) : String(body.folder_id || '');
 		const made = Number(body.made) > 0 ? Math.min(now, Number(body.made)) : now;
-		return ok({ file: await completeOwnerUpload(db, parts(files), ownerId, String(body.file_id || ''), folder, sent, now, (fn) => tree.change(fn), made) });
+		const file = await completeOwnerUpload(db, parts(files), ownerId, String(body.file_id || ''), folder, sent, now, (fn) => tree.change(fn), made);
+		if (name.toLowerCase() === INBOX.toLowerCase()) cameIn(call);
+		return ok({ file });
 	});
 
 /** PUT ?action=upload_part&file_id=&part=N */

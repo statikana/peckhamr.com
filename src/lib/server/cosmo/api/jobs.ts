@@ -1,7 +1,9 @@
 /** Work on the rig: jobs from Studio's page, their state and files, and the calls of the rig runner. */
 import { isRunner, requireOwner } from '../../auth/auth.ts';
+import { OWNER_USER_ID } from '../../auth/owner.ts';
 import { KeyError } from '../keys.ts';
 import { COSMO_KEY } from '../tree.ts';
+import { nameByWords } from '../../inbox/recordings.ts';
 import { noteJobDone } from '../../notes/jobs.ts';
 import { keepPages } from '../../search/pages.ts';
 import { isRunning, runnerAction as runnerCall } from '../../runner/api.ts';
@@ -72,12 +74,13 @@ export const studioSubmit: Action = async ({ db, files, tree, ownerId, now, requ
 export const studioCancel: Action = async ({ db, now, body }) => ok({ cancelled: await cancelJob(db, String(body.id || ''), now) });
 
 /** The rig runner's calls (runner_claim, runner_complete, ...). Null: not one of them. */
-export function runnerAction({ db, files, now, body }: Pick<Call, 'db' | 'files' | 'now' | 'body'>): Promise<Response | null> {
-	// Finished class notes go on to the vault, pages that were read to the search index.
+export function runnerAction({ db, files, tree, now, body }: Pick<Call, 'db' | 'files' | 'tree' | 'now' | 'body'>): Promise<Response | null> {
+	// Finished class notes go on to the vault, pages that were read to the search index, and a capture gets its name.
 	const done = async (id: string) => {
 		const dbs = { site: db, index: services().index };
 		await noteJobDone(dbs, files, id, Date.now()).catch((err) => console.error('note job', id, err));
 		await keepPages(dbs, files, id).catch((err) => console.error('pages read', id, err));
+		await nameByWords(db, tree, OWNER_USER_ID, Date.now(), id).catch((err) => console.error('naming', id, err));
 	};
 	return runnerCall(db, files, String(body.action || ''), body, now, async (id) => void (await done(id)));
 }

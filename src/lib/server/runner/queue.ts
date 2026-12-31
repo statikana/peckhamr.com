@@ -207,6 +207,12 @@ export async function releaseJob(db: Database, id: string, runner: string, now: 
 		.run();
 }
 
+/** A failed one back in line because someone asked for it, as if it had never run. */
+export async function retryJob(db: Database, id: string, now: number): Promise<boolean> {
+	const res = await db.prepare("UPDATE studio_jobs SET status = 'queued', claimed_by = '', claimed_at = 0, attempts = 0, summary_json = '{}', updated_at = ? WHERE id = ? AND status = 'error'").bind(now, id).run();
+	return !!res.meta.changes;
+}
+
 /** Every job of a batch that hasn't started. */
 export async function cancelBatch(db: Database, now: number): Promise<number> {
 	const res = await db.prepare("UPDATE studio_jobs SET status = 'error', summary_json = ?, updated_at = ? WHERE status = 'queued' AND batch = 1").bind(JSON.stringify({ error: 'Cancelled' }), now).run();
