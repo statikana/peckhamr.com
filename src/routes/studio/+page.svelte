@@ -1,18 +1,20 @@
 <script lang="ts">
 	/** Studio: pictures and PDFs as a stack of actions (lib/studio/stack), video and sound (lib/studio/Media.svelte), and the way in. */
 	import { onMount } from 'svelte';
-	import { replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import ApiHelp from '../../lib/studio/ApiHelp.svelte';
 	import Media from '../../lib/studio/Media.svelte';
 	import MicButton from '../../lib/studio/MicButton.svelte';
+	import { choosePhotos } from '../../lib/photo';
 	import { kindOf, Studio } from '../../lib/studio/studio.svelte';
 	import { byId } from '../../lib/studio/stack/actions/index';
 	import { fromCosmo } from '../../lib/studio/stack/cosmo';
 	import { fromHash, toHash } from '../../lib/studio/stack/kept.svelte';
+	import Markup from '../../lib/studio/stack/Markup.svelte';
 	import Pictures from '../../lib/studio/stack/Pictures.svelte';
-	import type { Step } from '../../lib/studio/stack/stack';
+	import { newStep, type Step } from '../../lib/studio/stack/stack';
 	import { Work } from '../../lib/studio/stack/work.svelte';
 
 	const s = new Studio();
@@ -22,6 +24,8 @@
 	let said = $state('');
 	/** Steps that came with the address, waiting for a picture. */
 	let steps = $state.raw<Step[]>([]);
+	/** Only marking up, for a screenshot or from a picture in Cosmo. */
+	let marking = $state(false);
 
 	/** Pictures and PDFs get a stack. What's left goes to video and sound. */
 	async function load(list: Iterable<File> | null | undefined, cosmo: { id: string; folder: string } | null = null) {
@@ -31,6 +35,7 @@
 		said = '';
 		try {
 			if (pictures.length) {
+				if (marking && !steps.some((it) => it.do === 'markup')) steps = [...steps, newStep(byId.get('markup')!)];
 				await work.load(pictures, steps, cosmo);
 				steps = [];
 				if (pictures.length < files.length) said = 'Only the pictures were opened. Video and sound go by themselves';
@@ -44,6 +49,14 @@
 		}
 	}
 
+	/** From the camera or the pictures. */
+	const choose = () => void choosePhotos().then((files) => load(files));
+
+	// The launcher leads here from Studio itself too, with something open or not.
+	afterNavigate(({ to }) => {
+		marking = to?.url.searchParams.get('do') === 'markup';
+		if (marking && work.source && !work.editor.steps.some((it) => it.do === 'markup')) void work.add(byId.get('markup')!);
+	});
 	onMount(() => {
 		const { searchParams, hash } = page.url;
 		steps = fromHash(hash) ?? [];
@@ -71,6 +84,13 @@
 		const timer = setTimeout(() => to !== location.hash && replaceState(to, {}), 400);
 		return () => clearTimeout(timer);
 	});
+	/** The whole stack, with what's drawn open in it. The address says so too, or a reload would come back here. */
+	function everything() {
+		marking = false;
+		const to = new URL(location.href);
+		to.searchParams.delete('do');
+		replaceState(to, {});
+	}
 	function hash() {
 		const now = fromHash(location.hash);
 		if (now && work.source) work.editor.replace(now);
@@ -103,10 +123,20 @@
 	}}
 />
 
-{#if work.source}
+{#if work.source && marking}
+	<Markup {work} onother={choose} onall={everything} />
+{:else if work.source}
 	<Pictures {work} onother={() => input?.click()} />
 {:else if s.file}
 	<Media {s} onother={() => input?.click()} />
+{:else if marking}
+	<div class="start">
+		<button type="button" class="drop" class:over={dragging} onclick={choose}>
+			<b>Paste a screenshot to mark it up</b>
+			<span>Ctrl V. Or tap here to take a photo or choose a picture.</span>
+		</button>
+		<p>Arrows, boxes, text and numbers, or cover what nobody should see. It all happens in this browser: nothing is uploaded.</p>
+	</div>
 {:else}
 	<div class="start">
 		<button type="button" class="drop" class:over={dragging} onclick={() => input?.click()}>

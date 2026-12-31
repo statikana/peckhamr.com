@@ -45,6 +45,7 @@
 		{ id: 'keys', label: 'Links and keys', hint: 'What you share, and API keys', keywords: 'token access permissions', href: '/cosmo/#shared', tint: 't5' },
 		{ id: 'home', label: 'Home', hint: 'About Ryan', keywords: 'main index projects peckham about', href: '/', tint: 't2' }
 	];
+	const MARKUP: Tool = { id: 'markup', label: 'Mark up', hint: 'A screenshot or a photo: arrows, text, cover a name', keywords: 'annotate draw highlight redact censor paste picture', href: '/studio/?do=markup', tint: 't1' };
 	const RESUME: Tool = { id: 'resume', label: 'Résumé', hint: 'View or download the PDF', keywords: 'resume cv', href: '/resume', tint: 't3' };
 	const STATUS: Tool = { id: 'status', label: 'Status', hint: "The rig's health and alerts", keywords: 'gpu disk services temperature notifications', href: '/status', tint: 't3' };
 
@@ -64,7 +65,7 @@
 	let inputEl = $state<HTMLInputElement | null>(null);
 
 	const TOOLS = $derived(isOwner ? [ALL[0], CAPTURE, NOTES, RECIPES, ...ALL.slice(1)] : ALL);
-	const extras = $derived(isOwner ? [RESUME, STATUS] : [RESUME]);
+	const extras = $derived(isOwner ? [MARKUP, RESUME, STATUS] : [MARKUP, RESUME]);
 	const under = (path: string, href: string) => path === href || path.startsWith(href.endsWith('/') ? href : `${href}/`);
 	/** These are in Cosmo's folder, but apps of their own. */
 	const OWN = [CAPTURE.href, RECIPES.href];

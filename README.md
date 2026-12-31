@@ -17,7 +17,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/blog` | Posts, as Markdown files in Cosmo's `Blog` folder. I write them at `/blog/write` or in any editor |
 | `/notes` | Class notes from my Obsidian vault, read-only. Private, except those with a `published:` day |
 | `/courses` | UMich course planner. A repo and service of its own: [statikana/courses](https://github.com/statikana/courses) |
-| `/studio` | Change pictures and PDFs step by step, in the browser. Convert, trim and transcribe video and sound, there or on the rig |
+| `/studio` | Change pictures and PDFs step by step and draw on them, in the browser. Convert, trim and transcribe video and sound, there or on the rig |
 | `/tex` | LaTeX editor with a live preview, and PDFs built on the rig. For me also from a photo of handwriting |
 | `/magic` | Commander with friends. A service of its own: this site passes requests on and signs players in |
 | `/terminal` | The site as a shell |

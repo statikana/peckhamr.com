@@ -354,6 +354,7 @@
 
 	const canConvert = (f: DriveFile) => mediaKindOf(f.mime_type, f.name) !== null;
 	const canStudio = (f: DriveFile) => canConvert(f) || f.mime_type === 'application/pdf' || /\.pdf$/i.test(f.name);
+	const canMark = (f: DriveFile) => mediaKindOf(f.mime_type, f.name) === 'image';
 	const studioUrl = (f: DriveFile) => `/studio/?cosmo=${encodeURIComponent(f.id)}${f.folder_id ? `&folder=${encodeURIComponent(f.folder_id)}` : ''}`;
 
 	// ---------------------------------------------------------------- adding files
@@ -794,6 +795,7 @@
 										{#if /\.md$/i.test(p.name) && /^Recipes(\/|$)/i.test(pathOf(p.folder_id))}<a class="cv-btn" href="/cosmo/recipes/?id={p.id}">As a recipe</a>{/if}
 										<button type="button" class="cv-btn" onclick={() => share(p.id)}>Share</button>
 										<button type="button" class="cv-btn" onclick={() => askAbout(p.id)}>Ask</button>
+										{#if canMark(p)}<a class="cv-btn" href="{studioUrl(p)}&do=markup">Mark up</a>{/if}
 										<button type="button" class="cv-btn" onclick={(e) => { const b = e.currentTarget.getBoundingClientRect(); menu = { at: { x: b.left, y: b.top - 260 }, ids: [p.id] }; }}>More</button>
 									{/if}
 								{/snippet}
@@ -841,6 +843,7 @@
 					<button type="button" role="menuitem" onclick={() => ((lectureBatch = { id: one.id, name: one.name }), (menu = null))}>Make lecture notes for every recording</button>
 					<button type="button" role="menuitem" onclick={() => transcribeAll({ id: one.id, name: one.name })}>Transcribe every recording</button>
 				{/if}
+				{#if file && canMark(file)}<a role="menuitem" href="{studioUrl(file)}&do=markup">Mark up</a>{/if}
 				{#if file && canConvert(file)}<button type="button" role="menuitem" onclick={() => (converting = file)}>Convert</button>{/if}
 				{#if file && canStudio(file)}<a role="menuitem" href={studioUrl(file)}>Edit in Studio</a>{/if}
 				{#if file && /\.tex$/i.test(file.name)}<a role="menuitem" href="/tex/?file={file.id}">Edit in TeX</a>{/if}
