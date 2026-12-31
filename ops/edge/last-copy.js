@@ -2,6 +2,10 @@
 // filled by the Worker itself (`look`, from a cron trigger), used only when the rig doesn't answer
 // (`fromCopy`).
 //
+// Studio and TeX do most of their work in the browser, so they're in it, and say what they can't do
+// without the rig (`without`). Studio's big parts (video, sound, reading text, AVIF) are over
+// BIGGEST_PART and stay out. What asks the rig for everything (Courses, Magic, Cosmo) can't be a copy.
+//
 // Nothing private can get in, because all of these have to hold:
 //   - the address is on the list below;
 //   - the Worker asked for it itself, with GET and without a cookie, so it got what everyone gets;
@@ -9,7 +13,8 @@
 //   - `private` only passes for addresses that are on the list as such.
 //
 // In KV:
-//   index       the copy as a whole: when, and for each address its key, headers and what it needs
+//   index       the copy as a whole: when, for each address its key, headers and what it needs, and
+//               which parts were too big (`left`), so those aren't downloaded again every hour
 //   look        a look that isn't finished
 //   <address>#<fingerprint>, or the address alone for files that never change     the contents
 // Contents are written first and `index` last, so a look that fails halfway changes nothing.
@@ -28,15 +33,18 @@
 const KEEP = [
 	{ path: /^\/$/, page: true },
 	{ path: /^\/(resume|terminal)\/$/, page: true },
+	{ path: /^\/studio\/$/, page: true, without: 'Pictures and PDFs still work here. Video, sound, AVIF and reading text don’t.' },
+	{ path: /^\/tex\/$/, page: true, without: 'The preview still works, making a PDF doesn’t.' },
 	{ path: /^\/blog\/$/, page: true, private: true },
 	{ path: /^\/blog\/(?!(write|picture)\/)[^/]+\/$/, page: true, private: true },
 	{ path: /^\/work\/[^/]+\/$/, page: true, private: true },
 	{ path: /^\/blog\/picture\/[^/]+$/, private: true },
 	{ path: /^\/(manifest\.webmanifest|icon-192\.png|ryan_peckham_resume\.pdf)$/ },
 	// The name has the contents' hash in it, so these are fetched once.
-	{ path: /^\/_app\/immutable\/(assets|chunks|entry|nodes)\/[\w.-]+$/, forever: true }
+	{ path: /^\/_app\/immutable\/(assets|chunks|entry|nodes|workers)\/[\w.-]+$/, forever: true }
 ];
-const START = ['/', '/resume/', '/blog/', '/terminal/'];
+/** Where a look starts, and what the offline page links to. */
+const START = { '/': 'Home', '/resume/': 'Résumé', '/blog/': 'Blog', '/studio/': 'Studio', '/tex/': 'TeX', '/terminal/': 'Terminal' };
 const HEADERS = ['content-type', 'content-security-policy', 'strict-transport-security', 'x-content-type-options'];
 
 const LOOK_EVERY = 55 * 60_000;
@@ -46,6 +54,7 @@ export const limit = { fetches: 8 };
 const WRITES_A_DAY = 900;
 const ALL_WRITES_A_DAY = 950; // `index` and `look` may use the difference
 const BIGGEST = 10_000_000;
+const BIGGEST_PART = 1_500_000; // of the app: scripts, styles, fonts
 
 export const keptAs = (path) => KEEP.find((k) => k.path.test(path));
 
@@ -105,6 +114,21 @@ export function steady(text, policy = '') {
 	return (nonce ? text.replaceAll(nonce, '') : text).replace(/(data-cfemail="|email-protection#)[0-9a-f]+/g, '$1');
 }
 
+/** The body, or null once it's more than `most`: then the rest isn't downloaded. */
+async function upTo(res, most) {
+	const parts = [];
+	let size = 0;
+	for await (const part of res.body ?? []) {
+		size += part.byteLength;
+		if (size > most) return null; // leaving the loop cancels the body
+		parts.push(part);
+	}
+	const all = new Uint8Array(size);
+	let at = 0;
+	for (const part of parts) all.set(part, at), (at += part.byteLength);
+	return all.buffer;
+}
+
 async function fingerprint(data) {
 	const hash = await crypto.subtle.digest('SHA-256', typeof data === 'string' ? new TextEncoder().encode(data) : data);
 	return [...new Uint8Array(hash).slice(0, 10)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -123,7 +147,8 @@ export async function look(kv, ask, now = Date.now()) {
 
 	const day = new Date(now).toISOString().slice(0, 10);
 	const count = [begun, index].find((x) => x?.day === day);
-	const state = { began: begun?.began ?? now, version: '', day, writes: count?.writes ?? 0, files: {} };
+	const state = { began: begun?.began ?? now, version: '', day, writes: count?.writes ?? 0, files: {}, left: [] };
+	const left = new Set([...(index?.left ?? []), ...(begun?.left ?? [])]);
 	let fetches = 0;
 	let news = false; // something was written that only `state` knows of
 
@@ -149,14 +174,19 @@ export async function look(kv, ask, now = Date.now()) {
 		const rule = keptAs(path);
 		const known = index?.files[path];
 		if (rule.forever && known) return (state.files[path] = known);
+		if (left.has(path)) {
+			if (!state.left.includes(path)) state.left.push(path);
+			return false;
+		}
 		const same = known?.etag && !rule.page && index.version === state.version;
 		const res = await get(path, same ? { 'if-none-match': known.etag } : {});
 		if (same && res.status === 304) return (state.files[path] = known);
 		const why = refuses(rule, res);
 		if (why) await res.body?.cancel();
-		const data = !why && (await res.arrayBuffer());
-		if (why || data.byteLength > BIGGEST) {
+		const data = why ? null : await upTo(res, rule.forever ? BIGGEST_PART : BIGGEST);
+		if (!data) {
 			console.log(`not kept: ${path}: ${why || 'too big'}`);
+			if (!why && rule.forever) left.add(path), state.left.push(path), (news = true);
 			return false;
 		}
 		const type = res.headers.get('content-type') || '';
@@ -181,8 +211,8 @@ export async function look(kv, ask, now = Date.now()) {
 		for (const [path, file] of Object.entries(begun?.files ?? {})) if (recent || keptAs(path)?.forever) state.files[path] = file;
 
 		const done = {};
-		const asked = new Set(START);
-		let next = [...START];
+		const asked = new Set(Object.keys(START));
+		let next = [...asked];
 		while (next.length) {
 			const batch = next.splice(0, 5);
 			const got = await Promise.allSettled(batch.map(async (path) => [path, state.files[path] ?? (await keep(path))]));
@@ -196,7 +226,7 @@ export async function look(kv, ask, now = Date.now()) {
 		}
 		// A deploy in the middle: half of this is from the version before.
 		if ((await version()) !== state.version) throw new Later('a new version came in between');
-		await put('index', JSON.stringify({ at: now, version: state.version, day, writes: state.writes + 1, files: done }), ALL_WRITES_A_DAY);
+		await put('index', JSON.stringify({ at: now, version: state.version, day, writes: state.writes + 1, files: done, left: state.left }), ALL_WRITES_A_DAY);
 		if (begun) await kv.delete('look');
 		await tidy(kv, index, done);
 		return `${Object.keys(done).length} files, ${fetches} fetched`;
@@ -219,6 +249,20 @@ async function tidy(kv, before, files) {
 
 /** `index` for a minute, so a page's fifty files don't each read it. */
 export const read = { at: 0, index: null };
+const indexOf = async (kv, now) => {
+	if (now - read.at > 60_000) Object.assign(read, { index: await kv.get('index', 'json'), at: now });
+	return read.index;
+};
+
+/** The pages that work without the rig: [address, name]. */
+export async function stillThere(kv, now = Date.now()) {
+	try {
+		const files = (await indexOf(kv, now))?.files ?? {};
+		return Object.entries(START).filter(([path]) => files[path]);
+	} catch {
+		return [];
+	}
+}
 
 /** The kept answer for a visitor, or null. */
 export async function fromCopy(request, kv, now = Date.now()) {
@@ -227,13 +271,13 @@ export async function fromCopy(request, kv, now = Date.now()) {
 		const { pathname, search } = new URL(request.url);
 		const rule = keptAs(pathname) ?? keptAs(`${pathname}/`);
 		if (!rule) return null;
-		if (now - read.at > 60_000) Object.assign(read, { index: await kv.get('index', 'json'), at: now });
-		const file = read.index?.files[pathname];
-		if (!file) return read.index?.files[`${pathname}/`] ? new Response(null, { status: 308, headers: { Location: `${pathname}/${search}`, 'Cache-Control': 'no-store' } }) : null;
+		const index = await indexOf(kv, now);
+		const file = index?.files[pathname];
+		if (!file) return index?.files[`${pathname}/`] ? new Response(null, { status: 308, headers: { Location: `${pathname}/${search}`, 'Cache-Control': 'no-store' } }) : null;
 		const data = await kv.get(file.key, 'arrayBuffer');
 		if (!data) return null;
-		const headers = { ...file.headers, 'Cache-Control': rule.forever ? 'public, max-age=31536000, immutable' : 'no-store', 'X-Peckhamr-Copy': new Date(read.index.at).toISOString() };
-		return new Response(rule.page ? withLine(new TextDecoder().decode(data), read.index.at) : data, { headers });
+		const headers = { ...file.headers, 'Cache-Control': rule.forever ? 'public, max-age=31536000, immutable' : 'no-store', 'X-Peckhamr-Copy': new Date(index.at).toISOString() };
+		return new Response(rule.page ? withLine(new TextDecoder().decode(data), index.at, rule.without) : data, { headers });
 	} catch (err) {
 		console.error('last copy:', err);
 		return null;
@@ -241,8 +285,8 @@ export async function fromCopy(request, kv, now = Date.now()) {
 }
 
 /** Says that it's a copy, above the page. Links load whole pages: the parts SvelteKit would fetch aren't kept. */
-function withLine(html, at) {
+function withLine(html, at, without) {
 	const when = new Date(at).toLocaleString('en-US', { timeZone: 'America/Detroit', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
-	const line = `<p role="status" data-nosnippet style="margin:0;padding:.6rem 1rem;text-align:center;font:14px/1.45 system-ui,sans-serif;background:var(--mp-bg-subtle,#403e41);color:var(--ink,#fcfcfa);border-bottom:1px solid var(--line,#5b595c)">This is a copy from ${when}. The computer this site runs on is off or restarting right now.</p>`;
+	const line = `<p role="status" data-nosnippet style="margin:0;padding:.6rem 1rem;text-align:center;font:14px/1.45 system-ui,sans-serif;background:var(--mp-bg-subtle,#403e41);color:var(--ink,#fcfcfa);border-bottom:1px solid var(--line,#5b595c)">This is a copy from ${when}. The computer this site runs on is off or restarting right now.${without ? ` ${without}` : ''}</p>`;
 	return html.replace(/<body\b([^>]*)>/, (_, rest) => `<body data-sveltekit-reload${rest}>${line}`);
 }

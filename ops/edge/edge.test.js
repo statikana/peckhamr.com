@@ -104,8 +104,8 @@ beforeEach(() => {
 // ------------------------------------------------------------------ what gets in
 
 test('the list has the public pages, and nothing else', () => {
-	for (const p of ['/', '/resume/', '/ryan_peckham_resume.pdf', '/blog/', '/blog/first-flight/', '/blog/picture/my%20photo.jpg', '/work/m-ast/', '/terminal/', '/_app/immutable/chunks/a_-B.js', '/icon-192.png']) assert.ok(keptAs(p), p);
-	for (const p of ['/up', '/cosmo/', '/cosmo/api', '/notes/', '/status/', '/blog/write/', '/blog/a/b/', '/blog/__data.json', '/__data.json', '/work/', '/work/a/b/', '/api/auth', '/courses/', '/studio/', '/_app/version.json', '/_app/immutable/workers/x.js', '/_app/immutable/chunks/../../env.js', '/blog/picture/a/b', '/magic/', '/k/token/'])
+	for (const p of ['/', '/resume/', '/ryan_peckham_resume.pdf', '/blog/', '/blog/first-flight/', '/blog/picture/my%20photo.jpg', '/work/m-ast/', '/terminal/', '/studio/', '/tex/', '/_app/immutable/chunks/a_-B.js', '/_app/immutable/workers/x.js', '/icon-192.png']) assert.ok(keptAs(p), p);
+	for (const p of ['/up', '/cosmo/', '/cosmo/api', '/notes/', '/status/', '/blog/write/', '/blog/a/b/', '/blog/__data.json', '/__data.json', '/work/', '/work/a/b/', '/api/auth', '/courses/', '/studio/api', '/api/tex', '/_app/version.json', '/_app/immutable/chunks/../../env.js', '/blog/picture/a/b', '/magic/', '/k/token/'])
 		assert.equal(keptAs(p), undefined, p);
 });
 
@@ -302,7 +302,7 @@ test('while it is off, visitors get the copy, and the offline page for the rest'
 	const work = await e.browse('/work/magic');
 	assert.deepEqual([work.status, work.headers.get('location')], [308, '/work/magic/']);
 
-	for (const path of ['/cosmo/', '/courses', '/studio/', '/work/unknown/', '/blog/write/', '/notes/']) {
+	for (const path of ['/cosmo/', '/courses', '/work/unknown/', '/blog/write/', '/notes/']) {
 		const res = await e.browse(path);
 		assert.equal(res.status, 503);
 		assert.match(await res.text(), /Back soon/);
@@ -313,6 +313,34 @@ test('while it is off, visitors get the copy, and the offline page for the rest'
 		assert.equal((await res.json()).ok, false);
 	}
 	assert.equal((await e.ask('/', {}, 'HEAD')).status, 503);
+});
+
+test('a page that half works says which half, and the offline page links to what there is', async () => {
+	const [rig, kv] = [fakeRig({ '/studio/': page('Studio') }), fakeKv()];
+	const e = await edge(rig, kv);
+	await e.cron();
+	rig.off = true;
+	assert.match(await (await e.browse('/studio/')).text(), /restarting right now\. Pictures and PDFs still work/);
+	const courses = await (await e.browse('/courses/')).text();
+	assert.match(courses, /The course planner runs on a computer at home/);
+	assert.match(courses, /<a href="\/studio\/">Studio<\/a>/);
+	assert.doesNotMatch(courses, /href="\/tex\/"/, 'TeX isn’t in this copy');
+	const none = await edge(rig, fakeKv());
+	read.at = 0;
+	assert.doesNotMatch(await (await none.browse('/courses/')).text(), /<nav>/);
+});
+
+test('a part that is too big is left out, and downloaded only once', async () => {
+	const big = '/_app/immutable/assets/video.1.wasm';
+	let sent = 0;
+	const flood = () => [new ReadableStream({ pull: (c) => (sent < 40 ? (sent++, c.enqueue(new Uint8Array(1_000_000))) : c.close()) }), { 'content-type': 'application/wasm' }];
+	const [rig, kv] = [fakeRig({ '/studio/': page(`<link href="${big}">`), [big]: flood }), fakeKv()];
+	await lookAt(rig, kv, NOON);
+	assert.ok(sent < 5, `${sent} MB downloaded of 40`);
+	assert.deepEqual([kv.index().files[big], kv.index().left], [undefined, [big]]);
+	for (let h = 1; h < 4; h++) await lookAt(rig, kv, NOON + h * HOUR);
+	assert.equal(rig.asked.filter((a) => a.path === big).length, 1);
+	assert.deepEqual(kv.index().left, [big]);
 });
 
 test('the copy waits for the retries', async () => {

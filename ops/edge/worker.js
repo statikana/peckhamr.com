@@ -6,7 +6,7 @@
 // would have seen on Cloudflare: the visitor's host, IP and request.cf (for metrics).
 // While the rig is off, visitors see the last copy of the public pages (last-copy.js).
 
-import { fromCopy, look } from './last-copy.js';
+import { fromCopy, look, stillThere } from './last-copy.js';
 
 // Cloudflare's own answers when the tunnel or rig is down (the site marks its own responses
 // with x-peckhamr-origin, so its real 5xx errors pass through untouched).
@@ -53,7 +53,7 @@ export default {
 		}
 		if (!down(res)) return res;
 		await res?.body?.cancel();
-		return (await fromCopy(request, env.COPY)) ?? offline(request);
+		return (await fromCopy(request, env.COPY)) ?? offline(request, env.COPY);
 	},
 
 	/** Keeps the last copy up to date (last-copy.js). */
@@ -80,7 +80,7 @@ function askRig(env, path, { headers, ...init }) {
 
 const down = (res) => !res || (ORIGIN_DOWN.has(res.status) && !res.headers.has('x-peckhamr-origin'));
 
-function offline(request) {
+async function offline(request, kv) {
 	const accept = request.headers.get('accept') || '';
 	const headers = { 'Retry-After': '120', 'Cache-Control': 'no-store' };
 	if (!accept.includes('text/html')) {
@@ -90,13 +90,16 @@ function offline(request) {
 			{ status: 503, headers: { ...headers, 'X-SvelteKit-Version': 'away' } }
 		);
 	}
-	return new Response(OFFLINE_HTML, {
+	return new Response(offlineHtml(NEEDS_IT[new URL(request.url).pathname.split('/')[1]], await stillThere(kv)), {
 		status: 503,
 		headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' }
 	});
 }
 
-const OFFLINE_HTML = `<!doctype html>
+/** What can't be a copy, by the first part of its address. */
+const NEEDS_IT = { courses: 'The course planner', magic: 'Magic', cosmo: 'Cosmo', status: 'Status' };
+
+const offlineHtml = (what, pages) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -104,21 +107,30 @@ const OFFLINE_HTML = `<!doctype html>
 <meta http-equiv="refresh" content="60">
 <title>peckhamr.com is offline</title>
 <style>
-	:root { color-scheme: light dark; --bg: #f7f5f2; --fg: #1d1b19; --muted: #6b655e; }
-	@media (prefers-color-scheme: dark) { :root { --bg: #151413; --fg: #ece8e3; --muted: #9a938b; } }
+	:root { color-scheme: light dark; --bg: #f7f5f2; --fg: #1d1b19; --muted: #6b655e; --line: #ddd7cf; }
+	@media (prefers-color-scheme: dark) { :root { --bg: #2d2a2e; --fg: #fcfcfa; --muted: #a9a7a9; --line: #5b595c; } }
 	html, body { height: 100%; margin: 0; }
 	body { display: grid; place-items: center; background: var(--bg); color: var(--fg);
 		font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 0 16px; }
 	main { max-width: 30rem; }
 	h1 { font-size: 1.6rem; margin: 0 0 .5rem; font-weight: 600; }
 	p { margin: 0 0 .75rem; color: var(--muted); }
+	nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
+	a { color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: .45rem .8rem; }
+	a:hover, a:focus-visible { border-color: var(--fg); }
 </style>
 </head>
 <body>
 <main>
 	<h1>Back soon.</h1>
-	<p>peckhamr.com runs on a computer at home, and it's offline right now, probably for a restart.</p>
-	<p>This page checks again every minute and reloads once the site is back.</p>
+	<p>${what ?? 'This page'} runs on a computer at home, and it's offline right now, probably for a restart.</p>
+	<p>This page checks again every minute and reloads once it's back.</p>${
+		pages.length
+			? `
+	<p>These work without it:</p>
+	<nav>${pages.map(([path, name]) => `<a href="${path}">${name}</a>`).join('')}</nav>`
+			: ''
+	}
 </main>
 </body>
 </html>`;
