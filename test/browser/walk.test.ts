@@ -598,6 +598,90 @@ test('Runs says it wants Tailscale, also to Ryan', async () => {
 	assert.equal(await page.getByRole('button', { name: 'Start' }).count(), 0);
 });
 
+test('marking up: from a picture in Cosmo and back, saved the way it shows, with nothing left under a cover', async () => {
+	const cosmo = await site.open('/cosmo/', { owner: true });
+	const sent = await cosmo.request.post(`${site.url}/cosmo/api`, { multipart: { folder_name: 'Shots', file: { name: 'sign.png', mimeType: 'image/png', buffer: await wordsPng(cosmo) } }, headers: { origin: site.url } });
+	const { files: [{ id, folder_id }] } = await sent.json();
+	const page = await site.open(`/cosmo/#file=${id}`, { owner: true });
+	await page.getByRole('link', { name: 'Mark up' }).first().click();
+	const over = page.locator('.over');
+	await over.waitFor();
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	const at = async (x: number, y: number) => {
+		const box = (await over.boundingBox())!;
+		return [box.x + x * box.width, box.y + y * box.height] as const;
+	};
+	const drag = async (tool: string, from: [number, number], to: [number, number]) => {
+		await page.getByRole('radio', { name: tool, exact: true }).click();
+		await page.mouse.move(...(await at(...from)));
+		await page.mouse.down();
+		await page.mouse.move(...(await at(...to)), { steps: 5 });
+		await page.mouse.up();
+	};
+	// "Hello from" goes, "the walk" stays.
+	await drag('Cover', [0.02, 0.2], [0.35, 0.8]);
+	await drag('Arrow', [0.95, 0.9], [0.7, 0.75]);
+	await page.keyboard.press('t');
+	await page.mouse.click(...(await at(0.75, 0.2)));
+	await page.keyboard.type('Here');
+	await page.keyboard.press('Escape');
+	await page.mouse.move(1, 1);
+	await page.locator('.over i').first().waitFor({ state: 'detached' });
+	const stage = await page.evaluate(() => {
+		const [canvas, box] = [document.querySelector<HTMLCanvasElement>('.stage canvas')!, document.querySelector<HTMLElement>('.over')!];
+		return { url: canvas.toDataURL(), box: [box.offsetLeft, box.offsetTop, box.offsetWidth, box.offsetHeight] };
+	});
+	await button('Save to Cosmo').click();
+	await sees(page, 'Saved next to the original');
+	const { files } = (await site.api(`/cosmo/api?action=list&folder_id=${folder_id}`)) as { files: Array<{ id: string; name: string }> };
+	assert.deepEqual(files.map((f) => f.name).sort(), ['sign, marked.png', 'sign.png']);
+
+	const saved = await page.evaluate(async ({ url, box, id }) => {
+		const pixels = async (from: string, x = 0, y = 0, w = 0, h = 0) => {
+			const image = await createImageBitmap(await (await fetch(from)).blob());
+			const canvas = Object.assign(document.createElement('canvas'), { width: box[2], height: box[3] });
+			const ctx = canvas.getContext('2d')!;
+			ctx.imageSmoothingQuality = 'high';
+			ctx.drawImage(image, x, y, w || image.width, h || image.height, 0, 0, box[2], box[3]);
+			return { image, data: ctx.getImageData(0, 0, box[2], box[3]).data };
+		};
+		const [shown, file] = [await pixels(url, ...box), await pixels(`/cosmo/api?action=download&id=${id}`)];
+		const full = Object.assign(document.createElement('canvas'), { width: file.image.width, height: file.image.height }).getContext('2d')!;
+		full.drawImage(file.image, 0, 0);
+		const under = full.getImageData(20, 34, 292, 92).data;
+		return {
+			size: [file.image.width, file.image.height],
+			apart: shown.data.reduce((sum, v, i) => sum + Math.abs(v - file.data[i]), 0) / shown.data.length,
+			colors: new Set(new Uint32Array(under.buffer)).size
+		};
+	}, { ...stage, id: files.find((f) => f.name !== 'sign.png')!.id });
+	assert.deepEqual([saved.size, saved.colors], [[900, 160], 1]);
+	assert.ok(saved.apart < 4, `the stage and the file are ${saved.apart} apart`);
+
+	// What's drawn comes along to the rest of Studio.
+	await button('All of Studio').click();
+	await sees(page, 'Mark up, 3 things');
+	assert.doesNotMatch(page.url(), /do=markup/);
+});
+
+test('a screenshot is pasted, marked up and downloaded, by anyone', async () => {
+	const page = await site.open('/studio/?do=markup', { phone: true });
+	await sees(page, 'Paste a screenshot');
+	const png = (await wordsPng(page)).toString('base64');
+	await page.evaluate((data) => {
+		const clipboardData = new DataTransfer();
+		clipboardData.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], 'image.png', { type: 'image/png' }));
+		document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }));
+	}, png);
+	await page.getByRole('radio', { name: 'Number' }).click();
+	const box = (await page.locator('.over').boundingBox())!;
+	for (const x of [0.2, 0.5, 0.8]) await page.mouse.click(box.x + x * box.width, box.y + box.height / 2);
+	await page.getByRole('button', { name: 'Undo' }).click();
+	const [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download' }).click()]);
+	assert.equal(saved.suggestedFilename(), 'image, marked.png');
+	assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 1);
+});
+
 test('math is typeset, and nothing came from anywhere else', async () => {
 	const { files } = await site.api('/cosmo/api?action=list&q=plan');
 	const page = await site.open(`/cosmo/#file=${files.find((f: { name: string }) => f.name === 'plan.md').id}`, { owner: true });
