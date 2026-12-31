@@ -13,7 +13,8 @@
  *   push   index -> disk. Creates, renames and trashes until every row is where its name and
  *          folder say, and moves freshly uploaded blobs in.
  *
- * Every step is safe to interrupt: the next sync sees the difference and finishes it.
+ * Every step is safe to interrupt: the next sync sees the difference and finishes it. One takes 4 ms at
+ * 340 files, 50 ms at 5,000 and 180 ms at 20,000 (measured 2026-12-26), and holds up requests meanwhile.
  *
  *   <root>/.cosmo      marks a set-up folder. Without it, a missing disk would look like "all deleted"
  *   <root>/.trash      trashed items, each in a folder named after its id

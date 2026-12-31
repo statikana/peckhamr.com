@@ -5,7 +5,7 @@ By hand in production (it's down, deploys, restoring, secrets): `docs/operations
 @README.md
 
 ## "commit" means commit + push + live
-Every push to `master` goes live by itself once CI passes, so unfinished work belongs on a branch. Commit, `git push`, then `npm run deploy` to watch it go live, without asking in between. Exception: ask first if the change has a migration that drops or rewrites data, or touches what `server/files/main.ts` is built from. The rig holds such versions; use `DEPLOY_APPROVE=1` only after Ryan said yes to that change.
+`git pull` first: the newest work may come from the rig, or from the laptop. Every push to `master` goes live by itself once CI passes, so unfinished work belongs on a branch. When a change is done and checked, do all of it without being asked: commit, `git push`, then `npm run deploy` to watch it go live, without asking in between. Exception: ask first if the change has a migration that drops or rewrites data, or touches what `server/files/main.ts` is built from. The rig holds such versions; use `DEPLOY_APPROVE=1` only after Ryan said yes to that change.
 
 ## Before every commit
 - `npm run verify` (types and tests). A hook runs it again before `master` is pushed
@@ -29,12 +29,16 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 - Secrets never go in files. This repo is public.
 - OAuth callbacks are `https://peckhamr.com/api/auth/callback/{google,github}`.
 - GPU work runs on the rig, never on the laptop.
+- What Ryan cares about, and what they turned down: `Homelab/preferences.md` in Cosmo. Read it before proposing or ordering work, and change it when they pick or turn down something.
 - On the rig a firewall lets the site connect to Magic, Ollama and the internet, and to nothing else there, at home or on the tailnet. Before the site talks to another program on the rig, that port needs a line in nixos: `rig.walls` (`modules/rig/system/home-walls.nix`).
+- The Obsidian vault is the only truth for notes. The site reads it and never writes, only `vault-service` on the rig does. Don't edit Ryan's notes in bulk without asking.
+- Try sign-ins on a local preview. After one on the live site, sign out: each is a way in until it ends.
+- What a change to search does to the answers is measured (`scripts/search-eval.ts`), before and after. Don't clear `page_texts`: the GPU needs about four hours to read every page again.
 - Magic's game, table and rules live in `~/statikana/magic-web` (server, page) and `~/statikana/magic-engine` (rules). Here it's only the proxy (`server/site/magic.ts`) and sign-in (`src/routes/magic/api/auth`, `players.ts`).
 
 ## Style
 - Check layouts at phone width; cosmo and notes get used from a phone.
-- Site copy: no em dashes, and no sales pitch: say what a thing is.
+- Site copy: no em dashes, and no sales pitch: say what a thing is, faults included. Calm pages: no big hero, gradients or motion.
 - Commit messages: `feat(cosmo): ...`, `fix(auth): ...`.
 
 ## Docs

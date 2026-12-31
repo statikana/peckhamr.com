@@ -2,7 +2,11 @@
  * Pages the way a person reads them. A PDF's own text garbles formulas, and handwriting on a slide,
  * scans and figures aren't in it at all, so the rig's vision model writes out every page of Cosmo's
  * PDFs, and its pictures (`read_pages` in ~/statikana/rig-runner, about 2.5 s a page). documents.ts
- * puts a file into the index again once all of it has been read.
+ * puts a file into the index again once all of it has been read. Reading everything took about four hours,
+ * so a change to how files are indexed raises READ_VERSION (extract.ts) and keeps what was read.
+ *
+ * The model misreads names, so the file's own lines are kept next to its reading. Underscores in the
+ * prompt make it loop on forms.
  *
  * It happens in the background: some minutes' worth at a time, behind everything else, and none while a game or
  * a reservation has the GPU, or someone is using the chat or the coding agent.

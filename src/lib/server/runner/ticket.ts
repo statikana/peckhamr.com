@@ -8,7 +8,7 @@
  * ASCII keys used here), no whitespace, integers only (no floats), strings escaped as
  * JSON.stringify does. The Rust runner implements the same rule; both test against the same
  * vector (RUNNER_TICKET_VECTOR below, mirrored in rig-runner/tests/vectors.json). The limits of each
- * type have to match the runner's src/ticket.rs too.
+ * type have to match ~/statikana/rig-runner/src/ticket.rs too.
  */
 import { createHash } from 'node:crypto';
 import { MB } from '../cosmo/keys.ts';
