@@ -626,7 +626,7 @@
 			{#if place.at === 'rig'}
 				{#if access.allowed}<RigView path={place.path} places={disks} {toast} />{:else}<RigGate needs={access.needs} tailnetUrl={access.tailnetUrl} />{/if}
 			{:else if place.at === 'notes'}
-				<NotesView path={place.note} heading={place.heading} href={noteHref} home="#notes" mine={{ fileHref: (id) => toHash({ at: 'file', id }), pagesHref: '#pages', onmake: makeNotes }}>
+				<NotesView path={place.note} heading={place.heading} href={noteHref} home="#notes" mine={{ fileHref: (id, spot) => toHash({ at: 'file', id, spot }), pagesHref: '#pages', onmake: makeNotes }}>
 					{#snippet more()}
 						<div class="note-tools"><a class="cv-btn" href="#ask">Ask</a><a class="cv-btn" href="#pages">Photos of pages</a></div>
 					{/snippet}

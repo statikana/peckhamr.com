@@ -36,6 +36,8 @@ const FILES: Record<string, string | Buffer> = {
 	'cosmo/Data/settings.json': '{"id": 12345678901234567890, "deep": {"er": {"est": "found it"}}}',
 	'cosmo/Data/talk.wav': wav(120),
 	'cosmo/Data/hello.py': 'def hello():\n    return "<b>hi</b>"  # greet\n',
+	'cosmo/Stats/2099-10-01 lecture.wav': wav(60),
+	'cosmo/Stats/syllabus.txt': 'Midterm: October 15',
 	'vault/classes/stats/mine.md': '# My own note\n\nBayes is mine.',
 	'vault/classes/stats/out.md': '---\npublished: 2026-01-02\n---\n# A public note\n\nBayes for all. ![[seen.png]]',
 	'vault/classes/stats/seen.png': PNG,
@@ -166,7 +168,16 @@ export async function startSite(): Promise<Site> {
 	const cues = JSON.stringify(Array.from({ length: 40 }, (_, i) => [i * 3, `Line ${i + 1} of the talk`]));
 	const talk = await db.prepare("SELECT id, owner_id FROM drive_files WHERE name = 'talk.wav'").first<{ id: string; owner_id: string }>();
 	await keepFileText(db, { id: talk!.id, ownerId: talk!.owner_id, source: 'transcript', text: 'Line 1 of the talk', cues }, Date.now()).run();
+	// And what the model found in a lecture, and in the syllabus.
+	const idOf = async (name: string) => (await db.prepare('SELECT id FROM drive_files WHERE name = ?').bind(name).first<{ id: string }>())!.id;
+	const [lecture, syllabus] = [await idOf('2099-10-01 lecture.wav'), await idOf('syllabus.txt')];
+	await keepFileText(db, { id: lecture, ownerId: talk!.owner_id, source: 'transcript', text: 'Bring one note card', cues: '[[0,"Good morning"],[30,"Bring one note card"]]' }, 1).run();
 	db.close();
+	const index = openSqlite(join(dir, 'data/db/index.sqlite'));
+	await index.prepare("INSERT INTO exam_mentions (file_id, stamp, mentions, read_at) VALUES (?, '1:1', ?, 1)").bind(lecture, JSON.stringify([{ at: 30, text: 'You can bring one note card.', about: 'bring', exam: '' }, { at: 10, text: 'Nobody said this.', about: 'on', exam: '' }])).run();
+	await index.prepare("INSERT OR REPLACE INTO indexed_files (file_id, stamp, passages, error, indexed_at) VALUES (?, 'v', 1, '', 1)").bind(syllabus).run();
+	await index.prepare("INSERT OR REPLACE INTO course_dates (file_id, stamp, course, dates, read_at) VALUES (?, 'v', 'stats', ?, 1)").bind(syllabus, JSON.stringify([{ day: '2099-10-15', time: '', title: 'Midterm', kind: 'exam' }])).run();
+	index.close();
 
 	const errors: string[] = [];
 	const outside = new Set<string>();

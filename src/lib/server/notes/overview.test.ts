@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openSqlite } from '../platform/sqlite.ts';
 import { openLine, soon, whenIs } from '../../notes/soon.ts';
-import { checkDates, hasDay, readNextPlan, upcoming } from './dates.ts';
+import { checkDates, hasDay, courseDates, readNextPlan } from './dates.ts';
 import { courseOverview } from './overview.ts';
 import { sameLecture } from './recordings.ts';
 
@@ -68,7 +68,7 @@ test('what is open in a course', async (t) => {
 	assert.equal(await readNextPlan(site, index, {}, NOW, model), '');
 	assert.equal(asked.length, 2);
 	assert.match(asked[0], /STATS 412 Probability/);
-	assert.deepEqual((await upcoming(site, index, '2026-10-23')).get('stats'), []);
+	assert.deepEqual((await courseDates(site, index)).get('stats')!.map((d) => d.day), ['2026-10-22']);
 
 	// Left in the middle: r1 has notes, r2 not, r4 long ago, r3 taken off, r5 is a song.
 	await note('quantum/recordings/Lecture 18.md', 'quantum', 'Squeezing');
@@ -80,12 +80,12 @@ test('what is open in a course', async (t) => {
 	const { courses, photos, goOn, places } = await courseOverview({ site, index }, NOW);
 	assert.deepEqual(goOn.map((g) => [g.id, g.name, g.course]), [['r2', '2026-11-11 lecture', 'quantum'], ['r1', 'Squeezing', 'quantum']]);
 	assert.deepEqual([places.r4.position, places['quantum/recordings/Lecture 18.md'].position, places['stats/notes/lecture_2026_09_30.md']], [1390, 1390, undefined]);
-	assert.deepEqual(courses.quantum, { recordings: 3, without: [{ id: 'r2', name: '2026-11-11 lecture.mp4', waiting: false }, { id: 'r3', name: '2026-11-16 lecture.mp4', waiting: true }], folder: 'q', photos: 0, next: [] });
-	assert.deepEqual(courses.stats, { recordings: 1, without: [{ id: 'r4', name: '2026-09-30 lecture.mp4', waiting: false }], folder: 's', photos: 1, next: [{ day: '2026-10-22', time: '13:00', title: 'Exam 2', kind: 'exam', file: 'p1' }] });
+	assert.deepEqual(courses.quantum, { recordings: 3, without: [{ id: 'r2', name: '2026-11-11 lecture.mp4', waiting: false }, { id: 'r3', name: '2026-11-16 lecture.mp4', waiting: true }], folder: 'q', photos: 0, next: [], over: [], about: 0 });
+	assert.deepEqual(courses.stats, { recordings: 1, without: [{ id: 'r4', name: '2026-09-30 lecture.mp4', waiting: false }], folder: 's', photos: 1, next: [{ day: '2026-10-22', time: '13:00', title: 'Exam 2', kind: 'exam', file: 'p1' }], over: [], about: 0 });
 	assert.equal(photos, 1);
 	assert.equal(openLine(courses.stats, NOW), 'Exam 2 Oct 22 · 1 recording without notes · 1 photo waiting');
 	assert.equal(openLine(courses.stats, NOW - 20 * 86_400_000), '1 recording without notes · 1 photo waiting');
-	assert.equal(openLine({ recordings: 2, without: [{ id: 'x', name: 'x', waiting: true }], folder: '', photos: 0, next: [] }), '');
+	assert.equal(openLine({ recordings: 2, without: [{ id: 'x', name: 'x', waiting: true }], folder: '', photos: 0, next: [], over: [], about: 0 }), '');
 	assert.equal(soon('2026-10-11', NOW), 1);
 	assert.equal(whenIs(courses.stats.next[0], NOW), 'Thu, Oct 22 at 1:00 PM, in 12 days');
 

@@ -1,13 +1,14 @@
 /**
  * What's open in each course, for Ryan in Cosmo's Notes: recordings nobody made notes of, photos of
- * pages that couldn't be filed, exams coming up (dates.ts), and how far each recording was played.
- * Everything is worked out from what is there, so nothing has to be ticked off.
+ * pages that couldn't be filed, exams coming up (dates.ts) and what was said about them (examTalk.ts), and how far each
+ * recording was played. Everything is worked out from what is there, so nothing has to be ticked off.
  */
 import { stateOf, type Place } from '../../cosmo/playback.ts';
 import { guessLecture } from '../../notes/lecture.ts';
 import { folderPaths } from '../cosmo/folderPaths.ts';
 import { keptPlaces, type Kept } from '../cosmo/playback.ts';
-import { upcoming, type Upcoming } from './dates.ts';
+import type { Upcoming } from './dates.ts';
+import { examTalk } from './examTalk.ts';
 import { noteCourses, type ReadPage } from './jobs.ts';
 import { recordingNotes } from './recordings.ts';
 
@@ -19,6 +20,10 @@ export interface CourseOverview {
 	folder: string;
 	photos: number;
 	next: Upcoming[];
+	/** Exams that are over, those that something was said about. */
+	over: Upcoming[];
+	/** Remarks about an exam whose date isn't known. */
+	about: number;
 }
 
 /** A recording to go on with. */
@@ -43,9 +48,9 @@ export interface Overview {
 
 export async function courseOverview(dbs: { site: Database; index: Database }, now: number): Promise<Overview> {
 	const { courses } = await noteCourses(dbs.index);
-	const out: Record<string, CourseOverview> = Object.fromEntries(Object.keys(courses).map((c) => [c, { recordings: 0, without: [], folder: '', photos: 0, next: [] }]));
+	const out: Record<string, CourseOverview> = Object.fromEntries(Object.keys(courses).map((c) => [c, { recordings: 0, without: [], folder: '', photos: 0, next: [], over: [], about: 0 }]));
 
-	const [files, folders, notesOf, pages, dates, kept, lectures] = await Promise.all([
+	const [files, folders, notesOf, pages, talk, kept, lectures] = await Promise.all([
 		dbs.site
 			.prepare("SELECT id, name, folder_id FROM drive_files WHERE trashed_at = 0 AND (mime_type LIKE 'video/%' OR mime_type LIKE 'audio/%') ORDER BY name")
 			.all<{ id: string; name: string; folder_id: string }>()
@@ -56,8 +61,7 @@ export async function courseOverview(dbs: { site: Database; index: Database }, n
 			.prepare("SELECT course_hint, summary FROM note_uploads WHERE status IN ('waiting', 'error')")
 			.all<{ course_hint: string; summary: string }>()
 			.then((r) => r.results),
-		// The day it is in Ann Arbor, not in Greenwich.
-		upcoming(dbs.site, dbs.index, new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/Detroit' })),
+		examTalk(dbs, courses),
 		keptPlaces(dbs.site),
 		dbs.index
 			.prepare("SELECT path, course, title, recording FROM notes WHERE recording != ''")
@@ -95,7 +99,17 @@ export async function courseOverview(dbs: { site: Database; index: Database }, n
 		if (out[course]) out[course].photos++;
 		else photos++;
 	}
-	for (const [course, next] of dates) if (out[course]) out[course].next = next;
+	// The day it is in Ann Arbor, not in Greenwich.
+	const today = new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/Detroit' });
+	for (const [course, exams] of talk) {
+		const c = out[course];
+		if (!c) continue;
+		for (const { exam, said } of exams) {
+			if (!exam) c.about = said.length;
+			else if (exam.day >= today) c.next.push(said.length ? { ...exam, said: said.length } : exam);
+			else if (said.length) c.over.push({ ...exam, said: said.length });
+		}
+	}
 	return {
 		courses: out,
 		photos,

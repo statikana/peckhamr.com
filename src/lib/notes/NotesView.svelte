@@ -28,7 +28,7 @@
 		/** The address with no note open. */
 		home: string;
 		/** Ryan is looking: open a note in Obsidian, and see what's open in each course. */
-		mine?: { fileHref: (id: string) => string; pagesHref: string; /** Make the notes of a folder's recordings. */ onmake: (folder: string) => void };
+		mine?: { fileHref: (id: string, spot?: number) => string; pagesHref: string; /** Make the notes of a folder's recordings. */ onmake: (folder: string) => void };
 		/** Extra controls over the list. */
 		more?: Snippet;
 	} = $props();
@@ -117,7 +117,7 @@
 		};
 	});
 
-	/** Courses folded open; the open note's course always is. */
+	/** Courses folded open, and what was said about an exam; the open note's course always is. */
 	let open = $state<Record<string, boolean>>({});
 	onMount(() => {
 		try {
@@ -182,7 +182,7 @@
 					{@const o = overview.courses[c.meta.key]}
 					<details open={open[c.meta.key] || course?.meta.key === c.meta.key} ontoggle={(e) => toggled(c.meta.key, e.currentTarget.open)}>
 						<summary><strong>{c.meta.code}</strong> <span>{c.meta.name}</span><small>{c.count}</small>{#if openLine(o)}<em>{openLine(o)}</em>{/if}</summary>
-						{#if o && mine}<CourseOpen {...mine} open={o} places={overview.places} />{/if}
+						{#if o && mine}<CourseOpen {...mine} course={c.meta.key} open={o} places={overview.places} isOpen={(key) => !!open[key]} ontoggle={toggled} />{/if}
 						{#each c.groups as g (g.label)}
 							<h3>{g.label}</h3>
 							<ul>{#each g.notes as n (n.path)}{@render row(n)}{/each}</ul>
@@ -222,7 +222,7 @@
 					<h2>Coming up</h2>
 					<ul class="recent">
 						{#each coming.slice(0, 8) as d (`${d.code}${d.day}${d.title}`)}
-							<li><a class="item" href={mine!.fileHref(d.file)}><span>{d.title}</span><small>{d.code}, {whenIs(d)}</small></a></li>
+							<li><a class="item" href={mine!.fileHref(d.file)}><span>{d.title}</span><small>{d.code}, {whenIs(d)}{d.said ? `, ${d.said} said about it` : ''}</small></a></li>
 						{/each}
 					</ul>
 				{/if}

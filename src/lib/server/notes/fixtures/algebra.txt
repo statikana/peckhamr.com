@@ -1,0 +1,19 @@
+0:00 so eigenvalues, uh, where were we
+0:06 det of A minus lambda I equals zero, that's the whole thing
+0:15 for example a two by two matrix, you get a quadratic
+0:24 the final step is you plug lambda back in
+12:10 yeah question, will this be on the exam
+12:15 uh, so, will diagonalization be on it, yes, definitely
+12:22 I love asking about diagonalization, so expect one of those
+12:30 Jordan form, no, I won't ask you Jordan form, that's just for fun
+12:40 but like, know the spectral theorem, know the statement of it
+12:49 you don't need the proof, just the statement
+12:57 okay so, symmetric matrices
+13:05 a symmetric matrix has real eigenvalues, so
+30:00 a quiz question from some other school, I saw this on the internet
+30:09 anyway it asks for the trace, it's cute
+47:30 oh and one more thing, the final is cumulative
+47:36 but like mostly the stuff after midterm two
+47:44 and it's a hundred and twenty minutes, no calculators
+47:52 there's a review session, Tuesday at six, I'll post the room
+48:00 alright, see you Thursday

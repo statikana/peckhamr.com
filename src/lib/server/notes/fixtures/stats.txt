@@ -1,0 +1,27 @@
+0:00 okay so uh let's get going, last time we did confidence intervals
+0:07 and today it's hypothesis tests, so the test statistic, what is it
+0:15 the test statistic is just a number you get from the data
+0:22 and then we ask how weird is that number if the null is true
+0:31 so say you flip a coin a hundred times and get sixty three heads
+0:40 you test whether p is a half, and the final answer here is that we reject
+0:50 a two sided test, a one sided test, it depends on the question
+1:00 you pick the test before you look at the data, that's important
+4:00 so the p value is not the probability that the null is true
+4:09 people get this wrong all the time, journals get this wrong
+8:20 right, before I forget, um, some logistics
+8:26 so for the midterm, uh, it's in two weeks, in this room, regular time
+8:35 it's fifty minutes and there's, I think, eight questions
+8:42 maybe the last one has parts, a b c, we'll see
+8:49 you can bring one note card, uh, both sides, handwritten please
+8:58 and a calculator, not your phone, a real calculator
+9:06 what's on it, so, everything through confidence intervals
+9:14 so chapters one through six, not today's stuff
+9:21 hypothesis tests are not going to be on the midterm, okay
+9:29 somebody's writing that down, good
+9:35 last year I put the bootstrap on there and people cried, so
+9:44 um and the practice problems, they're on the site, do those
+9:52 honestly if you can do the practice problems without looking you're fine
+10:01 okay so back to the null hypothesis
+10:10 the test rejects when the statistic falls in the tail
+22:00 and that's a final example before we stop, two samples
+22:10 you pool the variance and you get the same kind of test

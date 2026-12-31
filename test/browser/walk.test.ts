@@ -409,6 +409,21 @@ test('TeX: a photo of handwriting goes in where the cursor was, and one undo tak
 	assert.equal(await stranger.evaluate(async () => (await fetch('/api/tex', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status), 401);
 });
 
+test('what was said about an exam: under its date, opens the recording there, and a wrong one goes for good', async () => {
+	const page = await site.open('/cosmo/#notes', { owner: true, phone: true });
+	await page.locator('.list summary').first().click();
+	await page.getByText('What was said').click();
+	await sees(page, 'What to bring');
+	await page.getByRole('listitem').filter({ hasText: 'Nobody said this.' }).last().getByLabel('Hide this remark').click();
+	await sees(page, 'Undo');
+	await page.reload({ waitUntil: 'networkidle' });
+	await sees(page, 'You can bring one note card.');
+	assert.equal(await page.getByText('Nobody said this.').count(), 0);
+	await page.getByText('You can bring one note card.').click();
+	await page.waitForFunction(() => Math.floor(document.querySelector('audio')?.currentTime ?? 0) === 30);
+	assert.equal(await status('/notes/api?action=exam_talk&course=stats'), 401);
+});
+
 test('Studio works in the browser: words in a picture, and a sound as MP3', async () => {
 	const page = await site.open('/studio/');
 	const words = await page.evaluate(() => {

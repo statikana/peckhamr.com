@@ -30,6 +30,8 @@ export interface CourseDate {
 export interface Upcoming extends CourseDate {
 	/** The file that says so, in Cosmo. */
 	file: string;
+	/** How many remarks about it there are in the recordings (examTalk.ts). */
+	said?: number;
 }
 
 interface Plan {
@@ -121,8 +123,8 @@ function newer(a: Plan, b: Plan): number {
 	return said(b.name) - said(a.name) || b.updated_at - a.updated_at;
 }
 
-/** What's coming up from `today` on, by course, soonest first. */
-export async function upcoming(site: Database, index: Database, today: string): Promise<Map<string, Upcoming[]>> {
+/** The days that count in each course, those that are over too, in order. */
+export async function courseDates(site: Database, index: Database): Promise<Map<string, Upcoming[]>> {
 	const read = new Map((await index.prepare('SELECT file_id, course, dates FROM course_dates').all<{ file_id: string; course: string; dates: string }>()).results.map((r) => [r.file_id, r]));
 	const latest = new Map<string, Plan>();
 	for (const p of (await plans(site, index)).filter((p) => read.has(p.id)).sort(newer)) {
@@ -134,7 +136,6 @@ export async function upcoming(site: Database, index: Database, today: string): 
 		const { course, dates } = read.get(p.id)!;
 		const list = out.get(course) ?? [];
 		for (const d of JSON.parse(dates) as CourseDate[]) {
-			if (d.day < today) continue;
 			// The syllabus and Canvas both have it: once, with the time if either knows it.
 			const words = d.title.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
 			const same = list.find((x) => x.day === d.day && (x.kind === d.kind || words.some((w) => x.title.toLowerCase().includes(w))));

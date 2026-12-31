@@ -45,7 +45,7 @@ export async function pageTexts(index: Database, fileId: string, stamp: string):
 }
 
 /** Nobody is playing, training or talking to a model: loading another one would make them wait. */
-async function gpuIsFree(now: number): Promise<boolean> {
+export async function gpuIsFree(now: number): Promise<boolean> {
 	if (await readHold(now)) return false;
 	const res = await fetch(`${ollamaUrl()}/api/ps`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
 	if (!res?.ok) return false;

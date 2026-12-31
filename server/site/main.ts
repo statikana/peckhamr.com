@@ -40,6 +40,7 @@ import { services } from '../../src/lib/server/platform/services.ts';
 import { makeWay, tellWhenOver } from '../../src/lib/server/runner/runs.ts';
 import { every } from '../../src/lib/server/platform/tasks.ts';
 import { readNextPlan } from '../../src/lib/server/notes/dates.ts';
+import { readNextTalk } from '../../src/lib/server/notes/examTalk.ts';
 import { noteCourses } from '../../src/lib/server/notes/jobs.ts';
 import { syncHashes } from '../../src/lib/server/cosmo/duplicates.ts';
 import { syncDocuments } from '../../src/lib/server/search/documents.ts';
@@ -107,6 +108,12 @@ function work() {
 		const { courses } = await noteCourses(services().index);
 		const plan = await readNextPlan(services().site, services().index, courses);
 		if (plan) log(`dates: read ${plan}`);
+	});
+	void every(MINUTE, 'What was said about exams', async () => {
+		const { courses } = await noteCourses(services().index);
+		const { quiet, read } = await readNextTalk(services(), courses);
+		if (read) log(`exam talk: ${read.kept} of ${read.given} remarks kept, from ${read.parts} parts of a recording`);
+		if (quiet) log(`exam talk: none in ${quiet} recording${quiet === 1 ? '' : 's'}`);
 	});
 
 	function scheduleMaintenance() {

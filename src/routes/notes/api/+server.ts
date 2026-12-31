@@ -6,7 +6,8 @@
  *   GET ?action=search&q=[&course=]   the best sections
  *   GET ?action=asset&path=           an image a note shows
  * Owner only: ?action=uploads (photos of pages, and the courses), ?action=upload&id=[&part=scan], and
- * ?action=overview (what’s open in each course: recordings without notes, photos, exams; and how far recordings are).
+ * ?action=overview (what’s open in each course: recordings without notes, photos, exams; and how far recordings are), and
+ * ?action=exam_talk&course= (what was said about each of its exams).
  */
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -23,6 +24,7 @@ import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLect
 import { ask, passagesFor } from '../../../lib/server/search/ask.ts';
 import { lecturesArrived, saveLecturesSeen } from '../../../lib/server/notes/arrivals.ts';
 import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
+import { examKey, examTalk, hideMention } from '../../../lib/server/notes/examTalk.ts';
 import { courseOverview } from '../../../lib/server/notes/overview.ts';
 import { searchNotes } from '../../../lib/server/notes/search.ts';
 import { PUBLIC } from '../../../lib/server/notes/vaultIndex.ts';
@@ -104,6 +106,10 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		return jsonResponse({ ok: true, uploads: await listUploads(services().site), courses: (await noteCourses(db)).courses });
 	}
 	if (action === 'overview') return jsonResponse({ ok: true, ...(await courseOverview({ site: services().site, index: db }, Date.now())) });
+	if (action === 'exam_talk') {
+		const talk = await examTalk({ site: services().site, index: db }, (await noteCourses(db)).courses);
+		return jsonResponse({ ok: true, exams: (talk.get(url.searchParams.get('course') || '') ?? []).filter((e) => e.said.length).map((e) => ({ key: examKey(e.exam), said: e.said })) });
+	}
 	if (action === 'upload') {
 		const id = (url.searchParams.get('id') || '').trim();
 		const row = await services().site.prepare('SELECT filename, mime_type FROM note_uploads WHERE id = ?').bind(id).first<{ filename: string; mime_type: string }>();
@@ -127,6 +133,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
  *   {action:'ask', question, course, notes_only, before} an answer from the notes and Cosmo's files, streamed (search/ask.ts)
  *   {action:'passages', question, course, notes_only, limit}  what it would answer from, for the chat's models (its token may only do this)
  *   {action:'recording_batch', folder, op: lecture_notes|transcribe, course} every recording in a Cosmo folder, queued in the background (notes/batch.ts)
+ *   {action:'hide_mention', file, at, said, hidden}  a remark about an exam that's wrong, or not after all
  *   {action:'lectures_seen', folders, needs, until} the laptop looked for new lectures (notes/arrivals.ts)
  */
 export const POST: RequestHandler = async ({ request }) => {
@@ -161,6 +168,11 @@ export const POST: RequestHandler = async ({ request }) => {
 		if (body.action === 'file_upload') return jsonResponse({ ok: true, ...(await fileUpload(site, bucket, s('id'), { course: s('course'), date: s('date') }, now)) });
 		if (body.action === 'delete_upload') {
 			await deleteUpload(site, bucket, s('id'));
+			return jsonResponse({ ok: true });
+		}
+		if (body.action === 'hide_mention') {
+			if (!s('file') || !s('said') || !Number.isInteger(body.at)) throw new KeyError('Which remark?', 400);
+			await hideMention(site, { file: s('file'), at: Number(body.at), said: s('said').slice(0, 300), hidden: body.hidden !== false }, now);
 			return jsonResponse({ ok: true });
 		}
 		if (body.action === 'ask') {
