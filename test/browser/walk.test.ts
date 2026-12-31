@@ -196,6 +196,7 @@ test('Capture: a recording survives a crash, gets its words, and is named after 
 	await page.getByRole('button', { name: 'Stop' }).click();
 	await until('the second one didn’t arrive', async () => (await inbox()).length === 2);
 	await context.close();
+	await site.rigAway();
 });
 
 test('Capture opens and takes things without a connection, and keeps nothing but itself', async () => {

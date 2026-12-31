@@ -82,6 +82,8 @@ export interface Site {
 	open(path: string, as?: { owner?: boolean; phone?: boolean; kept?: boolean }): Promise<Page>;
 	/** The site's API with Ryan's key. */
 	api(path: string, body?: unknown): Promise<any>;
+	/** After playing the rig: for a minute it counts as there, and what comes next would wait for it. */
+	rigAway(): Promise<void>;
 	/** What the rig's model answers; in pieces, to hold back the rest. Null, as it starts: it's away, for a game. */
 	model: null | ((asked: ModelQuestion) => string | AsyncIterable<string>);
 	errors: string[];
@@ -222,6 +224,11 @@ export async function startSite(): Promise<Site> {
 		async api(path, body) {
 			const res = await fetch(url + path, { method: body ? 'POST' : 'GET', headers: { 'X-Auth-Key': key, 'Content-Type': 'application/json', Origin: url }, body: body ? JSON.stringify(body) : undefined });
 			return res.json();
+		},
+		async rigAway() {
+			const db = openSqlite(join(dir, 'data/db/site.sqlite'));
+			await db.prepare("UPDATE device_state SET updated_at = 0 WHERE key LIKE '%seen%'").run();
+			db.close();
 		},
 		async stop() {
 			await browser.close();
