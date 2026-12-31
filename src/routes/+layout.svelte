@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import favicon from '/src/assets/favicon.ico';
 	import ToolLauncher from '../lib/ToolLauncher.svelte';
@@ -9,6 +10,9 @@
 	import '../lib/bloom/bloom.css';
 
 	let { children } = $props();
+
+	/** On a Home Screen, Capture is an app of its own. An iPhone takes the first of each of these it finds, so a page has one. */
+	const app = $derived(page.url.pathname.startsWith('/cosmo/capture') ? { name: 'Capture', manifest: '/capture.webmanifest', icon: '/icon-capture-192.png' } : { name: 'peckhamr', manifest: '/manifest.webmanifest', icon: '/icon-192.png' });
 
 	let launcherOpen = $state(false);
 	let theme = $state<'light' | 'dark'>('light');
@@ -118,6 +122,9 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
+	<link rel="manifest" href={app.manifest} />
+	<link rel="apple-touch-icon" href={app.icon} />
+	<meta name="apple-mobile-web-app-title" content={app.name} />
 	<title>Ryan Peckham</title>
 	{#each PRELOAD_FONTS as href (href)}
 		<link rel="preload" {href} as="font" type="font/woff2" crossorigin="anonymous" />

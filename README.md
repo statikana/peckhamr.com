@@ -23,6 +23,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/terminal` | The site as a shell |
 | `/cosmo` | My files: share and upload links, search inside them, shared clipboard, class notes, and Ask, which answers questions from all of it. Also shows the rig's disks. Only for me, and for people with a link |
 | `/cosmo/recipes` | A recipe from any page without the page: ingredients and steps in the units you measure with, for as many as you cook for. Only for me |
+| `/cosmo/capture` | Talk, take a photo or pick a file, and it's in Cosmo's `Inbox`. Works without a connection and sends later. Only for me |
 | `/status` | How the rig is doing: health, power, storage, visitors, the GPU's queue, and a map of what runs there. Runs: my own scripts on the rig, and restarting things, over Tailscale. Only for me |
 
 ## Develop

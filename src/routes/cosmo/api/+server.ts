@@ -59,7 +59,8 @@ const POST_ACTIONS = new Map<string, Action>(
 		push_unsubscribe: devices.pushUnsubscribe,
 		push_remove: devices.pushRemove,
 		laptop_copy: devices.laptopCopy,
-		capture_retry: capture.captureRetry
+		capture_retry: capture.captureRetry,
+		capture_link: capture.captureLink
 	})
 );
 

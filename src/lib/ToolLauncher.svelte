@@ -32,6 +32,7 @@
 	/** Only for Ryan: the class notes are private, apart from what's published. */
 	const NOTES: Tool = { id: 'notes', label: 'Notes', hint: 'Class notes to read and search', keywords: 'markdown latex study lectures obsidian vault', href: '/cosmo/#notes', tint: 't5' };
 	const RECIPES: Tool = { id: 'recipes', label: 'Recipes', hint: 'Any page’s recipe without the page, and the ones you keep', keywords: 'cook cooking food kitchen bake ingredients', href: '/cosmo/recipes/', tint: 't1' };
+	const CAPTURE: Tool = { id: 'capture', label: 'Capture', hint: 'Talk, a photo or a file, kept at once', keywords: 'record voice memo microphone dictate picture inbox quick', href: '/cosmo/capture/', tint: 't1' };
 	const ALL: Tool[] = [
 		{ id: 'cosmo', label: 'Cosmo', hint: 'Files, share links, clipboard', keywords: 'drive cloud folders storage upload sync', href: '/cosmo', tint: 't2' },
 		{ id: 'studio', label: 'Studio', hint: 'Convert, trim, transcribe', keywords: 'media ffmpeg pdf audio video ocr transcribe', href: '/studio', tint: 't1' },
@@ -61,9 +62,12 @@
 	let bodyEl = $state<HTMLElement | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
 
-	const TOOLS = $derived(isOwner ? [ALL[0], NOTES, RECIPES, ...ALL.slice(1)] : ALL);
+	const TOOLS = $derived(isOwner ? [ALL[0], CAPTURE, NOTES, RECIPES, ...ALL.slice(1)] : ALL);
 	const extras = $derived(isOwner ? [RESUME, STATUS] : [RESUME]);
-	const isHere = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname === href || page.url.pathname.startsWith(`${href}/`));
+	const under = (path: string, href: string) => path === href || path.startsWith(href.endsWith('/') ? href : `${href}/`);
+	/** These are in Cosmo's folder, but apps of their own. */
+	const OWN = [CAPTURE.href, RECIPES.href];
+	const isHere = (href: string) => (href === '/' ? page.url.pathname === '/' : under(page.url.pathname, href) && (OWN.includes(href) || !OWN.some((o) => under(page.url.pathname, o))));
 
 	const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 	/** Lower is better: name starts with it, name contains it, described by it; -1 = no match. */

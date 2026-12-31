@@ -76,7 +76,8 @@ export interface Site {
 	/** The folder it reads. */
 	published: string;
 	/** Opens a page as a stranger, or signed in as Ryan. Errors on it end up in `errors`. */
-	open(path: string, as?: { owner?: boolean; phone?: boolean }): Promise<Page>;
+	/** `kept`: in a browser of its own that keeps things, service workers too. Close `page.context()` after. */
+	open(path: string, as?: { owner?: boolean; phone?: boolean; kept?: boolean }): Promise<Page>;
 	/** The site's API with Ryan's key. */
 	api(path: string, body?: unknown): Promise<any>;
 	/** What the rig's model answers. Null, as it starts: it's away, for a game. */
@@ -113,7 +114,7 @@ export async function startSite(): Promise<Site> {
 	}
 	const [port, mine, theirs, ollama] = [await freePort(), await freePort(), await freePort(), await freePort()];
 	const url = `http://127.0.0.1:${port}`;
-	const base = { ...process.env, NODE_ENV: 'production', ORIGIN: url, RIG_ALERTS: '', MAGIC_URL: '', RIG_RUNNER_SECRET: '', OLLAMA_URL: `http://127.0.0.1:${ollama}` };
+	const base = { ...process.env, NODE_ENV: 'production', ORIGIN: url, RIG_ALERTS: '', MAGIC_URL: '', RIG_RUNNER_SECRET: 'walk', OLLAMA_URL: `http://127.0.0.1:${ollama}` };
 	let model: Site['model'] = null;
 	const rigModel = modelServer(() => model);
 	await new Promise<void>((r) => rigModel.listen(ollama, '127.0.0.1', r));
@@ -154,7 +155,7 @@ export async function startSite(): Promise<Site> {
 		servers.push(start({ PORT: String(theirs), SITE_ROLE: 'public', PECKHAMR_DATA: join(dir, 'data-public'), COSMO_ROOT: join(published, 'cosmo'), VAULT_ROOT: join(published, 'vault') }));
 		await until('The public site', answers(theirs));
 		await new Promise<void>((r) => door.listen(port, '127.0.0.1', r));
-		browser = await chromium.launch({ executablePath: browserPath() });
+		browser = await chromium.launch({ executablePath: browserPath(), args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }) // it hears beeps;
 	} catch (err) {
 		await stopServers();
 		throw err;
@@ -170,13 +171,13 @@ export async function startSite(): Promise<Site> {
 	const errors: string[] = [];
 	const outside = new Set<string>();
 	const contexts = new Map<string, Promise<BrowserContext>>();
-	const context = (owner: boolean, phone: boolean) => {
-		const name = `${owner} ${phone}`;
+	const context = (owner: boolean, phone: boolean, kept: boolean) => {
+		const name = `${owner} ${phone} ${kept && contexts.size}`;
 		if (!contexts.has(name))
 			contexts.set(
 				name,
 				(async () => {
-					const c = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 800 }, serviceWorkers: 'block', acceptDownloads: true });
+					const c = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 800 }, serviceWorkers: kept ? 'allow' : 'block', permissions: kept ? ['microphone', 'clipboard-read', 'clipboard-write'] : [], acceptDownloads: true });
 					await c.route(
 						(to) => to.origin !== url && to.protocol.startsWith('http'),
 						(r) => (outside.add(new URL(r.request().url()).host), r.abort())
@@ -198,8 +199,8 @@ export async function startSite(): Promise<Site> {
 		published,
 		errors,
 		outside,
-		async open(path, { owner = false, phone = false } = {}) {
-			const page = await (await context(owner, phone)).newPage();
+		async open(path, { owner = false, phone = false, kept = false } = {}) {
+			const page = await (await context(owner, phone, kept)).newPage();
 			page.on('pageerror', (e) => errors.push(`${path}: ${e.message}`));
 			// What the content policy stopped (vite.config.ts).
 			page.on('console', (m) => /Content Security Policy/i.test(m.text()) && errors.push(`${path}: ${m.text().slice(0, 300)}`));

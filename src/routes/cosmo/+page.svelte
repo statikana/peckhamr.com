@@ -555,6 +555,7 @@
 {#snippet addItems()}
 	<button type="button" role="menuitem" onclick={() => input?.click()}>Upload files</button>
 	{#if canReadClipboard}<button type="button" role="menuitem" onclick={pasteImage}>Paste image</button>{/if}
+	<a role="menuitem" href="/cosmo/capture/">Capture to the Inbox</a>
 	<button type="button" role="menuitem" onclick={() => begin({ kind: 'folder' })}>New folder</button>
 	<button type="button" role="menuitem" onclick={() => share(folder, 'upload')}>Link for others to upload here</button>
 {/snippet}

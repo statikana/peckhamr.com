@@ -1,7 +1,7 @@
 <script lang="ts">
 	/** A recipe to cook from: in your units, for as many as you want, with things to tick off. It's also what gets printed. */
 	import { onMount, type Snippet } from 'svelte';
-	import { stayAwake } from './awake.ts';
+	import { keepAwake } from '../awake.ts';
 	import { evening, rememberEvening, type Evening } from './device.ts';
 	import { readIngredient } from './ingredient.ts';
 	import { brief, choicesFor, showIngredient, textOf, type Piece, type Units } from './measure.ts';
@@ -62,7 +62,7 @@
 		units = (/recipe_units=(cups|grams|written)/.exec(document.cookie)?.[1] as Units | undefined) ?? units;
 		if (!cooking) return;
 		now = evening(key) ?? now;
-		return stayAwake((on) => (awake = on));
+		return keepAwake((on) => (awake = on));
 	});
 	const remember = () => cooking && rememberEvening(key, $state.snapshot(now) as Evening);
 

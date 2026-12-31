@@ -1,9 +1,11 @@
 // The site's service worker: only for notifications. It keeps no pages: they can be private, and the
 // browser already keeps scripts, styles and fonts by itself. (An older version did keep pages;
-// `activate` throws those copies away.)
+// `activate` throws those copies away.) The one page that opens without a connection is Capture, which
+// holds nothing private when it's loaded. It has a worker of its own for that, capture-sw.js, and the
+// copies called "capture" are that one's.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
-	event.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+	event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== 'capture').map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // Web Push from Cosmo (files arriving through upload links). Payload: { title, body, url, tag }.
@@ -28,12 +30,13 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
 	event.notification.close();
+	const appOf = (url) => (new URL(url).pathname.startsWith('/cosmo/capture') ? 'capture' : new URL(url).pathname.split('/')[1]);
 	const target = new URL((event.notification.data && event.notification.data.url) || '/cosmo', self.location.origin).href;
 	event.waitUntil(
 		self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
 			for (const w of wins) {
-				// Reuse a tab of the same app, never one where something else is being worked on.
-				if (new URL(w.url).pathname.split('/')[1] === new URL(target).pathname.split('/')[1] && 'navigate' in w) {
+				// Reuse a tab of the same app, never one where something else is being worked on, or recorded.
+				if (appOf(w.url) === appOf(target) && 'navigate' in w) {
 					return w.focus().then(() => w.navigate(target));
 				}
 			}

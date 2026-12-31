@@ -64,7 +64,7 @@ test('peckhamr.com sends on the devices that asked for it, and only Ryan’s pag
 	};
 	assert.equal(go('/cosmo/?pair=ABC'), `${HUB}/cosmo/?pair=ABC`);
 	assert.equal(go('/status/log/'), `${HUB}/status/log/`);
-	for (const path of ['/', '/cosmo/k/abc/', '/cosmo/api?action=list', '/cosmos/', '/notes/', '/statusx']) assert.equal(go(path), null, path);
+	for (const path of ['/', '/cosmo/k/abc/', '/cosmo/api?action=list', '/cosmo/capture/', '/cosmos/', '/notes/', '/statusx']) assert.equal(go(path), null, path);
 	assert.equal(go('/cosmo/', { cookie: 'a=b' }), null);
 	assert.equal(go('/cosmo/', { 'sec-fetch-dest': 'empty' }), null);
 	assert.equal(go('/cosmo/', { 'x-peckhamr-via': 'tailnet' }), null, 'no going round in circles');

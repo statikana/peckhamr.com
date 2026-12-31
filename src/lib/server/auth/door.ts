@@ -57,7 +57,8 @@ export function isOwnerByTailscale(request: Request): boolean {
 
 /** On a device where Ryan chose so. It opens nothing: it only says which address to use. */
 export const DOOR_COOKIE = 'cosmo_door';
-const PRIVATE = /^\/(cosmo(?!\/(k|api)(\/|$))|status)(\/|$)/;
+/** Capture stays: it has to open without Tailscale, and what waits on a device is kept per address. */
+const PRIVATE = /^\/(cosmo(?!\/(k|api|capture)(\/|$))|status)(\/|$)/;
 
 /** Where a page of Ryan's opened at peckhamr.com goes on a device that uses the other door, or null. */
 export function toTailnet(request: Request, url: URL): string | null {

@@ -63,7 +63,7 @@ test('the public site has nothing private, whatever it is asked and by whom', as
 
 test('what is Ryan’s stays closed to strangers', async () => {
 	for (const path of ['/cosmo/api?action=list', '/cosmo/rig/api?op=list&path=/', '/notes/api?action=uploads', '/studio/api']) assert.equal(await status(path), 401, path);
-	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/map/', '/status/visitors/', '/status/runs/', '/blog/write/', '/cosmo/recipes/']) assert.equal(await status(path), 302, path);
+	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/map/', '/status/visitors/', '/status/runs/', '/blog/write/', '/cosmo/recipes/', '/cosmo/capture/']) assert.equal(await status(path), 302, path);
 	const page = await site.open('/cosmo/');
 	await sees(page, /sign in/i);
 });
@@ -135,6 +135,98 @@ test('a file in Cosmo: up, open, renamed, trashed', async () => {
 	await page.locator('main').getByText('renamed.txt').waitFor({ state: 'detached' });
 	const trash = await site.api('/cosmo/api?action=list&view=trash');
 	assert.deepEqual(trash.files.map((f: { name: string }) => f.name), ['renamed.txt']);
+});
+
+/** The Inbox, as the site tells it. */
+const inbox = async (): Promise<Array<{ id: string; name: string; state: string; size_bytes: number }>> => (await site.api('/cosmo/api?action=captures')).files;
+/** What this browser still holds. */
+const held = (page: Page) =>
+	page.evaluate(
+		() =>
+			new Promise<Array<{ state: string; pieces: number }>>((done) => {
+				const asked = indexedDB.open('capture', 1);
+				asked.onsuccess = () => (asked.result.transaction('captures').objectStore('captures').getAll().onsuccess = (e) => (asked.result.close(), done((e.target as IDBRequest).result)));
+			})
+	);
+const until = async (what: string, so: () => Promise<boolean>) => {
+	for (let i = 0; i < 100; i++) {
+		if (await so()) return;
+		await new Promise((r) => setTimeout(r, 200));
+	}
+	assert.fail(what);
+};
+
+test('Capture: a recording survives a crash, gets its words, and is named after them', async () => {
+	const first = await site.open('/cosmo/capture/', { owner: true, phone: true, kept: true });
+	const talk = (page: Page) => page.getByRole('button', { name: 'Talk', exact: true });
+	await talk(first).dblclick();
+	await first.getByRole('button', { name: 'Stop' }).waitFor(); // a double tap starts one, and doesn't end it
+	await until('nothing was stored while it ran', async () => (await held(first))[0]?.pieces > 1);
+	const context = first.context();
+	await first.close(); // no goodbye: as in a crash
+
+	const page = await context.newPage();
+	await page.goto(`${site.url}/cosmo/capture/`);
+	await page.getByText(/^\d{4}-\d\d-\d\d \d\d\.\d\d Recording\.m4a$/).waitFor();
+	await until('it stayed in the browser', async () => (await held(page)).length === 0);
+	const [file, ...more] = await inbox();
+	assert.deepEqual([file.state, more.length], ['waiting', 0]);
+
+	// The rig's turn.
+	const rig = (action: string, body: object) => site.api('/cosmo/api', { action, runner: 'walk', ...body });
+	const { job } = await rig('runner_claim', { types: ['transcribe'] });
+	await page.evaluate((id) => fetch(`/cosmo/api?action=runner_output&runner=walk&id=${id}`, { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: 'out' }), job.id);
+	const said = 'So, um, ask about the readout noise.';
+	await rig('runner_complete', { id: job.id, output_name: 'a.txt', output_mime: 'text/plain', summary: { transcript: said, srt: `1\n00:00:01,000 --> 00:00:03,000\n${said}\n` } });
+	const name = page.getByText(/^\d{4}-\d\d-\d\d Ask about the readout noise\.m4a$/);
+	await name.waitFor();
+	await sees(page, said);
+
+	await name.click();
+	const [length, at] = await page.locator('audio').evaluate(async (a: HTMLAudioElement) => {
+		if (!a.duration) await new Promise((r) => (a.onloadedmetadata = r));
+		await new Promise((r) => ((a.onseeked = r), (a.currentTime = 2)));
+		return [a.duration, a.currentTime];
+	});
+	assert.ok(length > 2 && length < 60 && at === 2, `${length} s, wound to ${at}`);
+
+	await talk(page).click();
+	await page.waitForTimeout(1500);
+	await page.getByRole('button', { name: 'Stop' }).click();
+	await until('the second one didn’t arrive', async () => (await inbox()).length === 2);
+	await context.close();
+});
+
+test('Capture opens and takes things without a connection, and keeps nothing but itself', async () => {
+	const page = await site.open('/cosmo/capture/', { owner: true, kept: true });
+	const context = page.context();
+	const kept = () => page.evaluate(async () => Promise.all((await caches.keys()).map(async (k) => [k, (await (await caches.open(k)).keys()).map((r) => new URL(r.url).pathname + new URL(r.url).search)] as const)));
+	await until('the page wasn’t kept', async () => (await kept())[0]?.[1].includes('/cosmo/capture/'));
+	const before = (await inbox()).length;
+
+	await context.setOffline(true);
+	await page.reload();
+	const choosing = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name: 'File', exact: true }).click();
+	await (await choosing).setFiles([{ name: 'handout.txt', mimeType: 'text/plain', buffer: Buffer.from('from offline') }]);
+	await sees(page, /1 thing still on this device/);
+	await sees(page, /There’s no connection/);
+	await page.reload();
+	await sees(page, /handout\.txt/);
+	await context.setOffline(false);
+	await until('it wasn’t sent when the connection came back', async () => (await inbox()).length === before + 1);
+	await until('it stayed in the browser', async () => (await held(page)).length === 0);
+
+	// Everything else that's private, with the worker there.
+	const [{ id }] = await inbox();
+	await page.evaluate((id) => Promise.all(['/cosmo/api?action=list', `/cosmo/api?action=download&id=${id}`, '/cosmo/', '/notes/'].map((p) => fetch(p).then((r) => r.text()))), id);
+	for (const path of ['/cosmo/', '/status/', '/cosmo/capture/']) await page.goto(site.url + path);
+	const [[name, addresses], ...others] = await kept();
+	assert.deepEqual([name, others.length], ['capture', 0]);
+	assert.deepEqual(addresses.filter((a) => !a.startsWith('/_app/immutable/')), ['/cosmo/capture/']);
+	const html = await page.evaluate(async () => (await (await caches.match('/cosmo/capture/'))!.text()));
+	assert.ok(!html.includes('handout'));
+	await context.close();
 });
 
 test('an open preview stays still while the list refreshes', async () => {

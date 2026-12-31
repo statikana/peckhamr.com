@@ -31,6 +31,12 @@
 	],
 	"shortcuts": [
 		{
+			"name": "Capture",
+			"short_name": "Capture",
+			"url": "/cosmo/capture/",
+			"icons": [{ "src": "/icon-capture-192.png", "sizes": "192x192" }]
+		},
+		{
 			"name": "Class Notes",
 			"short_name": "Notes",
 			"url": "/notes",

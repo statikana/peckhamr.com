@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	/** How to make a Shortcut for an iPhone's share sheet, once. */
-	let { name, address, steps, children }: { name: string; address: string; /** What it does; gets the address with a button to copy it. */ steps: Snippet<[Snippet]>; /** What it's for then. */ children: Snippet } = $props();
+	/** How to make a Shortcut on an iPhone, once. For its share sheet, if nothing else is said. */
+	let { name, address, title = 'Put it in an iPhone’s share sheet', shared = true, steps, children }: { name: string; address: string; title?: string; shared?: boolean; /** What it does; gets the address with a button to copy it. */ steps: Snippet<[Snippet]>; /** What it's for then. */ children: Snippet } = $props();
 	let copied = $state(false);
 	async function copy() {
 		await navigator.clipboard.writeText(address).then(() => (copied = true), () => {});
@@ -12,9 +12,9 @@
 {#snippet row()}<span class="addr"><code>{address}</code><button type="button" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button></span>{/snippet}
 
 <details>
-	<summary>Put it in an iPhone's share sheet</summary>
+	<summary>{title}</summary>
 	<ol>
-		<li>In the <b>Shortcuts</b> app: <b>+</b>, and call it <b>{name}</b>. In its details <b>(i)</b>, turn on <b>Show in Share Sheet</b>.</li>
+		<li>In the <b>Shortcuts</b> app: <b>+</b>, and call it <b>{name}</b>.{#if shared} In its details <b>(i)</b>, turn on <b>Show in Share Sheet</b>.{/if}</li>
 		{@render steps(row)}
 	</ol>
 	<p>{@render children()}</p>

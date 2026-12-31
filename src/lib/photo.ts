@@ -26,9 +26,13 @@ let chooser: HTMLInputElement | undefined;
  * Take one or choose one: a phone offers both. Nothing chosen gives an empty list. Call it from a tap
  * or click itself: after waiting for something else, a browser no longer opens it.
  */
-export function choosePhotos({ many = false } = {}): Promise<File[]> {
+export const choosePhotos = ({ many = false } = {}): Promise<File[]> => choose('image/*', many);
+/** The same for files of any kind. */
+export const chooseFiles = (): Promise<File[]> => choose('', true);
+
+function choose(accept: string, multiple: boolean): Promise<File[]> {
 	// Kept outside, or Safari can throw it away while the camera is open.
-	const input = (chooser = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: many }));
+	const input = (chooser = Object.assign(document.createElement('input'), { type: 'file', accept, multiple }));
 	return new Promise((done) => {
 		input.onchange = () => done([...(input.files ?? [])]);
 		input.oncancel = () => done([]);

@@ -2,11 +2,13 @@
  * The newest things in the Inbox and what became of each: the words of a recording, what was read on a
  * picture, or why there are none yet. Capture (/cosmo/capture/) shows it below its buttons.
  */
+import { unnamed } from '../../cosmo/capture/names.ts';
 import { readHold } from '../runner/gpu.ts';
 import { retryJob, runnerOnline } from '../runner/queue.ts';
 import { fileStamp, isPicture, pageTexts } from '../search/pages.ts';
 import { mediaTypeOf } from '../studio/api.ts';
 import { IN_INBOX, askAgain, inboxId, lastJobs, wordless, type Job, type Rig } from './recordings.ts';
+import { tellingWords } from './words.ts';
 
 const NEWEST = 10;
 /** So much of the words comes with the list. */
@@ -66,12 +68,14 @@ export async function newest(dbs: Dbs, ownerId: string, now: number, able: boole
 			const kind = media === 'audio' || media === 'video' ? 'recording' : isPicture(f) ? 'picture' : 'file';
 			const item: Captured = { ...f, kind, state: '', words: '', more: false, pct: 0, error: '', again: false };
 			const have = kind === 'picture' ? (await pageTexts(dbs.index, f.id, fileStamp(f))).get(1) : kind === 'recording' && source ? (text ?? '') : undefined;
+			// Its words come a moment before its name does.
+			if (have !== undefined && unnamed(f.name) && tellingWords(have)) return { ...item, state: 'working', ...start(have) };
 			if (have !== undefined) return { ...item, state: have.trim() ? 'done' : 'empty', ...start(have) };
 			if (!able || kind === 'file') return item;
 			if (kind === 'recording') {
 				const n = next.get(f.id);
 				if (!n) return item; // empty, or not in the folder yet
-				return { ...item, ...about(n.job), state: n.next === 'take' ? 'waiting' : n.next, again: n.tries === 1 && n.job?.error !== 'Cancelled' };
+				return { ...item, ...about(n.job), state: n.next === 'take' ? 'waiting' : n.job?.status === 'converted' ? 'working' : n.next, again: n.tries === 1 && n.job?.error !== 'Cancelled' };
 			}
 			const job = jobs.get(f.id);
 			if (job?.op !== 'read_pages' || job.stamp !== fileStamp(f)) return { ...item, state: 'waiting' };

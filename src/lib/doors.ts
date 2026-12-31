@@ -7,4 +7,4 @@ export const onTailnet = () => typeof window !== 'undefined' && location.hostnam
 export const publicOrigin = () => (typeof window === 'undefined' ? '' : onTailnet() ? PUBLIC_ORIGIN : location.origin);
 
 /** A page that has to be loaded as a whole, because this device opens it at the other address. */
-export const opensElsewhere = (path: string) => !onTailnet() && /^\/(cosmo(?!\/k\/)|status)(\/|$)/.test(path) && /(?:^|;\s*)cosmo_door=tailnet/.test(document.cookie);
+export const opensElsewhere = (path: string) => !onTailnet() && /^\/(cosmo(?!\/(k|capture)\/)|status)(\/|$)/.test(path) && /(?:^|;\s*)cosmo_door=tailnet/.test(document.cookie);

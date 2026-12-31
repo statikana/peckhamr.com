@@ -5,6 +5,8 @@ import { resolveAuth } from './auth.ts';
 export async function ownerPage<T extends object>(request: Request, setHeaders: (h: Record<string, string>) => void, path: string, load: () => Promise<T>): Promise<{ authorized: false } | ({ authorized: true } & T)> {
 	setHeaders({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' });
 	const auth = await resolveAuth(request).catch(() => null);
+	// A sign-in that failed or was called off comes back here. Sent there again, it would go round in circles.
+	if (!auth && new URL(request.url).searchParams.has('auth_error')) return { authorized: false };
 	if (!auth) redirect(302, `/api/auth?action=login&provider=google&select=1&next=${encodeURIComponent(path)}`);
 	if (!auth.isOwner) return { authorized: false };
 	return { authorized: true, ...(await load()) };
