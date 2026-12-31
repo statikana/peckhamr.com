@@ -4,6 +4,7 @@
 	import type { NoteLinks } from './markdown';
 	import { loadKatex } from '../bloom/katex';
 	import { scrollToward } from './scroll';
+	import ViewModes from './ViewModes.svelte';
 
 	/**
 	 * A Markdown file, rendered (default) or as source. Used by the drive preview, share links and,
@@ -113,10 +114,7 @@
 </script>
 
 <div class="md-view">
-	{#if !notes}<div class="md-modes" role="group" aria-label="View">
-		<button type="button" class:active={mode === 'preview'} aria-pressed={mode === 'preview'} onclick={() => (mode = 'preview')}>Preview</button>
-		<button type="button" class:active={mode === 'source'} aria-pressed={mode === 'source'} onclick={() => (mode = 'source')}>Source</button>
-	</div>{/if}
+	{#if !notes}<ViewModes bind:mode options={['preview', 'source']} />{/if}
 	{#if mode === 'source' || failed}
 		<pre class="md-source">{source}</pre>
 	{:else if html}
@@ -129,9 +127,6 @@
 
 <style>
 	.md-view { width: 100%; min-width: 0; }
-	.md-modes { display: flex; width: fit-content; gap: 0.15rem; padding: 0.2rem; margin: 0 0 0.9rem auto; border-radius: 999px; background: var(--mp-bg-subtle); }
-	.md-modes button { border: 0; background: none; cursor: pointer; font: 600 0.76rem var(--ui-font); color: var(--mp-text-muted); padding: 0.35rem 0.8rem; border-radius: 999px; }
-	.md-modes button.active { background: var(--mp-bg-elevated); color: var(--mp-text); }
 	.md-wait { color: var(--mp-text-muted); font-size: 0.85rem; text-align: center; }
 	.md-source { width: 100%; box-sizing: border-box; margin: 0; padding: 0.9rem; background: var(--mp-bg); border: 1px solid var(--mp-border); border-radius: var(--r-sm); font-family: var(--mono-font); font-size: 0.8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import MarkdownView from '../MarkdownView.svelte';
+	import TextView from '../TextView.svelte';
 	import { extOf, kindOf } from './fileTypes';
 	import { bytes } from './paths';
 
-	/** What's inside a file: a picture, a player, a PDF, text, Markdown, or its first bytes. In the preview pane and, with `full`, on a page of its own. */
+	/** What's inside a file: a picture, a player, a PDF, text (TextView.svelte), or its first bytes. In the preview pane and, with `full`, on a page of its own. */
 	let {
 		name,
 		src,
@@ -94,7 +94,7 @@
 	<p class="note">This file is empty.</p>
 {:else if text !== null}
 	{#if size > limit}<p class="cut">The first {bytes(limit)} of {bytes(size)}.</p>{/if}
-	{#if kind === 'markdown'}<MarkdownView source={text} />{:else}<pre class:full>{text}</pre>{/if}
+	<TextView {name} {text} cut={size > limit} {full} />
 {:else if hex}
 	<p class="cut">Not a text file. Its first 512 bytes:</p>
 	<pre class="hex">{hex}</pre>
@@ -106,8 +106,7 @@
 	img, video { max-width: 100%; max-height: 100%; border-radius: var(--r-sm); }
 	audio { width: 100%; }
 	iframe { width: 100%; height: 100%; min-height: 18rem; border: 0; border-radius: var(--r-sm); background: #fff; }
-	pre { margin: 0; font: 0.76rem/1.55 var(--mono-font); color: var(--mp-text-body); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
-	pre.hex { white-space: pre; overflow-x: auto; font-size: 0.68rem; }
+	.hex { margin: 0; font: 0.68rem/1.55 var(--mono-font); color: var(--mp-text-body); white-space: pre; overflow-x: auto; }
 	.note { margin: 1.5rem auto; max-width: 22rem; text-align: center; font: 0.86rem/1.5 var(--ui-font); color: var(--mp-text-muted); }
 	.cut { margin: 0 0 0.7rem; font: 0.76rem var(--ui-font); color: var(--mp-text-muted); }
 
@@ -116,5 +115,4 @@
 	img.full.actual { max-width: none; max-height: none; cursor: zoom-out; }
 	audio.full { width: min(40rem, calc(100vw - 2rem)); }
 	iframe.full { width: 100vw; height: 100dvh; min-height: 0; border-radius: 0; }
-	pre.full { font-size: 0.85rem; }
 </style>

@@ -47,6 +47,21 @@ export function kindOf(name: string): FileKind {
 	return 'other';
 }
 
+/** Extensions (or whole names) by the grammar that colors them, one of those in highlight.ts. */
+export const CODE: Record<string, string> = {
+	bash: 'sh bash fish zsh env', c: 'c h', cmake: 'cmake', cpp: 'cc cpp hpp', csharp: 'cs', css: 'css', diff: 'diff patch', dockerfile: 'dockerfile',
+	dos: 'bat cmd', glsl: 'glsl hlsl shader', go: 'go', gradle: 'gradle', ini: 'ini toml cfg conf inf reg desktop service editorconfig properties',
+	java: 'java', javascript: 'js mjs cjs jsx', json: 'json jsonc json5 mcmeta', julia: 'jl', kotlin: 'kt', latex: 'tex', lua: 'lua', makefile: 'makefile mk',
+	nix: 'nix', perl: 'pl', php: 'php', powershell: 'ps1', python: 'py', r: 'r', ruby: 'rb', rust: 'rs', scss: 'scss', sql: 'sql', swift: 'swift',
+	typescript: 'ts tsx', xml: 'xml html htm svelte vue', yaml: 'yaml yml'
+};
+const LANGUAGE = new Map(Object.entries(CODE).flatMap(([language, exts]) => exts.split(' ').map((e) => [e, language] as const)));
+
+/** The language to color a text file as, or null for plain text. */
+export function languageOf(name: string): string | null {
+	return LANGUAGE.get(extOf(name)) ?? LANGUAGE.get(name.toLowerCase()) ?? null;
+}
+
 /**
  * The Content-Type to serve a file from disk with, on the site's own origin. Anything a browser
  * would run as a page or script goes out as plain text.

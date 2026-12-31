@@ -22,6 +22,9 @@ const FILES: Record<string, string | Buffer> = {
 	'cosmo/Blog/secret.png': PNG,
 	'cosmo/Class/plan.md': '# The plan\n\n- [ ] Water the *plants*\n\nWave speed is $c = 3$.\n',
 	'cosmo/Class/table.csv': 'a,b\n1,2\n',
+	'cosmo/Data/scores.csv': 'name,score\nAda,9\n"Peck, R",120\nBo,30\n',
+	'cosmo/Data/settings.json': '{"id": 12345678901234567890, "deep": {"er": {"est": "found it"}}}',
+	'cosmo/Data/hello.py': 'def hello():\n    return "<b>hi</b>"  # greet\n',
 	'vault/classes/stats/mine.md': '# My own note\n\nBayes is mine.',
 	'vault/classes/stats/out.md': '---\npublished: 2026-01-02\n---\n# A public note\n\nBayes for all. ![[seen.png]]',
 	'vault/classes/stats/seen.png': PNG

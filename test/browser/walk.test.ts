@@ -110,6 +110,32 @@ test('an open preview stays still while the list refreshes', async () => {
 	assert.equal(downloads, had, 'the file was not fetched again');
 });
 
+test('a table sorts, JSON folds and code has colors, also through a link', async () => {
+	const id = async (name: string) => (await site.api(`/cosmo/api?action=list&q=${name}`)).files.find((f: { name: string }) => f.name === name).id;
+	const show = async (name: string) => site.open(`/cosmo/#file=${await id(name)}`, { owner: true, phone: true });
+
+	const table = await show('scores.csv');
+	const names = () => table.locator('td:first-child:not(:only-child)').allTextContents();
+	await table.locator('th button').nth(1).click();
+	assert.deepEqual(await names(), ['Ada', 'Bo', 'Peck, R']);
+	await table.locator('th button').nth(1).click();
+	assert.deepEqual(await names(), ['Peck, R', 'Bo', 'Ada']);
+	await table.getByRole('button', { name: 'Source' }).click();
+	await sees(table, 'name,score');
+
+	const json = await show('settings.json');
+	await sees(json, '12345678901234567890');
+	assert.equal(await json.getByText('found it').count(), 0);
+	await json.getByRole('button', { name: /^.?deep/ }).click();
+	await json.getByRole('button', { name: /^.?er/ }).click();
+	await sees(json, 'found it');
+
+	const link = await site.api('/cosmo/api', { action: 'create_key', target_type: 'file', target_id: await id('hello.py'), view: 'all' });
+	const code = await site.open(`/cosmo/k/${link.token}/`, { phone: true });
+	await code.locator('.hljs-keyword').first().waitFor();
+	assert.equal(await code.locator('pre').textContent(), 'def hello():\n    return "<b>hi</b>"  # greet\n');
+});
+
 test('links: a stranger reads one, and sends a file through another', async () => {
 	const { folders } = await site.api('/cosmo/api?action=list');
 	const id = folders.find((f: { name: string }) => f.name === 'Class').id;

@@ -1,8 +1,9 @@
 <script lang="ts">
 	import SiteBar from '../../../../lib/bloom/SiteBar.svelte';
-	import MarkdownView from '../../../../lib/cosmo/MarkdownView.svelte';
+	import TextView from '../../../../lib/cosmo/TextView.svelte';
 	import { isMarkdown } from '../../../../lib/cosmo/fileKinds';
 	import { fullViewHref } from '../../../../lib/cosmo/fullView';
+	import { kindOf } from '../../../../lib/cosmo/rig/fileTypes';
 	import { onMount } from 'svelte';
 	import { isCancelled, putPart, sendParts } from '../../../../lib/cosmo/sendParts';
 	import { page } from '$app/state';
@@ -110,11 +111,7 @@
 	}
 
 	function isTextLike(mime: string, name: string): boolean {
-		return (
-			mime.startsWith('text/') ||
-			mime === 'application/json' ||
-			/\.(md|txt|json|py|ts|js|nix|sh|ya?ml|toml|tex|csv|css|html|svelte|rs|c|cpp|h)$/i.test(name)
-		);
+		return mime.startsWith('text/') || mime === 'application/json' || ['text', 'markdown'].includes(kindOf(name));
 	}
 
 	async function api(body: Record<string, unknown>) {
@@ -397,10 +394,8 @@
 								<audio src={fileUrl(single.id)} controls></audio>
 							{:else if single.mime_type === 'application/pdf'}
 								<iframe src={fileUrl(single.id)} title={single.name}></iframe>
-							{:else if textPreview && isMarkdown(single.mime_type, single.name)}
-								<MarkdownView source={textPreview} />
 							{:else if textPreview}
-								<pre>{textPreview}</pre>
+								<div class="text"><TextView name={single.name} text={textPreview} markdown={isMarkdown(single.mime_type, single.name)} /></div>
 							{:else}
 								<div class="no-prev">No preview for this file type. Use Download.</div>
 							{/if}
@@ -693,18 +688,9 @@
 		border-radius: var(--r-sm);
 		background: #fff;
 	}
-	.preview pre {
+	.preview .text {
 		width: 100%;
-		max-height: 60vh;
-		overflow: auto;
-		margin: 0;
-		padding: 1rem;
-		background: var(--mp-bg);
-		border: 1px solid var(--mp-border);
-		border-radius: var(--r-sm);
-		font: 0.82rem/1.5 var(--mono-font);
-		white-space: pre-wrap;
-		word-break: break-word;
+		min-width: 0;
 	}
 	.no-prev {
 		padding: 2rem;
