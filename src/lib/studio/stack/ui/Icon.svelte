@@ -20,6 +20,8 @@
 		left: 'M14.5 5.5 8 12l6.5 6.5',
 		right: 'M9.5 5.5 16 12l-6.5 6.5',
 		stack: 'M12 3.5 3.5 8l8.5 4.5L20.5 8zM4 12.2l8 4.3 8-4.3M4 16.2l8 4.3 8-4.3',
+		front: 'M8 8h12v12H8zM5 16H4V4h12v1',
+		bin: 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 13h9.4l.8-13M10.2 11v5M13.8 11v5',
 		check: 'M5 12.5 10 17.5 19.5 7'
 	} as const;
 	export type IconName = keyof typeof PATHS;

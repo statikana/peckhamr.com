@@ -23,7 +23,7 @@
 	let { work, onother }: { work: Work; onother: () => void } = $props();
 	const { editor, engine, stage } = $derived(work);
 	/** The ones used most. */
-	const USUAL = ['crop', 'resize', 'rotate', 'convert'].map((id) => byId.get(id)!);
+	const USUAL = ['crop', 'markup', 'resize', 'rotate', 'convert'].map((id) => byId.get(id)!);
 	/** Asking what to add, and in front of which step. */
 	let adding = $state<number | null>(null);
 	let stacks = $state(false);

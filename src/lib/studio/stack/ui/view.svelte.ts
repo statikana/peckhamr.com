@@ -75,6 +75,17 @@ export class View {
 	#settle() {
 		this.#middle = { x: this.#held(this.#middle.x, this.wide, this.stageW), y: this.#held(this.#middle.y, this.high, this.stageH) };
 	}
+	/** This place in the middle, and at least this close. Gives the way back to how it was. */
+	show(at: Place, scale: number): () => void {
+		const [zoom, middle] = [this.zoom, this.#middle];
+		this.zoom = Math.max(this.zoom, scale / this.fit);
+		this.#middle = at;
+		this.#settle();
+		return () => {
+			this.zoom = zoom;
+			this.#middle = middle;
+		};
+	}
 	all() {
 		this.zoom = 1;
 		this.#middle = { x: 0.5, y: 0.5 };
@@ -118,7 +129,7 @@ export function fingers(view: View, tool: () => Tool | null, still: { tap?(x: nu
 		};
 		const on = {
 			pointerdown(e: PointerEvent) {
-				if (e.button > 1 || (e.target as HTMLElement).closest('button, input, a, select')) return;
+				if (e.button > 1 || (e.target as HTMLElement).closest('button, input, textarea, a, select')) return;
 				const at = place(e);
 				down.set(e.pointerId, at);
 				node.setPointerCapture(e.pointerId);

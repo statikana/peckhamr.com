@@ -1,5 +1,5 @@
 /** The stage as the cards and the tools see it: what's on it, and who has the finger. */
-import type { Engine } from '../engine/engine.svelte.ts';
+import type { Engine, Shown } from '../engine/engine.svelte.ts';
 import { hexOf } from '../pixels/pixels.ts';
 import { View, type Place, type Tool } from './view.svelte.ts';
 
@@ -13,10 +13,23 @@ export interface Picking {
 	what: string;
 }
 
+/** The picture as the stage draws it, for a tool that draws into the same canvas. All in pixels of the screen. */
+export interface Under {
+	shown: Shown;
+	/** Where the picture is: x, y, width, height. */
+	box: readonly [number, number, number, number];
+	draw(to: CanvasRenderingContext2D): void;
+	/** What shows where nothing is. */
+	squares: CanvasPattern;
+}
+export type Paint = (ctx: CanvasRenderingContext2D, under: Under) => void;
+
 export class Stage {
 	view = new View();
 	/** For one finger or the mouse. Set by a part in ui/parts.ts, with `use`. */
 	tool = $state.raw<Tool | null>(null);
+	/** Draws the picture together with what's being drawn on it. It's another function whenever it would draw something else. */
+	paint = $state.raw<Paint | null>(null);
 	picking = $state.raw<Picking | null>(null);
 	/** The file as it came shows instead. */
 	holding = $state(false);

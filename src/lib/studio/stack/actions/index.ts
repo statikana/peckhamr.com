@@ -7,6 +7,7 @@ import { crop } from './crop.ts';
 import { denoise, grain, pixelate, scan, sharpen, vignette } from './detail.ts';
 import { flip } from './flip.ts';
 import { brightness, contrast, duotone, fewer, gamma, gray, hue, invert, levels, saturation, sepia, shadows, threshold, warmth } from './light.ts';
+import { markup } from './markup.ts';
 import { read } from './read.ts';
 import { replace } from './replace.ts';
 import { resize } from './resize.ts';
@@ -45,6 +46,7 @@ export const PICTURE_ACTIONS: PictureAction[] = [
 	vignette,
 	grain,
 	scan,
+	markup,
 	read,
 	strip,
 	convert

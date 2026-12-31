@@ -22,6 +22,7 @@
 	$effect(() => {
 		const ctx = canvas?.getContext('2d');
 		const { shown } = stage.engine;
+		const paint = stage.holding || stage.picking ? null : stage.paint;
 		const { left, top, wide, high, dense, stageW, stageH } = view;
 		if (!ctx || !stageW) return;
 		const frame = requestAnimationFrame(() => {
@@ -29,14 +30,19 @@
 			// Setting a canvas's size empties it, also when it's the same.
 			if (ctx.canvas.width !== w || ctx.canvas.height !== h) Object.assign(ctx.canvas, { width: w, height: h });
 			else ctx.clearRect(0, 0, w, h);
-			if (!shown) return;
+			if (!shown?.picture.width) return;
 			const box = [Math.round(left * dense), Math.round(top * dense), Math.max(1, Math.round(wide * dense)), Math.max(1, Math.round(high * dense))] as const;
-			ctx.fillStyle = squares(ctx, dense);
-			ctx.fillRect(...box);
-			// Close up, one sees the pixels.
-			ctx.imageSmoothingEnabled = box[2] < shown.picture.width * 3 || shown.picture.width < shown.w;
-			ctx.imageSmoothingQuality = 'high';
-			ctx.drawImage(shown.picture, ...box);
+			const pattern = squares(ctx, dense);
+			const draw = (to: CanvasRenderingContext2D) => {
+				to.fillStyle = pattern;
+				to.fillRect(...box);
+				// Close up, one sees the pixels.
+				to.imageSmoothingEnabled = box[2] < shown.picture.width * 3 || shown.picture.width < shown.w;
+				to.imageSmoothingQuality = 'high';
+				to.drawImage(shown.picture, ...box);
+			};
+			if (paint) paint(ctx, { shown, box, draw, squares: pattern });
+			else draw(ctx);
 		});
 		return () => cancelAnimationFrame(frame);
 	});

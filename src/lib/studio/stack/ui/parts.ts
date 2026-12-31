@@ -12,6 +12,8 @@ import ConvertControls from './ConvertControls.svelte';
 import Level from './Level.svelte';
 import ReadControls from './ReadControls.svelte';
 import RotateControls from './RotateControls.svelte';
+import MarkControls from './MarkControls.svelte';
+import Marks from './Marks.svelte';
 import type { Stage } from './stage.svelte.ts';
 import type { Work } from '../work.svelte.ts';
 
@@ -43,6 +45,7 @@ export const PARTS: Record<string, Parts> = {
 	crop: { over: CropFrame, controls: CropControls, shows: () => 'before' },
 	straighten: { over: Corners, hint: 'Drag the four corners to where the page’s are.', shows: () => 'before' },
 	convert: { controls: ConvertControls },
+	markup: { over: Marks, controls: MarkControls, shows: () => 'before' },
 	read: { controls: ReadControls },
 	rotate: { over: Level, controls: RotateControls }
 };

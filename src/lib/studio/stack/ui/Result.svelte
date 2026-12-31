@@ -1,12 +1,10 @@
 <script lang="ts">
 	/** The last card: the finished file. It stays at the bottom of the screen, so Save is always at hand. */
 	import { FORMATS } from '../formats.ts';
-	import type { Made } from '../engine/talk.ts';
 	import type { Work } from '../work.svelte.ts';
 	import Icon from './Icon.svelte';
 	import { byId } from '../actions/index.ts';
-	import { toCosmo } from '../cosmo.ts';
-	import { download } from '../save.ts';
+	import { Output, shares } from './output.svelte.ts';
 	import Thumb from './Thumb.svelte';
 	import Together from './Together.svelte';
 	import { bytes, change, pixels, stem } from './words.ts';
@@ -21,68 +19,7 @@
 	/** The last one that was made stays, dimmed, while the next is on its way. */
 	const made = $derived(engine.made);
 	const ready = $derived(!!made && made.key === work.keys.at(-1));
-	/** A name typed here. Without one it's called like the file. */
-	let named = $state('');
-	let waiting = $state('');
-	let said = $state('');
-
-	const ending = (m: Made) => (m.same ? (/\.[^./]+$/.exec(work.source!.name)?.[0].slice(1) ?? m.save.to) : m.save.to);
-	const nameOf = (m: Made) => `${named.trim() || stem(work.source!.name)}.${ending(m)}`;
-
-	/** Once the file is there. It may take a moment, with a way to stop. */
-	async function when(what: string, then: (m: Made) => unknown) {
-		if (waiting) return;
-		waiting = what;
-		said = '';
-		try {
-			await then(await engine.file());
-		} catch (err) {
-			// Stopped, or put away again by the person.
-			if (!['changed', 'stopped', 'AbortError'].includes((err as Error).message) && (err as Error).name !== 'AbortError') said = (err as Error).message;
-		} finally {
-			waiting = '';
-		}
-	}
-	const save = () =>
-		when('save', (m) => {
-			download(m.blob, nameOf(m));
-		});
-	/** Where it went, and which result that was: another one can be saved again. */
-	let sent = $state<{ key: string; folder: string } | null>(null);
-	const cosmo = () =>
-		when('cosmo', async (m) => {
-			if (sent?.key === m.key) return;
-			const steps = editor.steps.filter((s) => s.on).map((s) => byId.get(s.do)!.says(s.values));
-			sent = { key: m.key, folder: (await toCosmo(m.blob, nameOf(m), work.cosmo?.folder ?? '', [work.source!.name, ...steps].join(' · '))).folder };
-		});
-	const share = () => when('share', (m) => navigator.share({ files: [new File([m.blob], nameOf(m), { type: m.blob.type })] }));
-	/** Whether this device has a sheet to share files with. */
-	const shares = typeof navigator !== 'undefined' && !!navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) && matchMedia('(pointer: coarse)').matches;
-
-	/** Only PNG can go on the clipboard. */
-	async function png(m: Made): Promise<Blob> {
-		if (m.blob.type === 'image/png') return m.blob;
-		const image = await createImageBitmap(m.blob);
-		const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
-		canvas.getContext('2d')!.drawImage(image, 0, 0);
-		image.close();
-		const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'));
-		if (!blob) throw new Error('This picture is too big to copy');
-		return blob;
-	}
-	async function copy() {
-		said = '';
-		waiting = 'copy';
-		try {
-			// Safari wants to be asked at the click itself, with a promise of what's coming.
-			await navigator.clipboard.write([new ClipboardItem({ 'image/png': engine.file().then(png) })]);
-			said = 'Copied';
-		} catch {
-			said = 'This browser wouldn’t copy it';
-		} finally {
-			waiting = '';
-		}
-	}
+	const out = $derived(new Output(work));
 	const smaller = $derived(made && !made.same && work.source?.file ? change(work.source.file.size, made.blob.size) : '');
 </script>
 
@@ -100,11 +37,11 @@
 			</span>
 		</button>
 		<!-- What came from Cosmo mostly goes back there. There isn't room for both. -->
-		{#if back}<button type="button" class="s-icon" aria-label="To Cosmo" title="To Cosmo" disabled={!engine.info || !!waiting} onclick={cosmo}><Icon name="cosmo" /></button>
-		{:else if shares}<button type="button" class="s-icon" aria-label="Share" disabled={!engine.info || !!waiting} onclick={share}><Icon name="share" /></button>{/if}
-		<button type="button" class="b-btn solid save" disabled={!engine.info || !!waiting} onclick={save}><Icon name="save" size={18} />Save</button>
+		{#if back}<button type="button" class="s-icon" aria-label="To Cosmo" title="To Cosmo" disabled={!engine.info || !!out.waiting} onclick={out.cosmo}><Icon name="cosmo" /></button>
+		{:else if shares}<button type="button" class="s-icon" aria-label="Share" disabled={!engine.info || !!out.waiting} onclick={out.share}><Icon name="share" /></button>{/if}
+		<button type="button" class="b-btn solid save" disabled={!engine.info || !!out.waiting} onclick={out.save}><Icon name="save" size={18} />Save</button>
 	</div>
-	{#if waiting && engine.making}
+	{#if out.waiting && engine.making}
 		<div class="making">
 			<progress max="1" value={engine.making.done} aria-label="Progress"></progress>
 			<span class="s-note">{engine.making.what}</span>
@@ -116,19 +53,19 @@
 	{:else if ready && made?.same && engine.info?.hidden.includes('the place')}
 		<div class="s-row said"><span class="s-note">The file says where it was taken.</span><button type="button" class="s-chip" onclick={() => (editor.add(byId.get('strip')!), (editor.open = 'result'))}>Take that out</button></div>
 	{/if}
-	{#if sent && sent.key === made?.key}<p class="s-note said" role="status">It’s in Cosmo. <a href="/cosmo/#folder={encodeURIComponent(sent.folder)}">Show</a></p>{/if}
-	{#if said}<p class="s-note said" role="status">{said}</p>{/if}
+	{#if out.sent && out.sent.key === made?.key}<p class="s-note said" role="status">It’s in Cosmo. <a href="/cosmo/#folder={encodeURIComponent(out.sent.folder)}">Show</a></p>{/if}
+	{#if out.said}<p class="s-note said" role="status">{out.said}</p>{/if}
 	{#if open && made}
 		<div class="body">
 			{#if made.note && ready}<p class="s-note">{made.note}.</p>{/if}
 			<label class="name">
 				<span class="s-label">Name</span>
-				<input type="text" autocomplete="off" placeholder={stem(work.source?.name ?? '')} bind:value={named} /><span class="s-label">.{ending(made)}</span>
+				<input type="text" autocomplete="off" placeholder={stem(work.source?.name ?? '')} bind:value={out.named} /><span class="s-label">.{out.ending(made)}</span>
 			</label>
 			<div class="s-row">
-				<button type="button" class="s-chip" disabled={!!waiting || made.save.to === 'pdf'} onclick={copy}><Icon name="copy" size={17} />Copy</button>
-				{#if back && shares}<button type="button" class="s-chip" disabled={!!waiting} onclick={share}><Icon name="share" size={17} />Share</button>{/if}
-				{#if work.owner && !back}<button type="button" class="s-chip" disabled={!!waiting} onclick={cosmo}><Icon name="cosmo" size={17} />To Cosmo</button>{/if}
+				<button type="button" class="s-chip" disabled={!!out.waiting || made.save.to === 'pdf'} onclick={out.copy}><Icon name="copy" size={17} />Copy</button>
+				{#if back && shares}<button type="button" class="s-chip" disabled={!!out.waiting} onclick={out.share}><Icon name="share" size={17} />Share</button>{/if}
+				{#if work.owner && !back}<button type="button" class="s-chip" disabled={!!out.waiting} onclick={out.cosmo}><Icon name="cosmo" size={17} />To Cosmo</button>{/if}
 				<span class="s-note exact">{made.blob.size.toLocaleString('en-US')} bytes</span>
 			</div>
 		</div>
