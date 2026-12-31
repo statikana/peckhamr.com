@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CannotDo, cleanValues, scaleOf, startValues, type Picture, type PictureAction, type Values } from '../action.ts';
 import { averaged, blank } from '../pixels/pixels.ts';
+import { resized } from '../pixels/resize.ts';
 import { byId, PICTURE_ACTIONS } from './index.ts';
 
 /** Something like a photo: a sky, a sun, a dark hill, and fine lines. */
@@ -63,11 +64,8 @@ test('the small copy on the stage looks like the finished picture', async () => 
 		const v = values(a, FULL);
 		const [real, look] = [await a.run(copy(FULL), v), await a.run(copy(small), v)];
 		assert.deepEqual([look.fullW, look.fullH], [real.fullW, real.fullH], a.id);
-		const fair = averaged(real, Math.round(real.w / look.w));
-		const [w, h] = [Math.min(fair.w, look.w), Math.min(fair.h, look.h)];
-		let off = 0;
-		for (let y = 0; y < h; y++) for (let x = 0; x < w * 4; x++) off += Math.abs(fair.data[y * fair.w * 4 + x] - look.data[y * look.w * 4 + x]);
-		off /= w * h * 4;
+		const fair = resized(real, look.w, look.h);
+		const off = fair.data.reduce((sum, c, i) => sum + Math.abs(c - look.data[i]), 0) / look.data.length;
 		assert.ok(off < 7, `${a.id}: ${off.toFixed(1)} apart on average`);
 	}
 });

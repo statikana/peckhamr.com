@@ -181,3 +181,66 @@ function edge({ data: src, w: sw, h: sh }: Pixels, out: Uint8ClampedArray, o: nu
 		}
 	}
 }
+
+/** Nine numbers for where a pixel comes from when the picture is seen at a slant: the last three are what it's divided by. */
+export type Slant = [number, number, number, number, number, number, number, number, number];
+export interface Spot {
+	x: number;
+	y: number;
+}
+
+/** What takes the corners of a `w` × `h` picture to these four places (Heckbert): top left, top right, bottom right, bottom left. */
+export function slantTo([a, b, c, d]: Spot[], w: number, h: number): Slant {
+	const [sx, sy] = [a.x - b.x + c.x - d.x, a.y - b.y + c.y - d.y];
+	const [dx1, dx2, dy1, dy2] = [b.x - c.x, d.x - c.x, b.y - c.y, d.y - c.y];
+	const all = dx1 * dy2 - dx2 * dy1;
+	const g = (sx * dy2 - dx2 * sy) / all;
+	const k = (dx1 * sy - sx * dy1) / all;
+	return [(b.x - a.x + g * b.x) / w, (d.x - a.x + k * d.x) / h, a.x, (b.y - a.y + g * b.y) / w, (d.y - a.y + k * d.y) / h, a.y, g / w, k / h, 1];
+}
+
+/** A new picture of `w` × `h`, seen straight on. Its edge goes on as it ends. */
+export function straightened({ data: src, w: sw, h: sh }: Pixels, w: number, h: number, m: Slant): Pixels {
+	const out = blank(w, h);
+	const to = out.data;
+	const ks = new Float64Array(4);
+	const [rows, cols] = [new Int32Array(4), new Int32Array(4)];
+	for (let y = 0, o = 0; y < h; y++) {
+		for (let x = 0; x < w; x++, o += 4) {
+			const under = m[6] * (x + 0.5) + m[7] * (y + 0.5) + m[8];
+			const fx = (m[0] * (x + 0.5) + m[1] * (y + 0.5) + m[2]) / under - 0.5;
+			const fy = (m[3] * (x + 0.5) + m[4] * (y + 0.5) + m[5]) / under - 0.5;
+			const ix = Math.floor(fx);
+			const iy = Math.floor(fy);
+			const kx = Math.round((fx - ix) * PLACES) * 4;
+			const ky = Math.round((fy - iy) * PLACES) * 4;
+			for (let i = 0; i < 4; i++) {
+				cols[i] = Math.max(0, Math.min(sw - 1, ix - 1 + i)) * 4;
+				rows[i] = Math.max(0, Math.min(sh - 1, iy - 1 + i)) * sw * 4;
+				ks[i] = CUBIC[kx + i];
+			}
+			let r = 0;
+			let g = 0;
+			let b = 0;
+			let a = 0;
+			for (let j = 0; j < 4; j++) {
+				const row = rows[j];
+				const k = CUBIC[ky + j];
+				for (let i = 0; i < 4; i++) {
+					const s = row + cols[i];
+					const by = k * ks[i] * src[s + 3];
+					r += by * src[s];
+					g += by * src[s + 1];
+					b += by * src[s + 2];
+					a += by;
+				}
+			}
+			if (a < 0.5) continue;
+			to[o] = r / a;
+			to[o + 1] = g / a;
+			to[o + 2] = b / a;
+			to[o + 3] = a;
+		}
+	}
+	return out;
+}

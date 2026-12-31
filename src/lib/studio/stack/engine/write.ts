@@ -4,6 +4,7 @@ import { buildPdfFromJpegPages } from '../../pdf.ts';
 import { encodeBmp24, encodeTiffRgb, wrapPngAsIco } from '../../rawFormats.ts';
 import { CannotDo } from '../action.ts';
 import { FORMATS, type Format, type SaveAs } from '../formats.ts';
+import { cut } from '../pixels/cut.ts';
 import type { Pixels } from '../pixels/pixels.ts';
 import { resized } from '../pixels/resize.ts';
 import { drawn, encoded, pixelsOf } from './canvas.ts';
@@ -75,13 +76,4 @@ async function under(p: Pixels, save: SaveAs): Promise<Written> {
 	const k = Math.min(0.9, Math.sqrt(save.most / Math.max(found.bytes, save.most * 1.1)) * 0.97);
 	if (Math.min(p.w, p.h) * k < 16) throw new CannotDo('It can’t be made that small');
 	return under(resized(p, Math.round(p.w * k), Math.round(p.h * k)), save);
-}
-
-function cut(p: Pixels, x: number, y: number, w: number, h: number): Pixels {
-	const data = new Uint8ClampedArray(w * h * 4);
-	for (let row = 0; row < h; row++) {
-		const at = ((y + row) * p.w + x) * 4;
-		data.set(p.data.subarray(at, at + w * 4), row * w * 4);
-	}
-	return { data, w, h };
 }
