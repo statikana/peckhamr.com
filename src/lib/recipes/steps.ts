@@ -20,7 +20,7 @@ export interface Step {
 const NOISE = new Set(
 	`large medium small extra jumbo fresh freshly dried ground whole boneless skinless skin bone chopped diced sliced minced grated shredded crushed crumbled cubed melted softened
 	cold warm hot room temperature cooked uncooked frozen canned kosher fine coarse sea table unsalted salted sweet sweetened unsweetened all purpose plain good quality ripe lean organic
-	packed light dark lightly beaten toasted roasted raw peeled pitted optional finely roughly thinly store bought homemade low sodium reduced fat free full cut old fashioned pure additional virgin about`.split(/\s+/)
+	packed light dark lightly beaten toasted roasted raw peeled pitted optional finely roughly thinly store bought homemade low sodium reduced fat free full cut old fashioned pure additional virgin about sharp mild`.split(/\s+/)
 );
 /** "Parmesan cheese" is also just Parmesan, and "chicken thighs" chicken. */
 const HEADS = new Set('cheese thigh breast fillet drumstick leaf clove stalk sprig floret noodle pasta steak meat bean onion pepper mushroom tomato potato chip'.split(' '));

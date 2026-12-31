@@ -22,6 +22,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/magic` | Commander with friends. A service of its own: this site passes requests on and signs players in |
 | `/terminal` | The site as a shell |
 | `/cosmo` | My files: share and upload links, search inside them, shared clipboard, class notes, and Ask, which answers questions from all of it. Also shows the rig's disks. Only for me, and for people with a link |
+| `/cosmo/recipes` | A recipe from any page without the page: ingredients and steps in the units you measure with, for as many as you cook for. Only for me |
 | `/status` | How the rig is doing: health, power, storage, visitors, the GPU's queue, and a map of what runs there. Runs: my own scripts on the rig, and restarting things, over Tailscale. Only for me |
 
 ## Develop
@@ -71,6 +72,7 @@ Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code i
 | Cosmo's folder and its index / its API | `src/lib/server/cosmo/tree.ts` / `src/lib/server/cosmo/api/` |
 | The rig's disks | `src/lib/server/rig/`, `server/files/main.ts` |
 | Notes: reading the vault / new lectures, photos of pages | `src/lib/server/notes/vaultIndex.ts` / `arrivals.ts`, `jobs.ts` |
+| Recipes: getting one / what it's kept as / units | `src/lib/server/recipes/read.ts` / `src/lib/recipes/recipe.ts` / `measure.ts` |
 | Ask and search | `src/lib/server/search/ask.ts` |
 | Jobs for the rig (TeX, media, notes) | `src/lib/server/runner/queue.ts` |
 | My own scripts on the rig (Cosmo's `Runs` folder) | `src/lib/server/runner/runs.ts`, and what runs them: `modules/rig/runs/` in nixos |

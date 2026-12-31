@@ -31,6 +31,7 @@
 
 	/** Only for Ryan: the class notes are private, apart from what's published. */
 	const NOTES: Tool = { id: 'notes', label: 'Notes', hint: 'Class notes to read and search', keywords: 'markdown latex study lectures obsidian vault', href: '/cosmo/#notes', tint: 't5' };
+	const RECIPES: Tool = { id: 'recipes', label: 'Recipes', hint: 'Any page’s recipe without the page, and the ones you keep', keywords: 'cook cooking food kitchen bake ingredients', href: '/cosmo/recipes/', tint: 't1' };
 	const ALL: Tool[] = [
 		{ id: 'cosmo', label: 'Cosmo', hint: 'Files, share links, clipboard', keywords: 'drive cloud folders storage upload sync', href: '/cosmo', tint: 't2' },
 		{ id: 'studio', label: 'Studio', hint: 'Convert, trim, transcribe', keywords: 'media ffmpeg pdf audio video ocr transcribe', href: '/studio', tint: 't1' },
@@ -60,7 +61,7 @@
 	let bodyEl = $state<HTMLElement | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
 
-	const TOOLS = $derived(isOwner ? [ALL[0], NOTES, ...ALL.slice(1)] : ALL);
+	const TOOLS = $derived(isOwner ? [ALL[0], NOTES, RECIPES, ...ALL.slice(1)] : ALL);
 	const extras = $derived(isOwner ? [RESUME, STATUS] : [RESUME]);
 	const isHere = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname === href || page.url.pathname.startsWith(`${href}/`));
 

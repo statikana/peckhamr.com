@@ -57,7 +57,14 @@ async function inPage(page: OutsidePage, tell: Tell, model: typeof byModel): Pro
 	const all = [...tokens(page.text)];
 	const data = structured(all);
 	if (data && isWhole(data)) return { recipe: data, by: 'data' };
-	return inText(pageLines(all), data?.title || titleOf(page.text), tell, model);
+	// A list without steps is better than nothing, and the page says what's missing.
+	const half: Reading | null = data && (data.ingredients.length || data.steps.length) ? { recipe: data, by: 'data' } : null;
+	try {
+		return (await inText(pageLines(all), data?.title || titleOf(page.text), tell, model)) ?? half;
+	} catch (err) {
+		if (half) return half;
+		throw err;
+	}
 }
 
 /** The newest copy the Internet Archive has. */
@@ -90,10 +97,9 @@ async function fromLink(url: string, tell: Tell, { fetchPage = fetchOutside, mod
 	tell('page');
 	try {
 		const page = await fetchPage(url);
-		const words = pageLines(tokens(page.text)).reduce((n, l) => n + l.text.length, 0);
 		const found = await attempt(page);
 		if (found) return sourced(found);
-		looked = words > 1000;
+		looked = pageLines(tokens(page.text)).reduce((n, l) => n + l.text.length, 0) > 1000;
 	} catch (err) {
 		if (!(err instanceof OutsideError)) throw err;
 		if (err.why === 'address' || err.why === 'type') throw new NoRecipe(err.message, err.why === 'type');

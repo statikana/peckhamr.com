@@ -781,6 +781,7 @@
 								{#snippet actions()}
 									<button type="button" class="cv-btn main" onclick={() => download([p.id])}>Download</button>
 									{#if !inTrash}
+										{#if /\.md$/i.test(p.name) && /^Recipes(\/|$)/i.test(pathOf(p.folder_id))}<a class="cv-btn" href="/cosmo/recipes/?id={p.id}">As a recipe</a>{/if}
 										<button type="button" class="cv-btn" onclick={() => share(p.id)}>Share</button>
 										<button type="button" class="cv-btn" onclick={(e) => { const b = e.currentTarget.getBoundingClientRect(); menu = { at: { x: b.left, y: b.top - 260 }, ids: [p.id] }; }}>More</button>
 									{/if}

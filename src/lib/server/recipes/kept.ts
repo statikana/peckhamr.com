@@ -65,6 +65,10 @@ export async function keptRecipes(): Promise<RecipeLink[]> {
 
 /** The one that came from this address. */
 export async function keptFrom(source: string): Promise<string | null> {
+	await look();
+	return idFrom(source);
+}
+async function idFrom(source: string): Promise<string | null> {
 	const key = addressKey(source);
 	return (key && (await all()).find((f) => f.source === key)?.link.id) || null;
 }
@@ -86,7 +90,7 @@ export async function keep(recipe: KeptRecipe, now = Date.now()): Promise<{ id: 
 	await look();
 	return cosmo.change(async () => {
 		const text = formatRecipe(recipe);
-		const had = recipe.source ? await keptFrom(recipe.source) : null;
+		const had = recipe.source ? await idFrom(recipe.source) : null;
 		if (had) return { id: had, there: true };
 		const name = fileNameOf(recipe.title);
 		if (!recipe.source) for (const f of await rows()) if (f.name === name && (await (await files.get(f.r2_key))?.text()) === text) return { id: f.id, there: true };

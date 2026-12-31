@@ -73,6 +73,8 @@ test('no recipe there, or the model away', async () => {
 	const no = answers({ is_recipe: false, title: '', servings: '', ingredient_lines: [], step_lines: [] });
 	assert.deepEqual(await last({ from: link() }, { fetchPage: page(BLOG), model: no }), { error: 'There’s no recipe on that page.', paste: true });
 	assert.match((await last({ from: link() }, { fetchPage: page(BLOG), model: away })).error!, /no recipe data.*isn’t answering/);
+	const half = `<script type="application/ld+json">{"@type":"Recipe","name":"Leek soup","recipeIngredient":["2 leeks"]}</script>${BLOG}`;
+	assert.deepEqual((await last({ from: link() }, { fetchPage: page(half), model: away })).reading?.recipe.ingredients, [{ title: '', lines: ['2 leeks'] }]);
 	assert.equal((await last({ from: 'my soup' }, {})).error, 'That isn’t a link. Paste the address of a page, or a recipe’s text.');
 	assert.equal((await last({ text: `A walk in the park. ${'It rained. '.repeat(20)}` }, { model: no })).error, 'There’s no recipe in that text.');
 });

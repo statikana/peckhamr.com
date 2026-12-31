@@ -63,9 +63,57 @@ test('the public site has nothing private, whatever it is asked and by whom', as
 
 test('what is Ryan’s stays closed to strangers', async () => {
 	for (const path of ['/cosmo/api?action=list', '/cosmo/rig/api?op=list&path=/', '/notes/api?action=uploads', '/studio/api']) assert.equal(await status(path), 401, path);
-	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/map/', '/status/visitors/', '/status/runs/', '/blog/write/']) assert.equal(await status(path), 302, path);
+	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/map/', '/status/visitors/', '/status/runs/', '/blog/write/', '/cosmo/recipes/']) assert.equal(await status(path), 302, path);
 	const page = await site.open('/cosmo/');
 	await sees(page, /sign in/i);
+});
+
+test('a recipe: from pasted text, in grams, for more people, kept, edited, deleted', async () => {
+	const page = await site.open('/cosmo/recipes/', { owner: true, phone: true });
+	await sees(page, 'Nothing kept yet');
+	const text = 'Plain pancakes\nMy aunt made these on Sundays, for the 4 of us.\n2 cups all-purpose flour\n1 1/2 cups milk\n2 eggs\n1/2 tsp salt\nWhisk the flour with the milk, eggs and salt.\nBake thin ones in a hot pan, 2 minutes a side.';
+	site.model = (asked) => {
+		const lines = asked.messages[0].content.split('\n');
+		const at = (words: string) => Number(lines.find((l) => l.includes(`: ${words}`))?.split(':')[0]);
+		return JSON.stringify({ is_recipe: true, title: 'Plain pancakes', servings: '4', ingredient_lines: [at('2 cups'), at('1 1/2'), at('2 eggs'), at('1/2 tsp')], step_lines: [at('Whisk'), at('Bake')] });
+	};
+	await page.getByLabel('A link to a recipe, or its text').fill(text);
+	await page.getByRole('button', { name: 'Get it' }).click();
+	await sees(page, /Found in the text you pasted/);
+	site.model = null;
+	await page.reload();
+	await sees(page, /Found in the text you pasted/);
+
+	await page.getByRole('button', { name: 'Grams' }).click();
+	await page.getByRole('button', { name: '2×' }).click();
+	await page.getByRole('button', { name: '480 g', exact: true }).waitFor();
+	await page.getByRole('checkbox', { name: /flour/ }).check();
+	await page.getByRole('button', { name: 'Keep' }).click();
+	await page.waitForURL(/\?id=/);
+	// Still in grams, for twice as many, with the flour ticked off.
+	await page.getByRole('button', { name: '480 g', exact: true }).waitFor();
+	assert.ok(await page.getByRole('checkbox', { name: /flour/ }).isChecked());
+	assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 1);
+
+	await page.getByRole('button', { name: 'Edit' }).click();
+	const box = page.getByLabel('The recipe as Markdown');
+	await box.fill((await box.inputValue()).replace('2 eggs', '3 eggs'));
+	await page.getByLabel('Name').fill('Sunday pancakes');
+	await page.getByRole('button', { name: 'Save' }).click();
+	await page.getByRole('heading', { name: 'Sunday pancakes' }).waitFor();
+	await page.getByRole('link', { name: 'All recipes' }).click();
+	await page.getByRole('link', { name: 'Sunday pancakes' }).click();
+	await page.getByRole('checkbox', { name: '6 eggs' }).waitFor();
+	await page.getByRole('button', { name: 'Delete' }).click();
+	await page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
+	await sees(page, 'Nothing kept yet');
+	await site.api('/cosmo/api', { action: 'empty_trash' });
+
+	// A page can’t send the rig to itself.
+	await page.goto(`${site.url}/cosmo/recipes/?from=${encodeURIComponent('http://127.0.0.1/')}`);
+	await page.getByRole('alert').waitFor();
+	assert.equal((await fetch(`${site.url}/cosmo/recipes/api`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"read"}' })).status, 403);
+	await page.close();
 });
 
 test('a file in Cosmo: up, open, renamed, trashed', async () => {
