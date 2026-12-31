@@ -28,7 +28,7 @@
 .cv-btn:disabled { opacity: 0.45; cursor: default; }
 .cv-btn.main { background: var(--mp-btn-bg); border-color: var(--mp-btn-bg); color: var(--mp-btn-fg); }
 .cv-btn.danger { color: var(--mp-red); }
-.preview .cv-btn { flex: 1 1 auto; padding: 0.6rem 0.8rem; font-size: 0.82rem; }
+.preview .cv-btn { flex: 1 1 auto; padding: 0.6rem 0.4rem; font-size: 0.82rem; }
 
 .cv-job { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0.9rem 0.55rem; padding: 0.45rem 0.8rem; border-radius: var(--r-sm); background: var(--mp-bg-subtle); font-size: 0.8rem; }
 .cv-job.up { flex-wrap: wrap; row-gap: 0.35rem; }

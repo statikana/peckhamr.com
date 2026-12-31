@@ -2,7 +2,7 @@
  * Runs a stack, and keeps what the steps gave: after a change, only what comes after it is done again.
  * No DOM in here. How a file is written and read back is given to it.
  */
-import { CannotDo, type Picture, type PictureAction } from '../action.ts';
+import { CannotDo, isQuiet, type Picture, type PictureAction } from '../action.ts';
 import { FORMATS, type SaveAs } from '../formats.ts';
 import { within } from '../pixels/within.ts';
 import type { Step } from '../stack.ts';
@@ -87,12 +87,13 @@ export class Chain {
 		const step = order.steps[at];
 		const action = this.#actions.get(step.do)!;
 		let was = await this.after(order, at - 1);
+		const quiet = isQuiet(action, step.values);
 		await order.before?.(at);
-		if (was.due && !(action.quiet && !action.saves)) was = await this.settled(was);
+		if (was.due && !(quiet && !action.saves)) was = await this.settled(was);
 		const kept = [...this.#kept.values()].some((s) => s.picture === was.picture);
 		const needed = kept || !!step.area;
 		try {
-			const given = action.quiet && !action.saves ? was.picture : await action.run(needed ? { ...was.picture, data: was.picture.data.slice() } : was.picture, step.values);
+			const given = quiet && !action.saves ? was.picture : await action.run(needed ? { ...was.picture, data: was.picture.data.slice() } : was.picture, step.values);
 			if (step.area && action.area) within(was.picture, given, step.area);
 			const save = action.saves?.(step.values) ?? was.save;
 			const { note = '', ...picture } = given;
@@ -100,8 +101,8 @@ export class Chain {
 				picture,
 				save,
 				due: action.saves ? FORMATS[save!.to].lossy : was.due,
-				file: action.quiet && !action.saves ? was.file : null,
-				changed: was.changed || !action.quiet,
+				file: quiet && !action.saves ? was.file : null,
+				changed: was.changed || !quiet,
 				problem: '',
 				note,
 				rough: was.rough

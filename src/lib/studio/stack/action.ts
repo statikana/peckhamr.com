@@ -117,6 +117,9 @@ export const scaleOf = (p: Picture) => Math.max(p.w / p.fullW, p.h / p.fullH);
 /** Why a step can't do its work, in words for its card. The rest of the stack goes on without it. */
 export class CannotDo extends Error {}
 
+/** With these values it leaves the pixels alone. */
+export const isQuiet = (a: PictureAction | undefined, v: unknown) => !!a && (!!a.quiet || !!a.empty?.(v));
+
 export interface PictureAction<V = any> extends Action<V> {
 	/** It can be limited to a part of the picture. Only for what leaves the size alone. */
 	area?: true;
@@ -126,8 +129,8 @@ export interface PictureAction<V = any> extends Action<V> {
 	file?(bytes: Uint8Array): Uint8Array<ArrayBuffer> | null;
 	/** How the file is saved from here on. What comes after gets the picture as that file has it. */
 	saves?(v: V): SaveAs;
-	/** It does nothing until the person did something: drew, or picked. */
-	empty?: true;
+	/** Nothing is drawn or picked yet, so it does nothing. */
+	empty?(v: V): boolean;
 	/** It comes out a little different in every size, like grain. */
 	random?: true;
 	/** The size that comes out, in real pixels. Left out: the same. */
