@@ -5,7 +5,7 @@ By hand in production (it's down, deploys, restoring, secrets): `docs/operations
 @README.md
 
 ## "commit" means commit + push + live
-`git pull` first: the newest work may come from the rig, or from the laptop. Every push to `master` goes live by itself once CI passes, so unfinished work belongs on a branch. When a change is done and checked, do all of it without being asked: commit, `git push`, then `npm run deploy` to watch it go live, without asking in between. Exception: ask first if the change has a migration that drops or rewrites data, or touches what `server/files/main.ts` is built from. The rig holds such versions; use `DEPLOY_APPROVE=1` only after Ryan said yes to that change.
+`git pull` first: the newest work may come from the rig, or from the laptop. Every push to `master` goes live by itself once CI passes, so unfinished work belongs on a branch. When a change is done and checked, do all of it without being asked: commit, `git push`, then `npm run deploy` to watch it go live, without asking in between. The rig holds a version with a migration that drops or rewrites data, or that touches what `server/files/main.ts` is built from. Ryan doesn't need to be asked about those either (2026-12-31): rehearse it on a copy, have a way back, put it live from the laptop with `DEPLOY_APPROVE=1 npm run deploy`, and say what was removed.
 
 ## Before every commit
 - `npm run verify` (types and tests). A hook runs it again before `master` is pushed
