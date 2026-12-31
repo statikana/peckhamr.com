@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import type { Page } from 'playwright-core';
+import { Ffmpeg } from '../../src/lib/studio/stack/media/testFfmpeg.ts';
 import { startSite, type Site } from './site.ts';
 
 let site: Site;
@@ -549,9 +550,52 @@ test('Studio works in the browser: a picture through a stack, its words, and a s
 	wav.write('data', 36);
 	wav.writeUInt32LE(16_000, 40);
 	await input.setInputFiles({ name: 'quiet.wav', mimeType: 'audio/wav', buffer: wav });
-	await page.locator('select').first().selectOption('mp3');
+	await sees(page, 'WAV, as it came');
 	await button('Convert').click();
-	await page.getByRole('link', { name: /quiet.*\.mp3/ }).first().waitFor({ timeout: 60_000 });
+	await page.getByRole('radio', { name: 'MP3' }).click();
+	const save = page.getByRole('article', { name: 'The result' }).getByRole('button', { name: 'Save', exact: true });
+	const [mp3] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), save.click()]);
+	assert.equal(mp3.suggestedFilename(), 'quiet.mp3');
+	assert.equal((await openMedia(await mp3.path())).audio?.codec, 'mp3');
+});
+
+/** What's in a file that was saved, by the same ffmpeg. */
+async function openMedia(path: string) {
+	const ffmpeg = new Ffmpeg();
+	ffmpeg.files.set('it', readFileSync(path));
+	return ffmpeg.about('it');
+}
+
+test('a video in Studio: cut, made smaller and slower, and back into Cosmo next to where it came from', async () => {
+	const ffmpeg = new Ffmpeg();
+	await ffmpeg.run('-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=20:d=3', '-f', 'lavfi', '-i', 'sine=d=3', '-c:v', 'libvpx', '-b:v', '300k', '-deadline', 'realtime', '-c:a', 'libopus', 'clip.webm');
+	const buffer = Buffer.from(ffmpeg.files.get('clip.webm') as Uint8Array);
+	const cosmo = await site.open('/cosmo/', { owner: true });
+	const sent = await cosmo.request.post(`${site.url}/cosmo/api`, { multipart: { folder_name: 'Clips', file: { name: 'clip.webm', mimeType: 'video/webm', buffer } }, headers: { origin: site.url } });
+	const { files: [{ id, folder_id }] } = await sent.json();
+	const page = await site.open(`/studio/?cosmo=${id}&folder=${folder_id}&do=trim`, { owner: true, phone: true });
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	const result = page.getByRole('article', { name: 'The result' });
+	await page.getByRole('textbox', { name: 'From' }).fill('1');
+	await page.keyboard.press('Enter');
+	await page.getByRole('checkbox', { name: 'Begin exactly there' }).check();
+	await button('Speed').click();
+	await page.getByRole('radio', { name: '½' }).or(button('½')).first().click();
+	await button('Resize').click();
+	await button('Percent').or(page.getByRole('radio', { name: 'Percent' })).first().click();
+	// Two seconds at half the speed, at half the size.
+	await result.getByText('0:04.0 · 160 × 90').waitFor();
+	await result.getByRole('button', { name: 'Make it' }).click();
+	await result.getByRole('button', { name: 'To Cosmo' }).click({ timeout: 60_000 });
+	await sees(page, 'It’s in Cosmo');
+	const { files } = (await site.api(`/cosmo/api?action=list&folder_id=${folder_id}`)) as { files: Array<{ id: string }> };
+	assert.equal(files.length, 2);
+	const made = await cosmo.request.get(`${site.url}/cosmo/api?action=download&id=${files.find((f) => f.id !== id)!.id}`);
+	ffmpeg.files.set('it', await made.body());
+	const { video, audio, duration } = await ffmpeg.about('it');
+	assert.deepEqual([video!.w, video!.h, video!.fps, audio!.codec], [160, 90, 10, 'opus']);
+	assert.ok(Math.abs(duration - 4) < 0.15, `${duration} seconds`);
+	assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 1);
 });
 
 test('A picture goes from Cosmo to Studio and back, and a reload keeps its steps', async () => {

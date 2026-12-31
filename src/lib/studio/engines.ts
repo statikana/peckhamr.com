@@ -11,12 +11,12 @@ export const loadPdfJs = only(async () => {
 	return lib;
 });
 
+/** 31 MB, once. It's compiled here and handed to a new worker for each run (stack/media/ffmpeg.ts). */
 export const loadFfmpeg = only(async () => {
-	const [{ FFmpeg }, core, wasm] = await Promise.all([import('@ffmpeg/ffmpeg'), import('@ffmpeg/core?url'), import('@ffmpeg/core/wasm?url')]);
-	const ffmpeg = new FFmpeg();
-	const at = (path: string) => new URL(path, location.href).href;
-	await ffmpeg.load({ coreURL: at(core.default), wasmURL: at(wasm.default) });
-	return ffmpeg;
+	const { default: wasm } = await import('@ffmpeg/core/wasm?url');
+	const res = await fetch(wasm);
+	if (!res.ok) throw new Error('The converter couldn’t be had. Is there a connection?');
+	return WebAssembly.compileStreaming(res);
 });
 
 /** Reads English in pictures. It looks for the language in a folder by a fixed name: static/ocr. */

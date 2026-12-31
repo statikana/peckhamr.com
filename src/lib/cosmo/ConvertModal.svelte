@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import {
+		AUDIO_ONLY_FORMATS,
 		DEFAULT_IMAGE_QUALITY,
 		LOSSY_IMAGE_TARGETS,
 		TEXT_TARGETS,
@@ -10,7 +11,6 @@
 		mediaKindOf,
 		textTargetsFor
 	} from '../studio/convertFile';
-	import { AUDIO_ONLY_FORMATS } from '../studio/browserEngine';
 	import { estimateEncodedSize, findQualityForSize, formatEstimate, type SizeEstimate } from '../studio/estimateSize';
 
 	interface SourceFile {

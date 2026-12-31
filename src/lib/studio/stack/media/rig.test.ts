@@ -12,7 +12,7 @@ const video: Known = { container: 'mov', duration: 60, video: { codec: 'h264', w
 const sound: Known = { ...video, container: 'm4a', video: null };
 const send = (known: Known, ...steps: Array<[string, Values?]>) => {
 	const stack = steps.map(([id, values]) => newStep(mediaById.get(id)!, values));
-	const it = forRig(stack, walk('x', stack, known, null, new Map()), known);
+	const it = forRig(stack, walk(Math.random().toString(), stack, known, null, new Map()), known);
 	return it.why || (it as { settings: unknown }).settings;
 };
 

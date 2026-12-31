@@ -73,6 +73,7 @@ Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code i
 | Cosmo's folder and its index / its API | `src/lib/server/cosmo/tree.ts` / `src/lib/server/cosmo/api/` |
 | The rig's disks | `src/lib/server/rig/`, `server/files/main.ts` |
 | Studio: an action for pictures / how a stack is carried out | a file in `src/lib/studio/stack/actions/`, listed in its `index.ts` / `src/lib/studio/stack/engine/serve.ts` |
+| Studio: video and sound, from the stack to what ffmpeg is told / what the rig can do of it | `src/lib/studio/stack/media/plan.ts` / `rig.ts` |
 | Notes: reading the vault / new lectures, photos of pages | `src/lib/server/notes/vaultIndex.ts` / `arrivals.ts`, `jobs.ts` |
 | Recipes: getting one / what it's kept as / units | `src/lib/server/recipes/read.ts` / `src/lib/recipes/recipe.ts` / `measure.ts` |
 | Ask and search | `src/lib/server/search/ask.ts`; what's kept, and answers that go on by themselves: `conversations.ts` |

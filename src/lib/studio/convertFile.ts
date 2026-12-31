@@ -1,21 +1,17 @@
 /**
  * convertFile.ts: one-shot, client-side format conversion for a single file.
  * Used by Cosmo's "Convert" action. Images go through Canvas and
- * encodeImage.ts; video and audio go through lazy-loaded ffmpeg.wasm.
+ * encodeImage.ts; video and audio go through Studio's ffmpeg (stack/media).
  * Text targets reuse Studio's engines: Tesseract OCR for images, Whisper for speech.
  * Nothing leaves the browser except the final upload back to Drive.
  */
-import {
-	AUDIO_ONLY_FORMATS,
-	buildAudioFfmpegArgs,
-	buildVideoFfmpegArgs,
-	runBrowserFfmpeg,
-	runBrowserPhotoOcr,
-	runBrowserWhisperTranscribe,
-	type ProgressCallback
-} from './browserEngine.ts';
+import { hear, runBrowserPhotoOcr, type ProgressCallback } from './browserEngine.ts';
 import { IMAGE_MIME, encodeImage, flattensAlpha, newCanvas } from './encodeImage.ts';
 import type { PdfPageLayout } from './pdf.ts';
+import { toSrt, toVtt } from './stack/media/cues.ts';
+import type { MediaTo } from './stack/media/formats.ts';
+
+export const AUDIO_ONLY_FORMATS = new Set(['mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus']);
 
 export type MediaKind = 'image' | 'video' | 'audio';
 
@@ -165,19 +161,11 @@ export async function transcribeMedia(
 	file: File,
 	onProgress?: ProgressCallback
 ): Promise<{ transcript: string; srt: string; vtt: string }> {
-	try {
-		return await runBrowserWhisperTranscribe(file, onProgress);
-	} catch {
-		// WebAudio can't demux every container (mkv, mov, ...): pull a WAV out with ffmpeg first.
-		onProgress?.(3, 'extracting audio track...');
-		const { blob } = await runBrowserFfmpeg(
-			file,
-			'wav',
-			(i, o) => ['-y', '-i', i, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', o],
-			onProgress
-		);
-		return await runBrowserWhisperTranscribe(new File([blob], 'audio.wav', { type: 'audio/wav' }), onProgress);
-	}
+	onProgress?.(3, 'getting the sound out...');
+	// Only when it's asked for: it has all of video and sound with it.
+	const { samplesOf } = await import('./stack/media/once.ts');
+	const { text, cues } = await hear(await samplesOf(file), onProgress);
+	return { transcript: text, srt: toSrt(cues), vtt: cues.length ? toVtt(cues) : '' };
 }
 
 async function transcribe(file: File, target: string, onProgress?: ProgressCallback): Promise<Blob> {
@@ -208,61 +196,6 @@ async function convertImage(file: File, opts: ConvertOptions, onProgress?: Progr
 	return encodeImage(canvas, opts.target, opts.quality, opts.pageLayout);
 }
 
-async function convertAv(
-	file: File,
-	kind: 'video' | 'audio',
-	opts: ConvertOptions,
-	onProgress?: ProgressCallback
-): Promise<Blob> {
-	const t = opts.target;
-	const audioOut = AUDIO_ONLY_FORMATS.has(t);
-	const { blob } = await runBrowserFfmpeg(
-		file,
-		t,
-		(inName, outName) =>
-			kind === 'audio' || audioOut
-				? buildAudioFfmpegArgs(inName, outName, {
-						format: t,
-						bitrate: opts.bitrate || '192k',
-						sampleRate: 0,
-						channels: 0,
-						trimStart: '',
-						trimEnd: '',
-						speed: 1,
-						pitchSemitones: 0,
-						gainDb: 0,
-						fadeIn: 0,
-						fadeOut: 0,
-						normalize: false,
-						stripSilence: false,
-						voiceClean: false,
-						reverse: false
-					})
-				: buildVideoFfmpegArgs(inName, outName, {
-						format: t,
-						videoCodec: '',
-						resolution: opts.resolution,
-						customW: 0,
-						customH: 0,
-						fps: 0,
-						crf: 23,
-						targetMb: 0,
-						rotateDeg: 0,
-						flipH: false,
-						flipV: false,
-						grayscale: false,
-						trimStart: '',
-						trimEnd: '',
-						speed: 1,
-						mute: false,
-						normalize: false,
-						gainDb: 0
-					}),
-		onProgress
-	);
-	return blob;
-}
-
 export async function convertMediaFile(
 	file: File,
 	opts: ConvertOptions,
@@ -274,5 +207,6 @@ export async function convertMediaFile(
 		return kind === 'image' ? ocrImage(file, onProgress) : transcribe(file, opts.target, onProgress);
 	}
 	if (kind === 'image') return convertImage(file, opts, onProgress);
-	return convertAv(file, kind, opts, onProgress);
+	const { convertOnce } = await import('./stack/media/once.ts');
+	return convertOnce(file, opts.target as MediaTo, { shortest: parseInt(opts.resolution) || 0, bitrate: parseInt(opts.bitrate) || 192 }, onProgress);
 }

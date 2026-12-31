@@ -6,7 +6,7 @@ import { reasonFor } from '../engine/chain.ts';
 import { keysOf, type Step } from '../stack.ts';
 import { mediaById, saveOf } from './actions.ts';
 import { Flow, type Heard } from './flow.ts';
-import { MEDIA_FORMATS, ownFormat, type SaveMedia } from './formats.ts';
+import { MEDIA_FORMATS, ownFormat, type MediaTo, type SaveMedia } from './formats.ts';
 import type { Known } from './known.ts';
 import type { Shape } from './shape.ts';
 
@@ -16,11 +16,21 @@ export interface After {
 }
 const NEEDS = { picture: 'There’s no picture here', sound: 'There’s no sound here', both: '' };
 
+/** The last ones that were worked out. In two hours of sound each takes a while, and mostly only the last step changes. */
+const kept = new Map<string, After>();
+const MOST_KEPT = 24;
+
 /** How it stands before the first step, and after each. A step that can't do its work is left out, with the reason. */
 export function walk(source: string, steps: Step[], known: Known, shape: Shape | null, heard: Heard, copied = false): After[] {
 	const keys = keysOf(source, steps);
 	const all: After[] = [{ flow: new Flow(known, shape, heard, copied), problem: '' }];
 	for (const [i, step] of steps.entries()) {
+		const name = `${keys[i]} ${i} ${step.on} ${copied} ${!!shape} ${heard.size}`;
+		const before = kept.get(name);
+		if (before) {
+			all.push(before);
+			continue;
+		}
 		const was = all[i].flow;
 		const flow = was.next(keys[i]);
 		const action = mediaById.get(step.do);
@@ -38,6 +48,8 @@ export function walk(source: string, steps: Step[], known: Known, shape: Shape |
 		}
 		// It may have begun before it gave up.
 		all.push(problem ? { flow: was.next(keys[i]), problem } : { flow, problem });
+		kept.set(name, all[i + 1]);
+		if (kept.size > MOST_KEPT) kept.delete(kept.keys().next().value!);
 	}
 	return all;
 }
@@ -74,12 +86,14 @@ export interface Plan {
 export interface PlanOptions {
 	/** Bytes of the file. */
 	size?: number;
+	/** Whoever makes it begins exactly at a trim, as the rig does. */
+	exact?: boolean;
 	/** Only this many seconds, for a quick look. */
 	quick?: number;
 	/** How much of the room is used where there's a limit. Less, when it came out too big. */
 	tight?: number;
 	/** The same for all, to put them one after the other. */
-	match?: { w: number; h: number; fps: number };
+	match?: { to: MediaTo; w: number; h: number; fps: number };
 }
 
 const kbps = (n: number) => `${Math.round(n)}k`;
@@ -87,7 +101,7 @@ const kbps = (n: number) => `${Math.round(n)}k`;
 export function plan(source: string, steps: Step[], known: Known, shape: Shape | null, heard: Heard, options: PlanOptions = {}): Plan {
 	const first = planned(steps, walk(source, steps, known, shape, heard), known, options);
 	const { seek } = first.all.at(-1)!.flow;
-	if (first.video !== 'copy' || !seek?.from) return first;
+	if (options.exact || first.video !== 'copy' || !seek?.from) return first;
 	const again = planned(steps, walk(source, steps, known, shape, heard, true), known, options);
 	return { ...again, early: seek.from - again.all.at(-1)!.flow.seek!.from };
 }
@@ -97,8 +111,10 @@ function planned(steps: Step[], all: After[], known: Known, { size = 0, quick = 
 	const flow = end.next('');
 	const does = (s: Step, i: number) => s.on && !all[i + 1].problem;
 	const last = steps.findLast((s, i) => s.do === 'encode' && does(s, i));
-	const own = ownFormat(known.container, flow.video);
-	const save: SaveMedia = last ? saveOf(last.values) : { to: own, quality: 80, same: true, most: 0, bitrate: 192, rate: 0, codec: 'h264' };
+	const own = ownFormat(known, flow.video);
+	// A sound that has to be written anew stays about as large as it came.
+	const came = !known.video && size ? Math.min(320, Math.max(64, Math.ceil((size * 8) / 1000 / known.duration / 16) * 16)) : 192;
+	const save: SaveMedia = last ? saveOf(last.values) : { to: match?.to ?? own, quality: 80, same: true, most: 0, bitrate: came, rate: 0, codec: 'h264' };
 	const base = { all, files: flow.files, wants: flow.wants, waits: flow.waits, duration: flow.duration, letters: false, early: 0, same: false, most: 0 };
 	const input = (name: string) => flow.input(name);
 
@@ -111,6 +127,8 @@ function planned(steps: Step[], all: After[], known: Known, { size = 0, quick = 
 		};
 	}
 
+	// A look is for the browser, and that one doesn't play it.
+	if (quick && save.to === 'mkv') save.to = 'mp4';
 	const format = MEDIA_FORMATS[save.to];
 	const notes: string[] = [];
 	const small = !!save.most && size > save.most;
@@ -142,7 +160,7 @@ function planned(steps: Step[], all: After[], known: Known, { size = 0, quick = 
 			}
 		}
 		if (match) flow.picture(`scale=${match.w}:${match.h}:force_original_aspect_ratio=decrease:force_divisible_by=2`, `pad=${match.w}:${match.h}:-1:-1`, 'setsar=1', `fps=${match.fps}`);
-		if (match) Object.assign(flow, match);
+		if (match) Object.assign(flow, { w: match.w, h: match.h, fps: match.fps });
 		picture = flow.ready(save.to !== 'gif');
 		const pixels = flow.w * flow.h;
 		// The better way takes three times as long, so only what's short gets it.

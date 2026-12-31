@@ -1,12 +1,19 @@
 /** Studio's conversions on the rig: sends the job, then waits for it however long it takes. */
 import type { ProgressCallback } from './browserEngine.ts';
-import type { Kind, Made } from './convertHere.ts';
 
 const API = '/cosmo/api';
 
+export interface RigMade {
+	url: string;
+	bytes: number;
+	text?: string;
+	srt?: string;
+	vtt?: string;
+	seconds?: number;
+}
 export interface RigRequest {
 	file: File;
-	kind: Kind;
+	kind: 'photo' | 'video' | 'audio';
 	settings: Record<string, unknown>;
 	/** The file's id in Cosmo, if it's exactly that one: then the rig reads it from its own disk. */
 	cosmoId: string;
@@ -15,7 +22,7 @@ export interface RigRequest {
 	onid: (id: string) => void;
 }
 
-export async function convertOnRig({ file, kind, settings, cosmoId, say, onid }: RigRequest): Promise<Made> {
+export async function convertOnRig({ file, kind, settings, cosmoId, say, onid }: RigRequest): Promise<RigMade> {
 	say(0, 'sending to the rig');
 	const res = await fetch(API, {
 		method: 'POST',
@@ -52,19 +59,12 @@ export async function convertOnRig({ file, kind, settings, cosmoId, say, onid }:
 		else if (job.status === 'error') throw new Error(about.error || 'the rig could not do this one');
 		else if (job.status === 'converted') {
 			return {
-				id: sent.id,
-				from: file.name,
-				name: job.output_filename || `converted_${file.name}`,
-				kind,
-				bytesBefore: file.size,
 				bytes: about.output_size_bytes || 0,
-				size: about.output_dimensions,
 				url: `${API}?action=studio_download&id=${sent.id}&part=output`,
 				text: about.transcript,
 				srt: about.srt,
 				vtt: about.vtt,
-				seconds: about.elapsed_sec,
-				by: 'the rig'
+				seconds: about.elapsed_sec
 			};
 		}
 	}

@@ -66,7 +66,7 @@ const speed = action({
 	run: (f, v) => v.rate !== 1 && f.faster(v.rate, v.pitch === 'along')
 });
 const reverse = action({
-	id: 'reverse', name: 'Reverse', group: 'Time', on: 'both', later: 'It plays forwards until it’s made',
+	id: 'reverse', name: 'Reverse', group: 'Time', on: 'both', later: 'It’s silent until it’s made',
 	icon: 'M11 7 4.5 12l6.5 5zM19.5 7 13 12l6.5 5z',
 	words: 'backwards rewind back to front',
 	values: {},
@@ -278,13 +278,13 @@ export const encode = action({
 	words: 'format save as export compress smaller file size quality mp4 webm mov mkv gif mp3 m4a opus ogg wav flac megabytes limit bitrate discord email',
 	values: {
 		to: choice('Format', 'mp4', Object.fromEntries(Object.entries(MEDIA_FORMATS).map(([to, f]) => [to, f.name])) as Record<MediaTo, string>),
-		by: choice('Set', 'quality', { same: 'Nothing: keep it as good', quality: 'The quality', size: 'The size' }, { when: (v) => v.to !== 'gif' && (isPicture(v) || limited(v)) }),
+		by: choice('How good', 'quality', { same: 'As it is', quality: 'By quality', size: 'By size' }, { when: (v) => v.to !== 'gif' && (isPicture(v) || limited(v)) }),
 		quality: number('Quality', 60, { min: 1, max: 100, step: 5, usual: [[35, 'Small'], [60, 'Good'], [80, 'High'], [95, 'Highest']], when: (v) => coded(v) && v.by === 'quality' }),
 		most: number('At most', 25, { min: 0.1, max: 2000, step: 1, places: 1, unit: ' MB', usual: [8, 10, 25, 50, 100], when: (v) => limited(v) && v.by === 'size' }),
 		bitrate: number('Sound, kilobits a second', 192, { min: 24, max: 320, step: 16, usual: [64, 96, 128, 192, 256, 320], when: (v) => limited(v) && v.by === 'quality' }),
 		rate: choice('Samples a second', 'same', { same: 'As it is', '48000': '48,000', '44100': '44,100', '22050': '22,050', '16000': '16,000' }, { when: (v) => !isPicture(v) }),
 		/** Its control is only there when the rig is. */
-		codec: own<SaveMedia['codec']>('h264', (raw) => (raw === 'h265' || raw === 'vp9' ? raw : 'h264'))
+		codec: own<SaveMedia['codec']>('h264', (raw) => (raw === 'h265' ? raw : 'h264'))
 	},
 	says: (v) => `Convert to ${MEDIA_FORMATS[v.to].name}${limited(v) && v.by === 'size' ? `, at most ${kb(v.most)}` : coded(v) && v.by === 'quality' ? `, quality ${v.quality}` : ''}`,
 	run(f, v) {
@@ -339,7 +339,7 @@ const PICTURES: Array<[PictureAction, MediaAction['run']]> = [
 		f.picture(`gblur=sigma=${v.radius}:steps=3`);
 	}]
 ];
-const shared = new Map(PICTURES.map(([a, run]): [string, MediaAction] => [a.id, { ...a, on: 'picture', run } as MediaAction]));
+const shared = new Map(PICTURES.map(([a, run]): [string, MediaAction] => [a.id, { ...a, area: undefined, on: 'picture', run } as MediaAction]));
 
 export const MEDIA_ACTIONS: MediaAction[] = [trim, speed, pauses, reverse, rate, still, volume, loudness, clean, equalizer, fade, pitch, channels, mute, only, ...shared.values(), subtitles, transcribe, encode];
 export const mediaById = new Map(MEDIA_ACTIONS.map((a) => [a.id, a]));

@@ -32,7 +32,7 @@ function fit(steps: Array<Step & { after: After }>, end: Flow, known: Known): Fo
 	const picture = !!known.video;
 	const last = steps.findLast((s) => s.do === 'encode');
 	const save = last ? saveOf(last.values) : null;
-	const to = save?.to ?? ownFormat(known.container, end.video);
+	const to = save?.to ?? ownFormat(known, end.video);
 	const settings: Record<string, string | number | boolean> = { media_type: picture ? 'video' : 'audio', format: to };
 	const notes: string[] = [];
 	if (end.still) no('It can’t take one picture out of a video');
@@ -119,7 +119,7 @@ function fit(steps: Array<Step & { after: After }>, end: Flow, known: Known): Fo
 		} else if (end.video) settings.crf = Math.round(36 - save.quality * 0.22);
 		else settings.bitrate = `${save.bitrate}k`;
 		if (save.rate) settings.sample_rate = save.rate;
-		if (end.video) settings.video_codec = save.codec;
+		if (end.video && to !== 'gif') settings.video_codec = to === 'webm' ? 'vp9' : save.codec;
 	}
 	return { why: '', kind: picture ? 'video' : 'audio', settings, note: notes.join('. ') };
 }

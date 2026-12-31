@@ -70,6 +70,8 @@ export class Flow {
 	/** A step before counted on the time as it was, so the start can't just be skipped. */
 	private isTimed = false;
 	private rgb = false;
+	/** Its colors were written anew, so the file has to say how. */
+	private wasRgb = false;
 	private matrix: 'bt709' | 'smpte170m' = 'bt709';
 	private colors: Array<[PictureAction, unknown]> = [];
 
@@ -132,7 +134,12 @@ export class Flow {
 	}
 	private toRgb() {
 		if (!this.rgb) this.v.push(`scale=in_color_matrix=${this.matrix}`, 'format=gbrp');
-		this.rgb = true;
+		this.rgb = this.wasRgb = true;
+	}
+	private fromRgb(): string[] {
+		if (!this.rgb) return [];
+		this.rgb = false;
+		return [`scale=out_color_matrix=${this.matrix}:out_range=tv`];
 	}
 	/** For what would smear colors more than light: those are kept in half the size. */
 	full() {
@@ -153,7 +160,7 @@ export class Flow {
 			this.size(Math.max(2, this.w - (this.w % 2)), Math.max(2, this.h - (this.h % 2)));
 			all.push(`crop=${this.w}:${this.h}:0:0`);
 		}
-		if (even) all.push(...(this.rgb ? [`scale=out_color_matrix=${this.matrix}:out_range=tv`] : []), 'format=yuv420p', ...(this.rgb ? [`setparams=range=tv:colorspace=${this.matrix}:color_primaries=${this.matrix}:color_trc=${this.matrix}`] : []));
+		if (even) all.push(...this.fromRgb(), 'format=yuv420p', ...(this.wasRgb ? [`setparams=range=tv:colorspace=${this.matrix}:color_primaries=${this.matrix}:color_trc=${this.matrix}`] : []));
 		return all;
 	}
 	get paints() {
@@ -254,8 +261,9 @@ export class Flow {
 	faster(rate: number, pitch: boolean) {
 		this.timed();
 		if (this.video) {
-			this.picture(`setpts=PTS/${n(rate)}`, ...(rate > 1 ? [`fps=${n(this.fps)}`] : []));
+			// Faster, some pictures are left out. Slower, there are fewer in a second, and the file has to say so.
 			this.fps = Math.min(this.fps, this.fps * rate);
+			this.picture(`setpts=PTS/${n(rate)}`, `fps=${n(this.fps)}`);
 		}
 		if (this.audio) this.sound(...(pitch ? [`asetrate=${Math.round(this.rate * rate)}`, `aresample=${this.rate}`] : tempo(rate)));
 		this.pieces = time.faster(this.pieces, rate);
@@ -267,10 +275,14 @@ export class Flow {
 	}
 	backwards() {
 		const { duration } = this;
-		const needs = Math.max(this.video ? duration * this.fps * this.w * this.h * (this.rgb || this.colors.length ? 3 : 1.5) : 0, this.audio ? duration * this.rate * this.channels * 4 : 0);
+		const needs = Math.max(this.video ? duration * this.fps * this.w * this.h * 1.5 : 0, this.audio ? duration * this.rate * this.channels * 4 : 0);
 		if (needs > ROOM) throw new CannotDo(`Backwards, all of it has to be in memory at once. There’s room for ${Math.floor((duration * ROOM) / needs)} seconds: trim it${this.video ? ' or make it smaller' : ''} before this`);
 		this.timed();
-		if (this.video) this.picture('reverse');
+		if (this.video) {
+			this.flush();
+			// Half as much to hold.
+			this.picture(...this.fromRgb(), 'format=yuv420p', 'reverse');
+		}
 		if (this.audio) this.sound('areverse');
 		this.pieces = time.backwards(this.pieces);
 		this.curves((s) => s.slice().reverse());

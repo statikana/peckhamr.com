@@ -159,7 +159,7 @@ test('pauses go, by what the card shows, from picture and sound alike', async ()
 	near(is.duration, all.at(-1)!.flow.duration, 0.02, 'length');
 	near(is.duration, 4 + 7 * 0.12, 0.2, 'four tones with a little around each');
 	assert.equal(all.at(-1)!.flow.pieces.length, 4);
-	assert.equal(walk('x', [newStep(mediaById.get('pauses')!)], about['talk.wav'], null, new Map())[1].flow.waits, true);
+	assert.equal(walk(Math.random().toString(), [newStep(mediaById.get('pauses')!)], about['talk.wav'], null, new Map())[1].flow.waits, true);
 });
 
 test('it stays under a size', async () => {
@@ -181,7 +181,7 @@ test('every format can be written', async () => {
 	}
 	const { is } = await make('clip.mp4', [['still', { at: 2 }], ['resize', { how: 'percent', percent: 50 }]]);
 	assert.deepEqual([is.video!.w, is.video!.h], [160, 90]);
-	const joined = await make('silent.mkv', [['encode', { to: 'mp4' }]], { match: { w: 320, h: 180, fps: 25 } });
+	const joined = await make('silent.mkv', [['encode', { to: 'mp4' }]], { match: { to: 'mp4', w: 320, h: 180, fps: 25 } });
 	assert.deepEqual([joined.is.video!.w, joined.is.audio!.rate, joined.is.audio!.channels], [320, 48000, 2]);
 	near(joined.is.duration, 2, 0.1, 'with silence for as long');
 });

@@ -1,4 +1,6 @@
 /** What a video or sound can be saved as, and what each takes without being written anew. */
+import type { Known } from './known.ts';
+
 export interface MediaFormat {
 	name: string;
 	mime: string;
@@ -39,9 +41,11 @@ export interface SaveMedia {
 	bitrate: number;
 	/** Samples a second. 0: as it is. */
 	rate: number;
-	/** The rig can write two that the browser can't. */
-	codec: 'h264' | 'h265' | 'vp9';
+	/** Only the rig can write H.265. */
+	codec: 'h264' | 'h265';
 }
-/** Without a Convert: what the file is, or the usual where that can't be written. */
-export const ownFormat = (container: string, video: boolean): MediaTo =>
-	container === 'aac' ? 'm4a' : Object.hasOwn(MEDIA_FORMATS, container) && (MEDIA_FORMATS[container as MediaTo].picture === video) ? (container as MediaTo) : video ? 'mp4' : 'm4a';
+/** What a sound can be put in without writing it anew. */
+const BY_CODEC: Record<string, MediaTo> = { aac: 'm4a', alac: 'm4a', mp3: 'mp3', opus: 'opus', vorbis: 'ogg', flac: 'flac', pcm_s16le: 'wav' };
+/** Without a Convert: what the file is, or the usual where that can't be written. `video`: there's still a picture in it. */
+export const ownFormat = ({ container, audio }: Known, video: boolean): MediaTo =>
+	video ? (Object.hasOwn(MEDIA_FORMATS, container) && MEDIA_FORMATS[container as MediaTo].picture ? (container as MediaTo) : 'mp4') : (BY_CODEC[audio?.codec ?? ''] ?? (container === 'wav' ? 'wav' : 'm4a'));
