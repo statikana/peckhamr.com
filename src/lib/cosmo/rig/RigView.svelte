@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { invalidateAll } from '$app/navigation';
 	import FileList, { type Item } from '../FileList.svelte';
@@ -47,7 +47,9 @@
 	}
 
 	$effect(() => {
-		void show(target);
+	// Only when the address changes: `show` itself changes what it reads.
+		const to = target;
+		untrack(() => void show(to));
 	});
 
 	const items = $derived.by((): Item[] => {
