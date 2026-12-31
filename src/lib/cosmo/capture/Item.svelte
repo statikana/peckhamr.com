@@ -70,7 +70,8 @@
 		{:then { default: FileContent }}
 			<FileContent name={file.name} size={file.size_bytes} src={fileUrl(file)} />
 		{:catch}
-			<p class="meta">It can’t be shown right now. Reload the page when there’s a connection.</p>
+			{#if file.kind === 'recording' && file.words}<p class="full">{file.words}{file.more ? '…' : ''}</p>{/if}
+			<p class="meta away">It can’t be shown right now. Reload the page when there’s a connection.</p>
 		{/await}
 	</div>
 	{#if file.kind === 'picture' && file.more}
@@ -98,7 +99,7 @@
 	.words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
 	.words.all { display: block; }
 	.thing { padding-bottom: 0.8rem; }
-	.thing.tall { height: min(26rem, 60vh); }
+	.thing.tall:not(:has(> .away)) { height: min(26rem, 60vh); }
 	.thing :global(img) { display: block; max-height: 70vh; }
 	details { padding-bottom: 0.8rem; font-size: 0.9rem; }
 	summary { min-height: 1.8rem; cursor: pointer; }
