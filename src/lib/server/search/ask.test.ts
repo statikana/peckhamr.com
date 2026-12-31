@@ -112,3 +112,133 @@ test('only one course, or only notes; and what happens when the rig’s AI is aw
 	assert.deepEqual(await findPassages(db, '???', [], {}, off), []);
 	db.close();
 });
+
+/**
+ * Search and ranking are measured on real questions (scripts/search-eval.ts), and the prompts were
+ * tuned on them. So this is, word for word, what a question about everything sends. If it has to
+ * change, measure before and after.
+ */
+test('what a plain question sends to the rig’s models, word for word', async () => {
+	const db = await material();
+	const sent: string[] = [];
+	const model = (async (url: string, init: RequestInit) => {
+		const { model, messages, input, ...rest } = JSON.parse(String(init.body));
+		sent.push([`${url.split('/api/')[1]} ${model} ${JSON.stringify(rest)}`, ...(input ?? messages.map((m: { role: string; content: string; images?: string[] }) => `${m.role}${m.images ? ' with a picture' : ''}: ${m.content}`))].join('\n'));
+		if (input) return Response.json({ embeddings: input.map(() => Array(DIMS).fill(1)) });
+		if (rest.stream) return new Response('{"message":{"content":"They bunch [1]."}}\n{"done":true}\n');
+		return Response.json({ message: { content: rest.format.properties.best ? '{"best":[2]}' : '{"question":"Why do two photons leave a beam splitter together?","searches":["Hong-Ou-Mandel","photon bunching"]}' } });
+	}) as unknown as typeof fetch;
+	await embedPending(db, 1000, model);
+	const asking = async (asked: Parameters<typeof ask>[1]) => {
+		sent.length = 0;
+		await read(ask(db, asked, undefined, model));
+		return sent;
+	};
+
+	const PLAN = 'chat vault {"think":false,"stream":false,"format":{"type":"object","properties":{"question":{"type":"string"},"searches":{"type":"array","items":{"type":"string"},"maxItems":3}},"required":["question","searches"]},"options":{"temperature":0,"num_predict":200}}';
+	const RANK = (n: number) => `chat vault {"think":false,"stream":false,"format":{"type":"object","properties":{"best":{"type":"array","items":{"type":"integer","minimum":1,"maximum":${n}},"maxItems":10}},"required":["best"]},"options":{"temperature":0,"num_predict":200}}`;
+	const LOOK_UP = ['Why do two photons leave a beam splitter together?', 'Hong-Ou-Mandel', 'photon bunching'].map(
+		(q) => `embed qwen3-embedding:0.6b {"dimensions":512,"truncate":true}\nInstruct: Given a student’s question, retrieve passages from course material, notes and documents that help answer it\nQuery: ${q}`
+	);
+	const WRITE = `chat vault {"think":false,"stream":true,"options":{"temperature":0.2,"num_predict":2500}}
+system: You answer a University of Michigan student's questions from their own material, given below as numbered passages: class notes, lecture slides and recordings, homework, exams, solutions, syllabi and other files.
+- Use the passages. Cite them like [2] right after what comes from them. Cite only passages you used, never a number that isn't below.
+- If they don't answer the question, say so in the first sentence. You may then add what you know, clearly marked as not from their material.
+- If passages disagree, say so, and which is which (an official solution or slide over a transcript).
+- Transcripts and OCR have mistakes ("shore noise" is shot noise): read them for what was meant.
+- Be direct and compact: the answer first, then the reasoning or derivation if it helps. Obsidian Markdown; math as $...$ and $$...$$. No emoji.`;
+
+	assert.deepEqual(await asking({ question: 'why do photons bunch?' }), [
+		`${PLAN}
+user: A student asks: "why do photons bunch?"
+
+Give "question": the same question, complete by itself. And "searches": up to 3 short searches (1 to 5 words) for their course material and files, with the technical terms a textbook or lecture would use.`,
+		...LOOK_UP,
+		`${RANK(6)}
+user: Passages from a student's course material:
+
+[1] Beam splitters (Hong-Ou-Mandel effect)
+Two identical photons always leave through the same port.
+
+[2] 2026-11-09 lecture.mp4 (12:00)
+And the photons bunch, they come out together, that is the dip.
+
+[3] 2026-11-09 lecture.mp4 (10:00)
+So before that we had one photon in each input.
+
+[4] Beam splitters (Other)
+Something else that is long enough here.
+
+[5] Circuits (RC circuits)
+The time constant is tau = RC, measured in seconds.
+
+[6] 2026-11-09 lecture.mp4 (14:00)
+The coincidences go to zero.
+
+===
+
+Question: Why do two photons leave a beam splitter together?
+
+Which passages help answer it? Give their numbers, the most useful first: the ones that state the answer before the ones that only touch the topic. Leave out passages that don't help. At most 10.`,
+		`${WRITE}
+user: Passages from my material:
+
+[1] 2026-11-09 lecture.mp4, 12:00 (lecture recording, transcribed)
+So before that we had one photon in each input. And the photons bunch, they come out together, that is the dip. The coincidences go to zero.
+
+---
+
+[2] Beam splitters, Hong-Ou-Mandel effect (their notes)
+Two identical photons always leave through the same port.
+
+---
+
+[3] 2026-11-09 lecture.mp4, 10:00 (lecture recording, transcribed)
+So before that we had one photon in each input. And the photons bunch, they come out together, that is the dip.
+
+---
+
+[4] Beam splitters, Other (their notes)
+Something else that is long enough here.
+
+---
+
+[5] Circuits, RC circuits (their notes)
+The time constant is tau = RC, measured in seconds.
+
+---
+
+[6] 2026-11-09 lecture.mp4, 14:00 (lecture recording, transcribed)
+And the photons bunch, they come out together, that is the dip. The coincidences go to zero.
+
+===
+
+My question: why do photons bunch?`
+	]);
+
+	const long = 'It takes either way. '.repeat(200);
+	const before = [
+		{ question: 'too long ago', answer: 'x' },
+		{ question: 'what does one photon do?', answer: long },
+		{ question: 'and two?', answer: 'They bunch [1].' }
+	];
+	const followUp = await asking({ question: 'and in class?', before });
+	assert.equal(
+		followUp[0],
+		`${PLAN}
+user: Earlier in this conversation:
+Q: what does one photon do?
+A: ${long.slice(0, 600)}
+
+Q: and two?
+A: They bunch [1].
+
+A student asks: "and in class?"
+
+Give "question": the same question, complete by itself (say what words like "it" or "the other one" refer to). And "searches": up to 3 short searches (1 to 5 words) for their course material and files, with the technical terms a textbook or lecture would use.`
+	);
+	assert.deepEqual(followUp.slice(1, 4), LOOK_UP);
+	assert.ok(followUp[5].startsWith(`${WRITE}\nuser: what does one photon do?\nassistant: ${long.slice(0, 3000)}\nuser: and two?\nassistant: They bunch [1].\nuser: Passages from my material:\n\n[1] 2026-11-09 lecture.mp4, 12:00`));
+	assert.ok(followUp[5].endsWith('\n\n===\n\nMy question: and in class?'));
+	db.close();
+});
