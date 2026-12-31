@@ -29,6 +29,7 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 - Secrets never go in files. This repo is public.
 - OAuth callbacks are `https://peckhamr.com/api/auth/callback/{google,github}`.
 - GPU work runs on the rig, never on the laptop.
+- On the rig a firewall lets the site connect to Magic, Ollama and the internet, and to nothing else there, at home or on the tailnet. Before the site talks to another program on the rig, that port needs a line in nixos: `rig.walls` (`modules/rig/system/home-walls.nix`).
 - Magic's game, table and rules live in `~/statikana/magic-web` (server, page) and `~/statikana/magic-engine` (rules). Here it's only the proxy (`server/site/magic.ts`) and sign-in (`src/routes/magic/api/auth`, `players.ts`).
 
 ## Style

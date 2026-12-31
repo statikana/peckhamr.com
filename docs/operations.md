@@ -46,6 +46,7 @@ Start at [`/status`](https://peckhamr.com/status), and its Log for when it began
 | TeX or Studio jobs stuck, or no answer from the chat, Ask or `opencode` | Does a game, a reservation or a run have the GPU (`/status`)? If not, `journalctl -u rig-runner -e`, or `-u ollama` |
 | A note job says the note couldn't be saved | `journalctl -u vault-service -e` |
 | A note edited on one side doesn't reach the other | `systemctl status syncthing` on the rig, `systemctl --user status syncthing` on the laptop |
+| The site can't connect to another program on the rig ("fetch failed", refused at once) | The rig's firewall allows it Magic, Ollama and the internet only: `rig.walls` in nixos, `modules/rig/system/home-walls.nix` |
 | "The rig file service isn't running" | `journalctl -u rig-files -e` |
 | A disk in the rig's files says "Not mounted" | `systemctl status mnt-games.mount` (or `code`, `windows`) |
 | Cosmo's Tailscale address doesn't load | `systemctl status tailscale-serve-site`. The device needs MagicDNS on |
