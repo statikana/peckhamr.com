@@ -4,9 +4,9 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 
 | Looking for | Go to |
 |---|---|
-| Deploys, backups, secrets, "it's down" | [docs/operations.md](docs/operations.md) |
+| "It's down", deploys, putting a backup back, secrets | [docs/operations.md](docs/operations.md) |
 | Rules for coding agents | [CLAUDE.md](CLAUDE.md) |
-| The server's config | [statikana/nixos](https://github.com/statikana/nixos), `modules/rig/` |
+| The server's config | [statikana/nixos](https://github.com/statikana/nixos), `modules/rig/`. What runs there right now: `/status/map` |
 | The Magic rules engine | [statikana/magic-engine](https://github.com/statikana/magic-engine) |
 
 ## What's on it
@@ -22,7 +22,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/magic` | Commander with friends. A service of its own: this site passes requests on and signs players in |
 | `/terminal` | The site as a shell |
 | `/cosmo` | My files: share and upload links, search inside them, shared clipboard, class notes, and Ask, which answers questions from all of it. Also shows the rig's disks. Only for me, and for people with a link |
-| `/status` | How the rig is doing: health, power, storage, visitors, the GPU's queue. Runs: my own scripts on the rig, and restarting things, over Tailscale. Only for me |
+| `/status` | How the rig is doing: health, power, storage, visitors, the GPU's queue, and a map of what runs there. Runs: my own scripts on the rig, and restarting things, over Tailscale. Only for me |
 
 ## Develop
 
@@ -41,6 +41,8 @@ Local secrets go in `.env`. `PECKHAMR_DATA` picks another data folder. Pushing t
 | To | Run |
 |---|---|
 | Look at the live databases, read-only | `scripts/rig-sql.sh site "SELECT ..."` (or `index`) |
+| Put a backup back, or see what there is | `scripts/restore.sh` |
+| The Worker in front: put it live, watch it, a new secret | `scripts/edge.sh` |
 | Measure Ask's search on real questions | `node scripts/search-eval.ts index.sqlite questions.json`, with `OLLAMA_URL` at the rig (the questions: `Homelab/ask-eval.json` in Cosmo) |
 | Work on the rig's part of Cosmo | `RIG_FILES_SOCKET=.data/rig.sock node server/files/main.ts`, then `RIG_FILES_SOCKET=.data/rig.sock RIG_ACCESS_LOCAL=1 npm run dev` |
 

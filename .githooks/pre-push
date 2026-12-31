@@ -5,4 +5,6 @@ while read -r _ sha ref _; do
     [[ "$ref" == refs/heads/master && "$sha" != 0000000* ]] || continue
     npm run --silent verify >/tmp/peckhamr-verify.$$ 2>&1 || { grep -E "ERROR|✖|AssertionError" /tmp/peckhamr-verify.$$ | head -20 >&2; rm -f /tmp/peckhamr-verify.$$; echo "pre-push: the checks fail, so master isn't pushed (npm run verify)" >&2; exit 1; }
     rm -f /tmp/peckhamr-verify.$$
+    # On the laptop and the rig (nixos, home/common/docs-check); it needs the other repos to look in.
+    ! command -v docs-check >/dev/null || docs-check . || { echo "pre-push: the docs name things that aren't there, so master isn't pushed" >&2; exit 1; }
 done

@@ -8,7 +8,10 @@
  *   - One message when it starts, one a day while it lasts (fewer for what can wait), one when it's over.
  *   - What is open is kept in device_state, so a restart of the site doesn't repeat messages.
  *
- * The site can't report its own death: an outside uptime check does that.
+ * The site can't report its own death: UptimeRobot does, from outside (https://peckhamr.com/up, ops/edge).
+ *
+ * To try it: `systemd-run --unit=alert-test false` on the rig, wait 8 minutes, then
+ * `systemctl reset-failed alert-test`.
  */
 import { write } from '../platform/activity.ts';
 import { connection, forecast, type Slower } from './history.ts';
@@ -107,7 +110,7 @@ export function findProblems(
 		// Local AI is stopped on purpose while a game or a reservation has the GPU.
 		const onPurpose = (name: string) => !!rig.gpu_held && name.startsWith('ollama');
 		for (const [name, state] of Object.entries(rig.services || {})) {
-			if (state !== 'active' && !onPurpose(name)) add(`service:${name}`, `${name} isn't running`, `Its state on the rig is "${state}".`, 5);
+			if (state !== 'active' && !onPurpose(name)) add(`service:${name}`, `${name} isn't running`, `Its state on the rig is "${state}". Why: journalctl -u ${name} -e`, 5);
 		}
 		for (const name of rig.failed_units || []) {
 			if (rig.services && name in rig.services) continue;

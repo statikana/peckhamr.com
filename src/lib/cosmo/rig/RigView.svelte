@@ -282,7 +282,7 @@
 								<span class="meter"><span style:width="{(p.used / p.size) * 100}%"></span></span>
 								<span>{bytes(p.used)} used of {bytes(p.size)}</span>
 							{:else}
-								<span>Not mounted</span>
+								<span>Not mounted. On the rig: systemctl status {p.path.slice(1).replaceAll('/', '-')}.mount</span>
 							{/if}
 						</button>
 					{/each}

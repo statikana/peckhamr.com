@@ -1,7 +1,8 @@
 /**
  * What the rig draws, and what that costs. The graphics card and the processor report their own
  * draw; everything else (board, memory, fans, disks) and the power supply's losses are a guess,
- * until someone reads a wall meter: then set RIG_POWER_BASE_W to what makes the total match at idle.
+ * until someone reads a wall meter: then set RIG_POWER_BASE_W to what makes the total match at idle
+ * (and RIG_POWER_RATE, dollars per kWh), both in ~/nixos/modules/rig/site/website.nix.
  */
 import { env } from '../platform/services.ts';
 import type { RigStatus } from './status.ts';

@@ -9,7 +9,7 @@
  *   3. Release abandoned upload-link uploads, and drop expired sessions and pairing codes.
  * Each step runs even if an earlier one fails; the outcome is written to backups/last-run.json.
  *
- * Restoring a backup: docs/operations.md.
+ * Restoring a backup: scripts/restore.sh.
  */
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';

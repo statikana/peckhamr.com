@@ -37,7 +37,18 @@ const FILES: Record<string, string | Buffer> = {
 	'cosmo/Data/hello.py': 'def hello():\n    return "<b>hi</b>"  # greet\n',
 	'vault/classes/stats/mine.md': '# My own note\n\nBayes is mine.',
 	'vault/classes/stats/out.md': '---\npublished: 2026-01-02\n---\n# A public note\n\nBayes for all. ![[seen.png]]',
-	'vault/classes/stats/seen.png': PNG
+	'vault/classes/stats/seen.png': PNG,
+	'rig-map.json': JSON.stringify({
+		at: Date.now() - 60_000,
+		services: [
+			{ name: 'magic', what: 'Commander at peckhamr.com/magic', kind: 'always', state: 'active', since: 1, user: 'magic', files: ['modules/rig/site/magic.nix'], ports: [{ port: 8787, reach: 'rig' }], may_reach: [] },
+			{ name: 'open-webui', what: 'Chat with the local models', kind: 'always', state: 'failed', since: null, user: 'open-webui', files: [], ports: [{ port: 8080, reach: 'rig', address: 'https://rig.example.ts.net', root_only: true }], may_reach: null },
+			{ name: 'vault-git', what: 'Save the vault to GitHub', kind: 'timer', state: 'inactive', since: null, user: 'vault', files: ['modules/rig/vault'], ports: [], may_reach: null, last: Date.now() - 600_000, next: Date.now() + 300_000 }
+		],
+		users: [{ name: 'magic', what: '', signs_in: false, key: false, groups: ['magic'], runs: ['magic'], may_reach: [], files: [] }],
+		open_at_home: { tcp: [22], udp: [41641] },
+		versions: [{ name: 'Magic', version: 'web 1234567, engine 7654321' }]
+	})
 };
 
 const freePort = () =>
@@ -92,7 +103,7 @@ export async function startSite(): Promise<Site> {
 	};
 	const answers = (at: number) => () => fetch(`http://127.0.0.1:${at}/`).then((r) => r.ok, () => false);
 
-	const servers = [start({ PORT: String(mine), PECKHAMR_DATA: join(dir, 'data'), COSMO_ROOT: join(dir, 'cosmo'), VAULT_ROOT: join(dir, 'vault'), PUBLISH_TO: published })];
+	const servers = [start({ PORT: String(mine), PECKHAMR_DATA: join(dir, 'data'), COSMO_ROOT: join(dir, 'cosmo'), VAULT_ROOT: join(dir, 'vault'), PUBLISH_TO: published, RIG_MAP_FILE: join(dir, 'rig-map.json') })];
 	const isPrivate = (req: IncomingMessage) =>
 		/^\/(cosmo|status|api|magic|studio\/api|blog\/write)([/?]|$)/.test(req.url!) || /(^|;\s*)(peckhamr|magic)_session=/.test(req.headers.cookie ?? '') || ['authorization', 'x-auth-key', 'x-notes-sync-key'].some((h) => h in req.headers);
 	const door = createDoor((req, res) => {

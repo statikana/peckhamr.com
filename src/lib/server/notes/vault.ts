@@ -32,7 +32,7 @@ function askVault<T>({ path, body, headers = {}, timeout = 60_000 }: Ask): Promi
 			}
 		);
 		r.on('timeout', () => r.destroy(new Error('The vault didn’t answer')));
-		r.on('error', (err) => reject((err as NodeJS.ErrnoException).code ? new Error('The vault isn’t answering') : err));
+		r.on('error', (err) => reject((err as NodeJS.ErrnoException).code ? new Error('The vault isn’t answering. On the rig: journalctl -u vault-service -e') : err));
 		r.end(body);
 	});
 }

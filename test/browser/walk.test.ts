@@ -63,7 +63,7 @@ test('the public site has nothing private, whatever it is asked and by whom', as
 
 test('what is Ryan’s stays closed to strangers', async () => {
 	for (const path of ['/cosmo/api?action=list', '/cosmo/rig/api?op=list&path=/', '/notes/api?action=uploads', '/studio/api']) assert.equal(await status(path), 401, path);
-	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/visitors/', '/status/runs/', '/blog/write/']) assert.equal(await status(path), 302, path);
+	for (const path of ['/status/', '/status/log/', '/status/storage/', '/status/map/', '/status/visitors/', '/status/runs/', '/blog/write/']) assert.equal(await status(path), 302, path);
 	const page = await site.open('/cosmo/');
 	await sees(page, /sign in/i);
 });
@@ -209,13 +209,23 @@ test('Studio works in the browser: words in a picture, and a sound as MP3', asyn
 });
 
 test('Status opens for Ryan', async () => {
-	for (const [path, text] of [['/status/', 'Status'], ['/status/log/', 'Log'], ['/status/visitors/', 'Visitors'], ['/status/storage/', 'Storage']] as const) {
+	for (const [path, text] of [['/status/', 'Status'], ['/status/log/', 'Log'], ['/status/visitors/', 'Visitors'], ['/status/storage/', 'Storage'], ['/status/map/', 'Commander at']] as const) {
 		const page = await site.open(path, { owner: true, phone: true });
 		await sees(page, text);
 		if (path === '/status/') await sees(page, 'Cosmo’s folder');
 		assert.equal(await page.getByText('failing for').count(), 0);
 		await page.close();
 	}
+});
+
+test('the map finds a service by its port, and fits a phone', async () => {
+	const page = await site.open('/status/map/', { owner: true, phone: true });
+	await page.getByText('Commander at').click();
+	await sees(page, 'journalctl -u magic -e');
+	await page.getByRole('searchbox').fill('8787');
+	await page.getByText('Save the vault').waitFor({ state: 'detached' });
+	await sees(page, 'Commander at');
+	assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 1);
 });
 
 test('Runs says it wants Tailscale, also to Ryan', async () => {

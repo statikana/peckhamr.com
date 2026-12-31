@@ -167,7 +167,7 @@ export class CosmoTree {
 			// The first run copies every file in and leaves the old blobs alone, as a way back.
 			this.#keepBlobs = true;
 			await this.#push();
-			await writeFile(this.abs(MARKER), `Cosmo's folder. The site keeps its index in step with it; see docs/operations.md.\nSet up ${new Date().toISOString()}\n`);
+			await writeFile(this.abs(MARKER), `Cosmo's folder. The site keeps its index in step with it: src/lib/server/cosmo/tree.ts in its repo.\nSet up ${new Date().toISOString()}\n`);
 			this.#keepBlobs = false;
 		}
 		this.#ready = true;

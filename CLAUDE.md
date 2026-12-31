@@ -1,6 +1,6 @@
 # peckhamr.com
 
-Production (deploys, backups, edge Worker, secrets) is in `docs/operations.md`. Apps, commands and where things are:
+By hand in production (it's down, deploys, restoring, secrets): `docs/operations.md`. What runs on the rig, with ports, users and logs: `rig-map` there. Apps, commands and where things are:
 
 @README.md
 
@@ -38,11 +38,17 @@ Every push to `master` goes live by itself once CI passes, so unfinished work be
 - Commit messages: `feat(cosmo): ...`, `fix(auth): ...`.
 
 ## Docs
-Each fact has one home. Update it in the same commit as the code:
+Prose goes stale, so write as little as possible, and put each fact where it can't:
 
-| Changed | Update |
+| What | Where |
 |---|---|
-| An app, a command, where to start reading | `README.md` |
-| Deploys, jobs, data, backups, edge, secrets | `docs/operations.md` |
-| A rule for agents | this file |
-| Homelab plans and to-dos | Cosmo `Homelab/` (`cosmo` skill) |
+| How a part works, and why it's like that | The top of its file, or a comment next to the line |
+| What exists on the rig: services, ports, users, versions | Nowhere: `rig-map` and `/status/map` read it from the running system |
+| How to do something | A script with `--help`, listed in `README.md` |
+| What to do when it fails | The error message or the alert says it |
+| A rule | A test that fails. Only if that can't be: this file |
+| An app, a command, where to start reading | One line in `README.md` |
+| When the rig is down, where the data and secrets are | `docs/operations.md` |
+| Plans, to-dos, decisions, anything about the home network | Cosmo `Homelab/` (`cosmo` skill). No logs, and what's done is deleted: git and Cosmo's versions remember |
+
+`docs-check` finds what docs and comments name and isn't there any more. It runs before `master` is pushed.

@@ -106,7 +106,7 @@ export function rigGet(path: string, params: Array<[string, string]>, headers: R
 		const req = httpRequest({ socketPath, path: `${path}?${new URLSearchParams(params)}`, headers, agent: false }, resolve);
 		req.on('error', (err) => {
 			const code = (err as NodeJS.ErrnoException).code;
-			reject(code === 'ENOENT' || code === 'ECONNREFUSED' || code === 'EACCES' ? new RigOffline('The rig file service isn’t running') : err);
+			reject(code === 'ENOENT' || code === 'ECONNREFUSED' || code === 'EACCES' ? new RigOffline('The rig file service isn’t running. On the rig: journalctl -u rig-files -e') : err);
 		});
 		req.end();
 	});
