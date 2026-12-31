@@ -82,8 +82,8 @@ export interface Site {
 	open(path: string, as?: { owner?: boolean; phone?: boolean; kept?: boolean }): Promise<Page>;
 	/** The site's API with Ryan's key. */
 	api(path: string, body?: unknown): Promise<any>;
-	/** What the rig's model answers. Null, as it starts: it's away, for a game. */
-	model: null | ((asked: ModelQuestion) => string);
+	/** What the rig's model answers; in pieces, to hold back the rest. Null, as it starts: it's away, for a game. */
+	model: null | ((asked: ModelQuestion) => string | AsyncIterable<string>);
 	errors: string[];
 	outside: Set<string>;
 	stop(): Promise<void>;
@@ -101,7 +101,7 @@ function modelServer(answer: () => Site['model']) {
 		if (req.url === '/api/embed') return void res.end(JSON.stringify({ embeddings: asked.input.map(() => Array(512).fill(1)) }));
 		const content = model(asked);
 		if (!asked.stream) return void res.end(JSON.stringify({ message: { content } }));
-		for (const word of content.split(/(?<= )/)) res.write(`${JSON.stringify({ message: { content: word } })}\n`);
+		for await (const word of typeof content === 'string' ? content.split(/(?<= )/) : content) res.write(`${JSON.stringify({ message: { content: word } })}\n`);
 		res.end('{"done":true}\n');
 	});
 }

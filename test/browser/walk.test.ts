@@ -250,6 +250,85 @@ test('an open preview stays still while the list refreshes', async () => {
 	assert.equal(downloads, had, 'the file was not fetched again');
 });
 
+test('Ask: asked in the launcher, answered with nobody looking, found again, deleted', async (t) => {
+	let goOn = () => {};
+	const rest = new Promise<void>((r) => (goOn = r));
+	t.after(() => (goOn(), (site.model = null)));
+	site.model = (asked) =>
+		asked.stream
+			? (async function* () {
+					yield 'The first half [1]. ';
+					await rest;
+					yield 'And then $c = 3$ [1].';
+				})()
+			: JSON.stringify({ question: 'How fast is the wave?', searches: ['wave speed'], best: [1] });
+	const phone = await site.open('/blog/', { owner: true, phone: true });
+	await phone.keyboard.press('Control+k');
+	await phone.getByRole('combobox').fill('How fast is the wave?');
+	await phone.getByRole('link', { name: /^Ask "How fast/ }).click();
+	await sees(phone, 'The first half');
+	const address = phone.url();
+	assert.match(address, /\/cosmo\/#ask=[0-9a-f]{16}$/);
+	await phone.close();
+
+	// Another device follows it from the middle, live.
+	const page = await site.open('/', { owner: true });
+	await page.goto(address);
+	await sees(page, 'The first half');
+	assert.equal(await page.getByText('And then').count(), 0);
+	goOn();
+	await sees(page, 'And then');
+	await page.locator('.katex').first().waitFor();
+	await page.getByRole('list', { name: 'Sources' }).getByRole('link', { name: 'plan.md' }).waitFor();
+
+	await page.getByRole('link', { name: 'Earlier' }).click();
+	const search = page.getByRole('searchbox', { name: 'Search earlier questions' });
+	await search.fill('nothing says this');
+	await sees(page, /^No question or answer says/);
+	await search.fill('first WAVE');
+	const row = page.getByRole('link', { name: /^How fast is the wave/ });
+	await row.waitFor();
+	await page.getByRole('button', { name: /^Actions for How fast/ }).click();
+	await page.getByRole('menuitem', { name: 'Delete for good' }).click();
+	await row.waitFor({ state: 'detached' });
+	assert.deepEqual((await site.api('/cosmo/api?action=asks')).asks, []);
+	assert.deepEqual(site.errors, []);
+});
+
+test('Ask: about one file, with a photo and no words; what failed is asked again', async (t) => {
+	t.after(() => (site.model = null));
+	const page = await site.open('/', { owner: true, phone: true });
+	const { files } = await site.api('/cosmo/api?action=list&q=plan');
+	await page.goto(`${site.url}/cosmo/#file=${files.find((f: { name: string }) => f.name === 'plan.md').id}`);
+	await page.getByRole('region', { name: 'Preview of plan.md' }).getByRole('button', { name: 'Ask' }).click();
+	await sees(page, 'About plan.md');
+	const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Photo', exact: true }).click()]);
+	await chooser.setFiles({ name: 'page.png', mimeType: 'image/png', buffer: await page.screenshot() });
+	await page.getByAltText('Goes with your question').waitFor();
+	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await sees(page, /paused while a game streams/);
+
+	let seen = 0;
+	site.model = (asked) => {
+		seen += asked.messages.filter((m) => m.images?.length).length;
+		return asked.stream ? 'In your plan [1].' : JSON.stringify({ photo: 'A page about waves.', question: 'Where are waves?', searches: ['wave'], best: [1] });
+	};
+	await page.getByRole('button', { name: 'Ask again' }).click();
+	await sees(page, 'In your plan');
+	assert.ok(seen >= 1, 'the model saw the photo');
+	// From the site this time, not from this page.
+	await page.reload();
+	const photo = page.getByAltText('What you asked about');
+	await photo.waitFor();
+	await page.waitForFunction(() => document.querySelector<HTMLImageElement>('img[alt="What you asked about"]')!.naturalWidth > 0);
+	assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 1);
+	assert.equal(await status(new URL((await photo.getAttribute('src'))!, site.url).href.slice(site.url.length)), 401);
+	await page.getByRole('button', { name: 'Actions for this conversation' }).click();
+	await page.getByRole('menuitem', { name: 'Delete for good' }).click();
+	await page.waitForURL(/#ask$/);
+	assert.deepEqual(site.errors, []);
+});
+
 test('a table sorts, JSON folds and code has colors, also through a link', async () => {
 	const id = async (name: string) => (await site.api(`/cosmo/api?action=list&q=${name}`)).files.find((f: { name: string }) => f.name === name).id;
 	const show = async (name: string) => site.open(`/cosmo/#file=${await id(name)}`, { owner: true, phone: true });
