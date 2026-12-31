@@ -28,12 +28,6 @@ async function insertFolder(db: Database, ownerId: string, name: string, parentI
 	return id;
 }
 
-/** The top folder with this name, made if it isn't there. */
-export async function folderNamed(db: Database, ownerId: string, name: string, now: number): Promise<string> {
-	const there = await db.prepare("SELECT id FROM drive_folders WHERE owner_id = ? AND parent_id = '' AND LOWER(name) = LOWER(?) AND trashed_at = 0 LIMIT 1").bind(ownerId, name).first<{ id: string }>();
-	return there?.id ?? (await insertFolder(db, ownerId, name, '', '', now));
-}
-
 export const createFolder: Action = async ({ db, ownerId, now, body }) => {
 	const name = cleanName(String(body.name || ''), 'New Folder');
 	const parent_id = String(body.parent_id || '').trim();

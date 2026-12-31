@@ -2,9 +2,8 @@
 import { sha256Hex } from '../../platform/crypto.ts';
 import { KeyError, UPLOAD_PART_BYTES, abortUpload, uploadPart, type PartStore } from '../keys.ts';
 import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from '../ownerUploads.ts';
-import { addFile, newContents, newFileId, newKey } from '../rows.ts';
+import { addFile, folderNamed, newContents, newFileId, newKey } from '../rows.ts';
 import { cleanName, no, ok, refusals, type Action, type Call } from './call.ts';
-import { folderNamed } from './organize.ts';
 
 const HASH_UP_TO = 15 * 1024 ** 2;
 const hashOf = (bytes: ArrayBuffer) => (bytes.byteLength <= HASH_UP_TO ? sha256Hex(bytes) : '');

@@ -63,7 +63,7 @@ test('new notes, and every other byte as it was', () => {
 
 test('how many it’s for', () => {
 	for (const [said, n, what] of [
-		['4', 4, ''], ['4 servings', 4, ''], ['Serves 4-6 people', 4, ''], ['Makes 24 (2-inch) cookies', 24, 'cookies'], ['8 servings (1 cup each)', 8, ''], ['one 9-inch pie', 1, '9-inch pie'], ['about 2 dozen', 2, 'dozen'], ['Yield: 1½ loaves', 1.5, 'loaves']
+		['4', 4, ''], ['4 servings', 4, ''], ['Serves 4-6 people', 4, ''], ['Makes 24 (2-inch) cookies', 24, 'cookies'], ['8 servings (1 cup each)', 8, ''], ['one 9-inch pie', 1, '9-inch pie'], ['about 2 dozen', 2, 'dozen'], ['Yield: 1½ loaves', 1.5, 'loaves'], ['Makes 16', 16, 'pieces'], ['48 (4 dozen cookies)', 48, ''], ['3 - 4', 3, '']
 	] as const)
 		assert.deepEqual(servingsOf(said), { n, what }, said);
 	for (const said of ['', 'a crowd'.slice(2), '0', 'many']) assert.equal(servingsOf(said), null, said);

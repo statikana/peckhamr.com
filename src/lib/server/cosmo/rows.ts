@@ -90,3 +90,12 @@ export const keepFileText = (db: Database, t: { id: string; ownerId: string; sou
 			 ON CONFLICT(file_id) DO UPDATE SET source = excluded.source, text = excluded.text, cues = excluded.cues, updated_at = excluded.updated_at`
 		)
 		.bind(t.source, t.text, t.cues, now, t.id, t.ownerId);
+
+/** The top folder with this name, made if it isn't there. */
+export async function folderNamed(db: Database, ownerId: string, name: string, now: number): Promise<string> {
+	const there = await db.prepare("SELECT id FROM drive_folders WHERE owner_id = ? AND parent_id = '' AND LOWER(name) = LOWER(?) AND trashed_at = 0 LIMIT 1").bind(ownerId, name).first<{ id: string }>();
+	if (there) return there.id;
+	const id = newFolderId(now);
+	await addFolder(db, { id, parentId: '', ownerId, name, color: '' }, now).run();
+	return id;
+}

@@ -93,6 +93,10 @@ test('whole eggs, with a remark', () => {
 
 test('as written is what the author wrote, with a mark where a number couldn’t be read', () => {
 	assert.equal(show('1 1/2 cups (190g) all-purpose flour', 'written'), '1½ cups (190 g) all-purpose flour');
+	assert.equal(show('0.5 teaspoon salt', 'written'), '½ teaspoon salt');
+	assert.equal(show('.25 ounce yeast', 'written'), '¼ ounce yeast');
+	assert.equal(show('1.5 kg flour', 'written'), '1.5 kg flour');
+	assert.equal(show('2 cups minus 2 tablespoons cake flour', 'grams', 2), '450 g cake flour');
 	for (const [line, times, unread] of [['a few sprigs of thyme', 2, true], ['Onion 1, chopped', 2, true], ['Onion 1, chopped', 1, undefined], ['Salt', 2, undefined]] as const)
 		assert.equal(showIngredient(readIngredient(line), { units: 'written', times }).unread, unread, line);
 });

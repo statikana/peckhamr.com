@@ -207,7 +207,7 @@ export function withNotes(source: string, notes: string): string {
 	return [...lines.slice(0, at + 1), ...(text ? ['', text] : []), ...(rest.length ? rest : [''])].join('\n');
 }
 
-/** How many it's for, as a number to count from: "4 to 6" is 4, "24 cookies" is 24. Null when it doesn't say. */
+/** How many it's for, as a number to count from: "4 to 6" is 4, "24 cookies" is 24 of them. Null when it doesn't say. */
 export function servingsOf(said: string): { n: number; what: string } | null {
 	const text = said.trim().replace(/^(?:(?:makes|serves|yields?|servings?|for|about|approx(?:imately|\.)?|around)\b[\s:]*)+/i, '');
 	const n = numberAt(text, 0);
@@ -219,5 +219,25 @@ export function servingsOf(said: string): { n: number; what: string } | null {
 		.replace(/[.,;(].*$/, '')
 		.replace(/\s+/g, ' ')
 		.trim();
+	if (!what && /^\s*(?:makes|yields?)\b/i.test(said)) return { n: n.value, what: 'pieces' };
 	return { n: n.value, what: /^(?:servings?|people|persons?|portions?|serves?)?$/i.test(what) ? '' : what.slice(0, 40) };
+}
+
+const TRACKING = /^(?:utm_.*|fbclid|gclid|gbraid|wbraid|msclkid|igshid|mc_[ce]id|ref|smid|_ga|srsltid)$/i;
+
+/** An address without what only says where the click came from. Null if it isn't one. */
+export function plainAddress(address: string): string | null {
+	const text = address.trim();
+	const full = /^https?:\/\//i.test(text) ? text : /^[\w-]+(?:\.[\w-]+)+(?:\/\S*)?$/.test(text) ? `https://${text}` : '';
+	if (!isWeb(full) || !URL.canParse(full)) return null;
+	const url = new URL(full);
+	for (const key of [...url.searchParams.keys()]) if (TRACKING.test(key)) url.searchParams.delete(key);
+	url.hash = '';
+	return url.href;
+}
+
+/** The same for two links to one page. */
+export function addressKey(address: string): string {
+	const plain = plainAddress(address);
+	return plain ? plain.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/(?=\?|$)/, '').toLowerCase() : '';
 }

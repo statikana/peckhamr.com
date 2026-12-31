@@ -67,7 +67,7 @@ const HOW = /[\s-]*(heaping|heaped|rounded|scant|generous|level(?:ed|led)?|(?:(?
 const TO = /\s*-?\s*(?:[-–—]|\bto\b|\bor\b)\s*/iy;
 const LENGTH = /[\s-]*(?:inch(?:es)?(?!\p{L})|in\.|[″”"]|(?:centi|milli)met(?:er|re)s?|[cm]m(?!\p{L}))|in(?!\p{L})/iuy;
 const GAP = /[\s-]*/y;
-const PLUS = /\s*(?:\+|\bplus\b|\band\b|&)\s*/iy;
+const PLUS = /\s*(?:\+|\bplus\b|\band\b|&|\bminus\b)\s*/iy;
 const APPROX = String.raw`(?:(?:about|approx(?:imately)?\.?|around|roughly|or|=|~|≈)\s*)*`;
 const OPEN = new RegExp(String.raw`\s*[([]\s*${APPROX}`, 'iy');
 const BETWEEN = new RegExp(String.raw`\s*(?:[/;,|=]|\bor\b)\s*${APPROX}|\s+`, 'iy');
@@ -138,7 +138,7 @@ function inUnit(way: Way, unit: Unit | ''): number | null {
 	return way.unit === unit ? way.max : null;
 }
 
-/** With what's added to it: "1 cup plus 2 tablespoons", "1 lb 8 oz". */
+/** With what's added to it or taken off: "1 cup plus 2 tablespoons", "2 cups minus 1 tablespoon", "1 lb 8 oz". */
 function wayAt(text: string, at: number, butter: boolean, sums = true): Read | null {
 	const first = quantityAt(text, at, butter);
 	if (!first?.way.unit || first.way.how || !sums) return first;
@@ -150,8 +150,10 @@ function wayAt(text: string, at: number, butter: boolean, sums = true): Read | n
 		if (!next?.way.unit || next.way.how) break;
 		const more = inUnit(next.way, way.unit);
 		if (more === null || (!plus && !(way.unit === 'lb' && next.way.unit === 'oz' && more < 1))) break;
-		way.min += more;
-		way.max += more;
+		const change = /minus/i.test(plus?.[0] ?? '') ? -more : more;
+		if (way.min + change <= 0) break;
+		way.min += change;
+		way.max += change;
 		end = next.end;
 	}
 	way.text = text.slice(at, end);
@@ -316,9 +318,10 @@ function withRest(raw: string, start: number, main: { amount: Amount; end: numbe
 		const behind = raw.slice(end);
 		const [way] = amount.ways;
 		if (!way.unit) {
-			// A bare number only counts where it's said to: "(from 2 lemons)", "plus 1 egg yolk", "juice of 2".
+			// A bare number only counts where it's said to: "(from 2 lemons)", "plus 1 egg yolk", "juice of 2", "(about 4)".
 			const next = nextWords(raw, end).slice(0, 3);
-			const counted = OF_ONE.test(before) || (COUNTS_BEFORE.test(before) && next.some((w) => SIZE.test(w) || COUNTED.has(w) || GROWN.has(w)));
+			const about = /[([]\s*(?:about|approx(?:imately)?\.?|around|roughly)\s*$/i.test(before) && /^\s*[)\]]/.test(behind);
+			const counted = about || OF_ONE.test(before) || (COUNTS_BEFORE.test(before) && next.some((w) => SIZE.test(w) || COUNTED.has(w) || GROWN.has(w)));
 			i = end - 1;
 			if (!counted || numberAt(raw, i)?.article) continue;
 			amount.scales = !EACH_AFTER.test(behind);

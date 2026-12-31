@@ -9,6 +9,12 @@ const reading = (parts: Part[]) => parts.map((p) => (typeof p === 'string' ? p :
 const LINES: [string, string][] = [
 	['1 1/2 cups (190g) all-purpose flour, sifted', '{1.5 cup = 190 g} all-purpose flour, sifted'],
 	['190g (1 1/2 cups) all-purpose flour', '{190 g = 1.5 cup} all-purpose flour'],
+	['2 cups minus 2 tablespoons cake flour (8 ½ ounces)', '{1.875 cup} cake flour ({8.5 oz})'],
+	['approx. 375 grams clementines (approx. 4)', 'approx. {375 g} clementines (approx. {4})'],
+	['1/2- 1 1/2 tablespoons Sichuan peppercorns', '{0.5~1.5 tbsp} Sichuan peppercorns'],
+	['1kg ripe tomatoes or 2 x 400g tins of chopped tomatoes', '{1 kg} ripe tomatoes or {2} x {400 g stays} tins of chopped tomatoes'],
+	['1 to 1 1/2 ounces gelatin (4 to 6 packets; 30 to 45g)', '{1~1.5 oz} gelatin ({4~6} packets; {30~45 g})'],
+	['2 garlic cloves finely chopped (Note 4)', '{2} garlic cloves finely chopped (Note 4)'],
 	['200g/7oz caster sugar', '{200 g = 7 oz} caster sugar'],
 	['1 cup plus 2 tablespoons (270 g) sugar', '{1.125 cup = 270 g} sugar'],
 	['2-3 cloves garlic', '{2~3} cloves garlic'],

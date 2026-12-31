@@ -12,7 +12,7 @@
 import { heatIn, lengthsIn } from './heat.ts';
 import { fitNoun, type Amount, type Ingredient, type Part, type Way } from './ingredient.ts';
 import { decimal, fraction, nearest, numberAt } from './numbers.ts';
-import { cupsAndSpoons, G, grams, isMass, isMetric, isVolume, milliliters, ML, ounces, say, STICK_G, sticks, term, type Mass, type Term, type Volume } from './units.ts';
+import { cupsAndSpoons, G, grams, isMass, isMetric, isVolume, milliliters, ML, ounces, say, STICK_G, sticks, term, unitAt, type Mass, type Term, type Volume } from './units.ts';
 import { isCut, nameOf, weightOf, type Weight } from './weights.ts';
 
 /** What the whole recipe is shown in. */
@@ -37,14 +37,21 @@ export interface Shown {
 	unread?: true;
 }
 
-/** ½ for 1/2, and a space in 190g. */
+/** ½ for 1/2 and for 0.5 teaspoon, and a space in 190g. */
 export function pretty(text: string): string {
 	let out = '';
 	for (let i = 0; i < text.length; i++) {
-		const n = /\d/.test(text[i]) && !/[\p{L}\d.,/]/u.test(text[i - 1] ?? '') ? numberAt(text, i) : null;
+		const n = /[\d.]/.test(text[i]) && !/[\p{L}\d.,/]/u.test(text[i - 1] ?? '') ? numberAt(text, i) : null;
 		const said = n && text.slice(i, n.end);
-		out += said ? (/[/⁄½⅓⅔¼¾⅛⅜⅝⅞]/.test(said) ? fraction(n.value) : said) : text[i];
-		if (said) i = n.end - 1;
+		if (!said) {
+			out += text[i];
+			continue;
+		}
+		const unit = /\./.test(said) && unitAt(text, n.end + (text[n.end] === ' ' ? 1 : 0))?.unit;
+		// A can does say 14.5 oz.
+		const nice = /[/⁄½⅓⅔¼¾⅛⅜⅝⅞]/.test(said) || (unit && !isMetric(unit) && n.value < 4 && !fraction(n.value).includes('.'));
+		out += nice ? fraction(n.value) : said;
+		i = n.end - 1;
 	}
 	return out.replace(/(\d)(g|kg|ml|cl|dl|l|oz|lbs?|tsp|tbsp|cups?)(?!\p{L})/giu, '$1 $2').replace(/(\d|[½⅓⅔¼¾⅛⅜⅝⅞])\s*-\s*(?=\d|[½⅓⅔¼¾⅛⅜⅝⅞])/g, '$1–');
 }
