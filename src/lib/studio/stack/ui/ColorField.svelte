@@ -20,9 +20,11 @@
 	const pick = () =>
 		(stage.picking = picking ? null : {
 			what: kind.label,
-			done(hex) {
+			// As it goes into the step: after it, the color may be gone.
+			before: true,
+			done(hex, at) {
 				typed = null;
-				set(hex);
+				set(hex, false, at);
 				stage.picking = null;
 			}
 		});

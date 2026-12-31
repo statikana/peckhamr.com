@@ -9,19 +9,13 @@ import { keysOf, type Step } from '../stack.ts';
 import { finished, onFile, untouched } from './finish.ts';
 import type { FromWorker, Made, Source, SourceInfo, ToWorker } from './talk.ts';
 
-/** A phone's browser ends a page that takes too much, so there it works with fewer pixels and keeps less. */
+/**
+ * A phone's browser ends a page that takes too much, so there it works with fewer pixels and keeps
+ * less. 24 megapixels took 900 MB. Older iPhones have no canvas above 16.7 million pixels either: it stays empty, without an error.
+ */
 const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-const MOST = phone ? (bigCanvas() ? 24e6 : 16.7e6) : 120e6;
-/** Older iPhones have none above 16.7 million pixels: it stays empty, without an error. */
-function bigCanvas(): boolean {
-	const canvas = Object.assign(document.createElement('canvas'), { width: 4096, height: 4097 });
-	const ctx = canvas.getContext('2d');
-	ctx?.fillRect(4095, 4096, 1, 1);
-	const drew = ctx?.getImageData(4095, 4096, 1, 1).data[3] === 255;
-	canvas.width = canvas.height = 0;
-	return drew;
-}
-const ROOM = phone ? 200e6 : 800e6;
+const MOST = phone ? 16.7e6 : 120e6;
+const ROOM = phone ? 140e6 : 800e6;
 /** The full size is made once nothing changed for this long. */
 const QUIET = 450;
 /** Cards' pictures that are kept, for undo. */

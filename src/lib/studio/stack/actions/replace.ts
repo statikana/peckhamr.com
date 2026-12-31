@@ -191,7 +191,7 @@ function alongEdge({ data, w, h }: Picture): string | null {
 	const same = seen.filter((s) => s[3] > 250 && Math.hypot(s[0] - r, s[1] - g, s[2] - b) < 9).length;
 	return same > seen.length * 0.9 ? hexOf(r, g, b) : null;
 }
-/** The color that there's most of, counting strong ones for more than pale ones. */
+/** The color that there's most of, leaving out what's nearly gray while there's anything else. */
 function strongest({ data }: Picture): string {
 	const boxes = new Map<number, number[]>();
 	const it = new Float64Array(3);
@@ -200,7 +200,7 @@ function strongest({ data }: Picture): string {
 		toLab(r, g, b, it);
 		const at = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
 		const box = boxes.get(at) ?? [0, 0, 0, 0, 0];
-		[r, g, b, 1, Math.hypot(it[1], it[2]) ** 1.5].forEach((v, c) => (box[c] += v));
+		[r, g, b, 1, Math.max(1e-6, Math.hypot(it[1], it[2]) - 0.05)].forEach((v, c) => (box[c] += v));
 		boxes.set(at, box);
 	}
 	const best = [...boxes.values()].sort((a, b) => b[4] - a[4])[0];
