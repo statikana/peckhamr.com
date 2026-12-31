@@ -78,7 +78,7 @@ export const thickness = (s: Pick<Shape, 'kind' | 'size'>, picture: Size) => Mat
 export const letters = (s: Pick<Text, 'size'>, picture: Size) => Math.max(9, thickness({ kind: 'text', size: s.size }, picture));
 
 // ---------------------------------------------------------------- made usable
-export const MOST_SHAPES = 500;
+const MOST_SHAPES = 500;
 const MOST_NUMBERS = 4000;
 export const MOST_TEXT = 2000;
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
