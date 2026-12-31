@@ -292,6 +292,14 @@ export class PartialUpload {
 		return { partNumber, etag: md5 };
 	}
 
+	/** The parts that are here already, to go on after a break. */
+	async parts(): Promise<Array<{ partNumber: number; etag: string }>> {
+		await this.#partBytes();
+		const notes = (await readdir(this.#dir())).filter((n) => n.endsWith('.md5'));
+		const all = await Promise.all(notes.map(async (n) => ({ partNumber: Number.parseInt(n), etag: await readFile(join(this.#dir(), n), 'utf8').catch(() => '') })));
+		return all.filter((p) => p.etag).sort((a, b) => a.partNumber - b.partNumber);
+	}
+
 	async abort(): Promise<void> {
 		await rm(this.#dir(), { recursive: true, force: true });
 	}

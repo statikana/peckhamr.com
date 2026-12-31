@@ -1,7 +1,7 @@
 /** Files coming in: from a form, as a raw body (the `cosmo` command, shortcuts), or big ones in parts. */
 import { sha256Hex } from '../../platform/crypto.ts';
 import { KeyError, UPLOAD_PART_BYTES, abortUpload, uploadPart, type PartStore } from '../keys.ts';
-import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from '../ownerUploads.ts';
+import { OWNER_UPLOAD, completeOwnerUpload, resumeOwnerUpload, startOwnerUpload } from '../ownerUploads.ts';
 import { addFile, folderNamed, newContents, newFileId, newKey } from '../rows.ts';
 import { cleanName, no, ok, refusals, type Action, type Call } from './call.ts';
 
@@ -83,8 +83,13 @@ export const uploadRaw: Action = async (call) => {
 
 // ---- Big files: upload_start, a PUT per part, upload_complete ----
 
+/** With a `file_id` of its own making, a page can ask again after a break and goes on where it was. */
 export const uploadStart: Action = ({ db, files, ownerId, now, body }) =>
-	refusals(async () => ok(await startOwnerUpload(db, parts(files), ownerId, { name: cleanName(String(body.name || ''), `upload_${now}`), mime: String(body.mime || ''), size: Number(body.size) }, now)));
+	refusals(async () => {
+		const file = { name: cleanName(String(body.name || ''), `upload_${now}`), mime: String(body.mime || ''), size: Number(body.size) };
+		const own = String(body.file_id || '');
+		return ok(own ? await resumeOwnerUpload(db, parts(files), ownerId, own, file, now) : await startOwnerUpload(db, parts(files), ownerId, file, now));
+	});
 
 export const uploadAbort: Action = ({ db, files, body }) =>
 	refusals(async () => {
@@ -92,10 +97,15 @@ export const uploadAbort: Action = ({ db, files, body }) =>
 		return ok();
 	});
 
-export const uploadComplete: Action = ({ db, files, tree, ownerId, now, body }) =>
+export const uploadComplete: Action = (call) =>
 	refusals(async () => {
+		const { db, files, tree, ownerId, now, body } = call;
 		const sent = Array.isArray(body.parts) ? body.parts : [];
-		return ok({ file: await completeOwnerUpload(db, parts(files), ownerId, String(body.file_id || ''), String(body.folder_id || ''), sent, now, (fn) => tree.change(fn)) });
+		const name = String(body.folder_name || '').trim();
+		// Asked for by name, it may have to be made: one at a time, or two uploads make two.
+		const folder = name ? await tree.change(() => targetFolder(call, '', name)) : String(body.folder_id || '');
+		const made = Number(body.made) > 0 ? Math.min(now, Number(body.made)) : now;
+		return ok({ file: await completeOwnerUpload(db, parts(files), ownerId, String(body.file_id || ''), folder, sent, now, (fn) => tree.change(fn), made) });
 	});
 
 /** PUT ?action=upload_part&file_id=&part=N */

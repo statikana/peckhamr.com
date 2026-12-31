@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STALE_PENDING_MS, UPLOAD_PART_BYTES, abortUpload, getKey, releaseAllStale, uploadPart, type PartStore } from './keys.ts';
 import { FileStore } from '../platform/fileStore.ts';
-import { OWNER_UPLOAD, completeOwnerUpload, startOwnerUpload } from './ownerUploads.ts';
+import { OWNER_UPLOAD, completeOwnerUpload, resumeOwnerUpload, startOwnerUpload } from './ownerUploads.ts';
 import { openSqlite } from '../platform/sqlite.ts';
 
 const NOW = 1_800_000_000_000;
@@ -62,4 +62,50 @@ test('wrong sizes, missing parts and strangers are refused; cancelled and stale 
 	await startOwnerUpload(db, mp, 'me', { name: 'b', mime: '', size: SIZE }, NOW);
 	assert.equal(await releaseAllStale(db, mp, NOW + STALE_PENDING_MS + 1), 1);
 	assert.deepEqual(readdirSync(join(root, '.parts')), []);
+});
+
+test('a page that asks again with its own id goes on where it was, and it stays one file', async (t) => {
+	const { db, bucket, mp, send, pending } = await setup(t);
+	const id = 'fil_mjtest01_0123456789';
+	const file = { name: '2026-12-31 14.05 Recording.m4a', mime: 'audio/mp4', size: SIZE };
+	const ask = (size = SIZE) => resumeOwnerUpload(db, mp, 'me', id, { ...file, size }, NOW);
+	const plan = { file_id: id, part_bytes: UPLOAD_PART_BYTES, parts: 2 };
+	assert.deepEqual(await ask(), { ...plan, have: [] });
+	const second = await uploadPart(db, mp, OWNER_UPLOAD, id, 2, 5, new Uint8Array([1, 2, 3, 4, 5]).buffer);
+	assert.deepEqual(await ask(), { ...plan, have: [second] }, 'the connection dropped after one part');
+
+	assert.deepEqual(await ask(SIZE + 1), { ...plan, have: [] }, 'not the same contents: from the start');
+	assert.equal(await pending(), 1);
+	await ask();
+
+	// The site stopped between putting it together and filing it.
+	const parts = await send(id);
+	await assert.rejects(completeOwnerUpload(db, mp, 'me', id, '', parts, NOW, () => Promise.reject(new Error('stopped'))), /stopped/);
+	const rest = await ask();
+	assert.ok('have' in rest && rest.have.length === 2, 'nothing to send again');
+	const made = NOW - 3_600_000;
+	const [done, twice] = await Promise.all([1, 2].map(() => completeOwnerUpload(db, mp, 'me', id, '', rest.have, NOW, undefined, made)));
+	assert.deepEqual(twice, done, 'two tabs at once');
+	assert.deepEqual([done.id, done.name, await pending()], [id, file.name, 0]);
+	assert.equal((await db.prepare('SELECT created_at FROM drive_files').first<{ created_at: number }>())!.created_at, made);
+
+	// The answer to that got lost.
+	const again = await ask();
+	assert.ok('file' in again && again.file.id === id);
+	assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM drive_files').first<{ n: number }>())!.n, 1);
+	assert.deepEqual([...(await (await bucket.get(`drive/me/${id}`, { range: { offset: UPLOAD_PART_BYTES } }))!.bytes())], [1, 2, 3, 4, 5]);
+
+	// Moved out of the folder by hand before the page asked again.
+	const row = await db.prepare('SELECT * FROM drive_files').first();
+	await db.batch([
+		db.prepare("INSERT INTO drive_missing (id, kind, path, disk_id, row_json, missing_since) VALUES (?, 'file', 'a', '', ?, 1)").bind(id, JSON.stringify(row)),
+		db.prepare('DELETE FROM drive_files')
+	]);
+	assert.deepEqual(await ask(), { file: { ...done } });
+});
+
+test('an id of its own has to look like one: it becomes a path', async (t) => {
+	const { db, mp, pending } = await setup(t);
+	for (const id of ['../../etc/passwd', 'fil_x', 'fil_mjtest01_0123456789/..', 'owner', 'fil_mjtest01_012345678G']) await assert.rejects(resumeOwnerUpload(db, mp, 'me', id, { name: 'a', mime: '', size: 1 }, NOW), /file’s id/, id);
+	assert.equal(await pending(), 0);
 });

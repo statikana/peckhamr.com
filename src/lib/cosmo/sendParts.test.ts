@@ -31,6 +31,16 @@ test('every part goes once, with its own bytes, in order in the answer', async (
 	assert.equal(progress, 14);
 });
 
+test('what’s there already isn’t read or sent again, but counts', async () => {
+	const read: number[] = [];
+	const slow = { size: file.size, slice: async (from: number, to: number) => (read.push(from), file.slice(from, to)) };
+	const progress: number[] = [];
+	const parts = await sendParts(slow, { ...plan, have: [{ part_number: 1, etag: 'old' }, { part_number: 3, etag: 'old' }] }, async (n) => ({ part_number: n, etag: 'new' }), { signal: live(), onProgress: (b) => progress.push(b), sleep, atOnce: 1 });
+	assert.deepEqual(parts.map((p) => p.etag), ['old', 'new', 'old', 'new']);
+	assert.deepEqual(read, [4, 12]);
+	assert.deepEqual([progress[0], progress.at(-1)], [4, 14]);
+});
+
 test('a dropped part is sent again; a refusal is not', async () => {
 	let tries = 0;
 	const flaky = await sendParts(file, plan, async (n) => {

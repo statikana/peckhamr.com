@@ -25,6 +25,8 @@ export interface NewFile {
 	description?: string;
 	/** What brought it here. */
 	from: string;
+	/** When it was made, if that wasn't just now. */
+	made?: number;
 }
 
 export const addFile = (db: Database, f: NewFile, now: number): Statement =>
@@ -34,7 +36,7 @@ export const addFile = (db: Database, f: NewFile, now: number): Statement =>
 			 (id, folder_id, owner_id, name, mime_type, size_bytes, r2_key, sha256, starred, description, source_device, trashed_at, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?)`
 		)
-		.bind(f.id, f.folderId, f.ownerId, f.name, f.mime, f.size, f.key, f.sha256 ?? '', (f.description ?? '').slice(0, 500), f.from, now, now);
+		.bind(f.id, f.folderId, f.ownerId, f.name, f.mime, f.size, f.key, f.sha256 ?? '', (f.description ?? '').slice(0, 500), f.from, f.made ?? now, now);
 
 export const addFolder = (db: Database, f: { id: string; parentId: string; ownerId: string; name: string; color?: string }, now: number): Statement =>
 	db

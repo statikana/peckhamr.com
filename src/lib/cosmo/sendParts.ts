@@ -56,12 +56,20 @@ export async function persist<T>(fn: () => Promise<T>, signal: AbortSignal, slee
 	}
 }
 
+/** A file, or anything that can read a stretch of itself when it's needed. */
+export interface Source {
+	size: number;
+	slice(from: number, to: number): Blob | Promise<Blob>;
+}
+
+/** `have`: parts that are there already, from an earlier try. */
 export async function sendParts(
-	file: Blob,
-	plan: { parts: number; part_bytes: number },
+	file: Source,
+	plan: { parts: number; part_bytes: number; have?: Part[] },
 	put: Put,
 	{ signal, onProgress, atOnce = 3, sleep = wait }: { signal: AbortSignal; onProgress: (sent: number) => void; atOnce?: number; sleep?: typeof wait }
 ): Promise<Part[]> {
+	const there = new Map(plan.have?.map((p) => [p.part_number, p]));
 	const out: Part[] = [];
 	const sent = new Map<number, number>();
 	const tell = (n: number, bytes: number) => {
@@ -77,7 +85,14 @@ export async function sendParts(
 	const lane = async () => {
 		while (next <= plan.parts) {
 			const n = next++;
-			const blob = file.slice((n - 1) * plan.part_bytes, Math.min(file.size, n * plan.part_bytes));
+			const [from, to] = [(n - 1) * plan.part_bytes, Math.min(file.size, n * plan.part_bytes)];
+			const had = there.get(n);
+			if (had) {
+				out.push(had);
+				tell(n, to - from);
+				continue;
+			}
+			const blob = await file.slice(from, to);
 			out.push(
 				await persist(
 					() => {

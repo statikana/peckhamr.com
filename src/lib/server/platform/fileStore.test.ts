@@ -78,6 +78,7 @@ test('upload in parts: any order, sent twice, nothing missing, resumed and abort
 	const up = await b.createMultipartUpload('big/video.mp4', { partBytes: 4 });
 	const again = b.resumeMultipartUpload('big/video.mp4', up.uploadId);
 	const [p3, p1] = await Promise.all([again.uploadPart(3, buf('cc')), again.uploadPart(1, buf('aaaa'))]);
+	assert.deepEqual(await b.resumeMultipartUpload('big/video.mp4', up.uploadId).parts(), [p1, p3], 'what’s here already');
 	await assert.rejects(again.complete([p1, { partNumber: 2, etag: 'x' }, p3]), /Part 2 was not uploaded/);
 	await again.uploadPart(2, buf('xxxx'));
 	const p2 = await again.uploadPart(2, buf('bbbb'));
@@ -95,6 +96,7 @@ test('upload in parts: any order, sent twice, nothing missing, resumed and abort
 	const g1 = await gone.uploadPart(1, buf('x'));
 	await gone.abort();
 	await assert.rejects(b.resumeMultipartUpload('gone', gone.uploadId).complete([g1]));
+	await assert.rejects(b.resumeMultipartUpload('gone', gone.uploadId).parts(), /does not exist/);
 	assert.equal(await b.head('gone'), null);
 }));
 

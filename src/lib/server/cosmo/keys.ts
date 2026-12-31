@@ -84,6 +84,7 @@ export interface PartStore extends HasCapacity {
 		uploadId: string
 	): {
 		uploadPart(partNumber: number, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob): Promise<UploadedPart>;
+		parts(): Promise<UploadedPart[]>;
 		complete(parts: UploadedPart[]): Promise<unknown>;
 		abort(): Promise<void>;
 	};

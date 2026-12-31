@@ -54,6 +54,9 @@ function fakeStore() {
 					u.parts.set(partNumber, len);
 					return { partNumber, etag: `e${partNumber}` };
 				},
+				async parts() {
+					return [...u.parts.keys()].map((n) => ({ partNumber: n, etag: `e${n}` }));
+				},
 				async complete() {
 					objects.set(key, [...u.parts.values()].reduce((a, b) => a + b, 0));
 				},
