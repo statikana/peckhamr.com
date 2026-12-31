@@ -11,6 +11,8 @@
  */
 import { readGroup } from './group.ts';
 import { collectDefinitions, cssColor, expandMacros, type Definitions } from './macros.ts';
+import { openAt } from './place.ts';
+import { DISPLAY_ENVS, MATH_ONLY } from './scan.ts';
 
 export { readGroup };
 
@@ -79,10 +81,7 @@ function readArgs(s: string, i: number, spec: string): [string[], number] {
 	return [args, i];
 }
 
-const DISPLAY_ENVS = new Set(['equation', 'equation*', 'align', 'align*', 'gather', 'gather*', 'multline', 'multline*', 'displaymath', 'math', 'eqnarray', 'eqnarray*', 'flalign', 'flalign*', 'alignat', 'alignat*', 'dmath', 'dmath*']);
 const ALIGNED_ENVS = new Set(['align', 'align*', 'flalign', 'flalign*', 'eqnarray', 'eqnarray*']);
-/** Math-only environments that turn up outside $...$ (an error in LaTeX); shown as display math. */
-const MATH_ONLY = new Set(['pmatrix', 'bmatrix', 'Bmatrix', 'vmatrix', 'Vmatrix', 'matrix', 'smallmatrix', 'cases', 'aligned', 'gathered', 'split', 'CD']);
 const PICTURES = new Set(['tikzpicture', 'circuitikz', 'pgfpicture', 'forest', 'quantikz', 'tikzcd', 'picture', 'axis', 'feynman', 'chemfig']);
 const BOXES = new Set(['tcolorbox', 'mdframed', 'framed', 'shaded', 'boxedminipage', 'fbox']);
 const DEFAULT_THEOREMS: Record<string, string> = {
@@ -113,7 +112,17 @@ interface Ctx {
 	counters: Map<string, number>;
 }
 
-export function texToPreviewHtml(source: string, renderMath: RenderMath): PreviewResult {
+/** From Unicode's private part: nobody types it. */
+const SPOT = '\uE000';
+/** The source with SPOT at a place, or right before the formula that's in: there it would be typeset. */
+function withSpot(source: string, at: number): string {
+	at = openAt(source, at).find((f) => f.kind === 'math' || DISPLAY_ENVS.has(f.name))?.at ?? at + (/^\s*\\item(?![a-zA-Z])\s*(?:\[[^\]]*\])?/.exec(source.slice(at))?.[0].length ?? 0);
+	return source.slice(0, at) + SPOT + source.slice(at);
+}
+
+/** `spot`: a place in the source to find back in the preview, as the first .tp-spot. */
+export function texToPreviewHtml(source: string, renderMath: RenderMath, spot = -1): PreviewResult {
+	if (spot >= 0) source = withSpot(source, spot);
 	const collected = collectDefinitions(stripComments(source.replace(/\r\n/g, '\n')));
 	let src = expandMacros(collected.src, collected.defs);
 	const meta: Meta = { title: '', author: '', date: '' };
@@ -130,7 +139,7 @@ export function texToPreviewHtml(source: string, renderMath: RenderMath): Previe
 	if (ctx.citations.length && !html.includes('tp-refs')) {
 		html += `\n<section class="tp-refs"><h2>References</h2><ol>${ctx.citations.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}</ol></section>`;
 	}
-	return { html, citations: ctx.citations };
+	return { html: html.replaceAll(SPOT, '<span class="tp-spot"></span>'), citations: ctx.citations };
 }
 
 function math(ctx: Ctx, tex: string, display: boolean): string {
@@ -285,22 +294,18 @@ function listStyle(options: string, ctx: Ctx): string {
 	return /^[^"\\<>&;]{1,6}$/.test(text) ? ` style="list-style-type:&quot;${text} &quot;"` : '';
 }
 
+/** The inside of a formula as KaTeX takes it: without labels, and with `aligned` for `align`. */
+export function displayTex(env: string, body: string): string {
+	const inner = body.replace(/\\label\{[^}]*\}/g, '').replace(/\\(nonumber|notag)(?![a-zA-Z])/g, '');
+	const as = ALIGNED_ENVS.has(env) ? 'aligned' : env.startsWith('alignat') ? 'alignedat' : /^(gather|multline)/.test(env) ? 'gathered' : '';
+	return as ? `\\begin{${as}}${inner}\\end{${as}}` : inner;
+}
+
 function renderEnv(env: string, rawBody: string, ctx: Ctx): string {
 	const [args, start] = readArgs(rawBody, 0, ENV_ARGS[env] ?? '');
 	const body = rawBody.slice(start);
-	if (DISPLAY_ENVS.has(env)) {
-		const inner = rawBody.replace(/\\label\{[^}]*\}/g, '').replace(/\\(nonumber|notag)(?![a-zA-Z])/g, '');
-		const tex = ALIGNED_ENVS.has(env)
-			? `\\begin{aligned}${inner}\\end{aligned}`
-			: env.startsWith('alignat')
-				? `\\begin{alignedat}${inner}\\end{alignedat}`
-				: env.startsWith('gather')
-					? `\\begin{gathered}${inner}\\end{gathered}`
-					: env.startsWith('multline')
-						? `\\begin{gathered}${inner}\\end{gathered}`
-						: inner;
-		return `<div class="tp-display">${math(ctx, tex, true)}</div>`;
-	}
+	if (DISPLAY_ENVS.has(env)) return `<div class="tp-display">${math(ctx, displayTex(env, rawBody), true)}</div>`;
+	// Outside $…$ these are an error in LaTeX; shown as a formula all the same.
 	if (MATH_ONLY.has(env)) return `<div class="tp-display">${math(ctx, `\\begin{${env}}${rawBody}\\end{${env}}`, true)}</div>`;
 	if (env === 'itemize' || env === 'enumerate' || env === 'description') {
 		const tag = env === 'enumerate' ? 'ol' : 'ul';

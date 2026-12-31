@@ -1,10 +1,14 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { loadKatex, type Katex } from '../../lib/bloom/katex';
 	import SiteBar from '../../lib/bloom/SiteBar.svelte';
 	import { CosmoDoc } from '../../lib/tex/cosmoDoc.svelte';
 	import { STARTER, escapeHtml, firstErrorLine, texToPreviewHtml } from '../../lib/tex/preview';
+	import { Handwriting, type Photo } from '../../lib/tex/handwriting.svelte';
+	import PhotoPanel from '../../lib/tex/PhotoPanel.svelte';
+	import { scrollTo, typeIn } from '../../lib/tex/textarea';
+	import { choosePhotos, photosIn } from '../../lib/photo';
 
 	type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
 	type Tab = 'edit' | 'preview' | 'pdf' | 'log';
@@ -46,11 +50,14 @@
 	// ---- Preview (debounced) ----
 	let previewHtml = $state('');
 	let previewTimer: ReturnType<typeof setTimeout> | undefined;
+	let preview = $state<HTMLElement | undefined>();
+	/** A place in the source to bring into view, once it's drawn. */
+	let lookAt = $state(-1);
 
 	function renderMath(tex: string, display: boolean): string {
 		if (!katex) return `<code>${escapeHtml(tex)}</code>`;
 		try {
-			return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html', strict: 'ignore', trust: false });
+			return katex.renderToString(tex, { displayMode: display, throwOnError: false, errorColor: 'var(--mp-red)', output: 'html', strict: 'ignore', trust: false });
 		} catch {
 			return `<code class="tp-bad">${escapeHtml(tex)}</code>`;
 		}
@@ -58,16 +65,56 @@
 
 	$effect(() => {
 		const src = source;
+		const spot = lookAt;
 		void katex; // again once it's there
 		clearTimeout(previewTimer);
-		previewTimer = setTimeout(() => {
+		previewTimer = setTimeout(async () => {
 			try {
-				previewHtml = texToPreviewHtml(src, renderMath).html;
+				previewHtml = texToPreviewHtml(src, renderMath, spot).html;
 			} catch (e) {
 				previewHtml = `<p class="tp-bad">Preview error: ${escapeHtml(String(e))}</p>`;
 			}
+			if (spot < 0) return;
+			await tick();
+			preview?.querySelector('.tp-spot')?.scrollIntoView({ block: 'start' });
+			lookAt = -1;
 		}, 120);
 	});
+
+	// ---- Handwriting: a photo of a page, as LaTeX at the cursor ----
+	const hand = new Handwriting({
+		text: () => source,
+		cursor: () => editor?.selectionStart ?? source.length,
+		put: (from, to, text) => editor && typeIn(editor, from, to, text),
+		file: () => doc?.id,
+		arrived: (at) => {
+			lookAt = at;
+			updateCaret();
+		}
+	});
+	$effect(() => {
+		void source;
+		untrack(() => hand.edited());
+	});
+	const takesPhotos = $derived(isOwner && !zipFile);
+
+	function compare(p: Photo) {
+		tab = 'preview';
+		if (p.isIn) lookAt = p.span.from;
+	}
+	function onPaste(e: ClipboardEvent) {
+		// What's copied from a spreadsheet or a word processor is a picture too.
+		if (!takesPhotos || e.clipboardData?.getData('text/plain')) return;
+		const photos = photosIn(e.clipboardData);
+		if (photos.length) e.preventDefault();
+		hand.take(photos);
+	}
+	const hasPhotos = (e: DragEvent) => takesPhotos && [...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'));
+	function onDrop(e: DragEvent) {
+		if (!hasPhotos(e)) return;
+		e.preventDefault();
+		hand.take(photosIn(e.dataTransfer));
+	}
 
 	// ---- Draft autosave (this browser only) ----
 	let draftTimer: ReturnType<typeof setTimeout> | undefined;
@@ -103,6 +150,7 @@
 	async function openFromCosmo(id: string) {
 		try {
 			const opened = await CosmoDoc.open(id);
+			hand.leave();
 			zipFile = null;
 			source = opened.text;
 			fileName = opened.doc.name;
@@ -149,6 +197,7 @@
 		return () => {
 			document.removeEventListener('visibilitychange', leaving);
 			mq.removeEventListener('change', sync);
+			for (const p of [...hand.photos]) hand.close(p);
 			if (pdfUrl) URL.revokeObjectURL(pdfUrl);
 		};
 	});
@@ -165,8 +214,8 @@
 		if (e.key === 'Tab' && !e.shiftKey && editor) {
 			e.preventDefault();
 			const { selectionStart: a, selectionEnd: b } = editor;
-			source = source.slice(0, a) + '  ' + source.slice(b);
-			void tick().then(() => editor?.setSelectionRange(a + 2, a + 2));
+			typeIn(editor, a, b, '  ');
+			editor.setSelectionRange(a + 2, a + 2);
 		}
 	}
 
@@ -186,8 +235,7 @@
 		const end = start + (lines[line - 1]?.length ?? 0);
 		editor.focus();
 		editor.setSelectionRange(start, end);
-		const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
-		editor.scrollTop = Math.max(0, (line - 4) * lineHeight);
+		scrollTo(editor, start);
 		updateCaret();
 	}
 
@@ -209,6 +257,7 @@
 			return;
 		}
 		leaveCosmo();
+		hand.leave();
 		zipFile = null;
 		source = await f.text();
 		fileName = f.name;
@@ -226,6 +275,7 @@
 
 	function newDocument() {
 		leaveCosmo();
+		hand.leave();
 		zipFile = null;
 		source = STARTER;
 		fileName = 'main.tex';
@@ -322,6 +372,7 @@
 			<button type="button" class="btn" onclick={() => fileInput?.click()}>Open</button>
 			<button type="button" class="btn" onclick={downloadTex} disabled={!!zipFile}>Download .tex</button>
 			<button type="button" class="btn ghost" onclick={newDocument}>New</button>
+			{#if isOwner}<button type="button" class="btn" disabled={!takesPhotos} onclick={async () => hand.take(await choosePhotos({ many: true }))} title="Handwriting or a printed page, as LaTeX at the cursor">From a photo</button>{/if}
 			<input bind:this={fileInput} type="file" accept=".tex,.zip" hidden onchange={(e) => openFile((e.currentTarget as HTMLInputElement).files)} />
 		</div>
 		<div class="tb-right">
@@ -375,7 +426,7 @@
 		</div>
 	{/if}
 
-	<div class="panes" class:phone={isPhone} class:wide-view={tab === 'pdf' && !isPhone}>
+	<div class="panes" class:phone={isPhone} class:wide-view={tab === 'pdf' && !isPhone} class:with-photo={hand.shown}>
 		<section class="pane editor-pane" class:hidden={isPhone && tab !== 'edit'}>
 			<textarea
 				bind:this={editor}
@@ -389,9 +440,18 @@
 				onkeydown={onEditorKey}
 				onkeyup={updateCaret}
 				onclick={updateCaret}
+				onpaste={onPaste}
+				ondragover={(e) => hasPhotos(e) && e.preventDefault()}
+				ondrop={onDrop}
 			></textarea>
 			<div class="editor-foot">Line {caret.line}, column {caret.col} · {lineCount} lines · {!doc ? 'draft saved in this browser' : doc.state === 'saved' ? 'saved in Cosmo' : doc.state === 'saving' ? 'saving...' : doc.state === 'changed' ? 'not saved' : `not saved: ${doc.error}`}</div>
 		</section>
+
+		{#if hand.shown}
+			<div class="photo" class:small={isPhone && tab !== 'preview'}>
+				<PhotoPanel {hand} {source} small={isPhone && tab !== 'preview'} oncompare={compare} ongo={goToLine} />
+			</div>
+		{/if}
 
 		<section class="pane view-pane" class:hidden={isPhone && tab === 'edit'}>
 			{#if !isPhone}
@@ -404,7 +464,7 @@
 				</div>
 			{/if}
 			{#if tab === 'preview' || (tab === 'edit' && !isPhone)}
-				<article class="preview">
+				<article class="preview" bind:this={preview}>
 					{@html previewHtml}
 				</article>
 				<p class="hint">Quick preview: math, sections, lists and text. Packages, layout and references only show up in the PDF.</p>
@@ -563,23 +623,71 @@
 		flex: 1;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: 0.75rem;
+		padding: 0 1rem 1rem;
 		transition: grid-template-columns 0.2s ease;
 	}
 	/* The PDF gets more room than the source while it's being read. */
 	.panes.wide-view {
 		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-		gap: 0.75rem;
-		padding: 0 1rem 1rem;
+	}
+	.photo {
+		display: grid;
+		min-width: 0;
 		min-height: 0;
+	}
+	/* The panes fill the window and scroll by themselves, so the source, a photo and the preview can be
+	   next to each other wherever they are. */
+	@media (min-width: 821px) {
+		.tex-app {
+			height: 100dvh;
+			min-height: 34rem;
+		}
+		.panes {
+			min-height: 0;
+		}
+		.panes.with-photo {
+			grid-template-rows: minmax(0, 11fr) minmax(0, 9fr);
+		}
+		.with-photo .editor-pane {
+			grid-row: 1 / 3;
+		}
+	}
+	@media (min-width: 1100px) {
+		.panes.with-photo {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			grid-template-rows: minmax(0, 1fr);
+		}
+		.with-photo .editor-pane {
+			grid-row: auto;
+		}
 	}
 	.panes.phone {
 		grid-template-columns: minmax(0, 1fr);
+	}
+	/* On a phone it stays in view above the preview, which scrolls under it. */
+	.phone .photo {
+		order: -1;
+	}
+	.phone .photo:not(.small) {
+		position: sticky;
+		top: env(safe-area-inset-top, 0px);
+		z-index: 2;
+		height: 48dvh;
+		border-radius: 18px;
+		box-shadow: 0 0 0 0.5rem var(--mp-bg);
+	}
+	.preview :global(.tp-spot) {
+		scroll-margin-top: 1rem;
+	}
+	.phone .preview :global(.tp-spot) {
+		scroll-margin-top: calc(50dvh + env(safe-area-inset-top, 0px));
 	}
 	.pane {
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
-		min-height: 70vh;
+		min-height: 0;
 		background: var(--card);
 		border-radius: 18px;
 		overflow: hidden;
@@ -590,7 +698,7 @@
 	.editor {
 		flex: 1;
 		width: 100%;
-		min-height: 60vh;
+		min-height: 0;
 		box-sizing: border-box;
 		resize: none;
 		border: none;
@@ -869,7 +977,7 @@
 	.pdf {
 		flex: 1;
 		width: 100%;
-		min-height: 65vh;
+		min-height: 0;
 		border: none;
 		background: #fff;
 	}
@@ -889,6 +997,28 @@
 		font: 400 0.86rem var(--ui-font);
 		color: var(--mp-text-muted);
 	}
+	/* 44 px to touch, and iOS zooms in on what's smaller than 16 px. */
+	@media (pointer: coarse) {
+		.btn,
+		.name,
+		select,
+		.tabs button,
+		.banner input {
+			box-sizing: border-box;
+			min-height: 44px;
+		}
+		a.btn,
+		.where {
+			display: inline-flex;
+			align-items: center;
+		}
+		.editor,
+		.name,
+		select,
+		.banner input {
+			font-size: 16px;
+		}
+	}
 	@media (max-width: 820px) {
 		.toolbar {
 			padding: 0.5rem 0.75rem;
@@ -899,6 +1029,9 @@
 		}
 		.panes {
 			padding: 0 0.75rem 0.75rem;
+		}
+		.pane {
+			min-height: 70vh;
 		}
 		.banner,
 		.status,

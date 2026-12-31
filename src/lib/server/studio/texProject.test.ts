@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { readZip } from '../search/zip.ts';
-import { filesNamed, texProject } from './texProject.ts';
+import { filesNamed, texProject, texSources } from './texProject.ts';
 
 function folder(t: { after(fn: () => void): void }, files: Record<string, string>): string {
 	const dir = mkdtempSync(join(tmpdir(), 'tex-'));
@@ -49,6 +49,26 @@ test('a document by itself needs no zip, and nothing outside its folder is read'
 test('too much is refused', async (t) => {
 	const dir = folder(t, { 'a.tex': String.raw`\includegraphics{big}`, 'big.png': 'x'.repeat(3000) });
 	await assert.rejects(texProject(dir, 'a.tex', 1000), /over 0 MB/);
+});
+
+test('the text that goes with a document, and with a chapter of it', async (t) => {
+	const root = folder(t, {
+		'secret.tex': String.raw`\documentclass{article}\input{thesis/main}\input{thesis/parts/one}`,
+		'thesis/main.tex': String.raw`\documentclass{book}\usepackage{mine}\input{parts/one}\input{parts/two}\includegraphics{big}`,
+		'thesis/mine.sty': String.raw`\newcommand{\R}{\mathbb{R}}`,
+		'thesis/big.png': 'x'.repeat(100),
+		'thesis/parts/one.tex': 'one',
+		'thesis/parts/two.tex': 'two',
+		'thesis/parts/loose.tex': 'in nothing',
+		'alone.tex': 'just this'
+	});
+	assert.deepEqual((await texSources(root, 'thesis/main.tex')).sort(), [String.raw`\newcommand{\R}{\mathbb{R}}`, 'one', 'two']);
+	const chapter = await texSources(root, 'thesis/parts/one.tex');
+	assert.equal(chapter.length, 3);
+	assert.ok(chapter[0].includes('{book}') && !chapter.includes('one'));
+	assert.deepEqual(await texSources(root, 'thesis/parts/loose.tex'), []);
+	assert.deepEqual(await texSources(root, 'alone.tex'), []);
+	await assert.rejects(texSources(root, 'gone.tex'), /isn’t there/);
 });
 
 test('names in all the ways LaTeX has them', () => {

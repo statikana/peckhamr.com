@@ -18,7 +18,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/notes` | Class notes from my Obsidian vault, read-only. Private, except those with a `published:` day |
 | `/courses` | UMich course planner. A repo and service of its own: [statikana/courses](https://github.com/statikana/courses) |
 | `/studio` | Convert, trim, OCR and transcribe media, in the browser or on the rig |
-| `/tex` | LaTeX editor with a live preview, and PDFs built on the rig |
+| `/tex` | LaTeX editor with a live preview, and PDFs built on the rig. For me also from a photo of handwriting |
 | `/magic` | Commander with friends. A service of its own: this site passes requests on and signs players in |
 | `/terminal` | The site as a shell |
 | `/cosmo` | My files: share and upload links, search inside them, shared clipboard, class notes, and Ask, which answers questions from all of it. Also shows the rig's disks. Only for me, and for people with a link |

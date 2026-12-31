@@ -376,6 +376,39 @@ test('links: a stranger reads one, and sends a file through another', async () =
 	assert.equal(await status(`/cosmo/api/key?token=${'0'.repeat(24)}`), 404);
 });
 
+test('TeX: a photo of handwriting goes in where the cursor was, and one undo takes it out', async () => {
+	const photo = { name: 'page.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') };
+	const page = await site.open('/tex/', { owner: true });
+	const editor = page.locator('.editor');
+	const choose = async () => {
+		const chooser = page.waitForEvent('filechooser');
+		await page.getByRole('button', { name: 'From a photo' }).click();
+		await (await chooser).setFiles(photo);
+	};
+	await editor.fill('\\newcommand{\\ket}[1]{|#1\\rangle}\n\\begin{document}\nFirst.\n\nLast.\n\\end{document}');
+	await editor.evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(t.value.indexOf('First.') + 6, t.value.indexOf('First.') + 6));
+	await choose();
+	await sees(page, /AI isn’t answering/);
+	let asked = '';
+	site.model = ({ messages }) => {
+		asked = messages[0].content;
+		assert.match(messages[0].images![0], /^\/9j\//, 'a JPEG');
+		return '```latex\nThen $\\ket{0}$.\n```';
+	};
+	await page.getByRole('button', { name: 'Try again' }).click();
+	await page.getByRole('button', { name: 'Line 3', exact: true }).waitFor();
+	assert.match(asked, /\\newcommand\{\\ket\}/);
+	assert.match(await editor.inputValue(), /First\. Then \$\\ket\{0\}\$\.\n\nLast\./);
+	await editor.press('ControlOrMeta+z');
+	await sees(page, 'Taken out again.');
+	assert.match(await editor.inputValue(), /First\.\n\nLast\./);
+	site.model = null;
+
+	const stranger = await site.open('/tex/');
+	assert.equal(await stranger.getByRole('button', { name: 'From a photo' }).count(), 0);
+	assert.equal(await stranger.evaluate(async () => (await fetch('/api/tex', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status), 401);
+});
+
 test('Studio works in the browser: words in a picture, and a sound as MP3', async () => {
 	const page = await site.open('/studio/');
 	const words = await page.evaluate(() => {

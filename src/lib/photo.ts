@@ -1,12 +1,14 @@
 /**
  * A photo made smaller in the browser before it's sent: a phone's are 3 to 12 MB, and what looks at them
- * doesn't need that. It's drawn again, so it's upright and no longer says where it was taken.
+ * doesn't need that. It's drawn again, so it's upright and no longer says where it was taken. `turns`: a
+ * quarter to the right each, for a page that was photographed lying down, when a phone can't tell what's up.
  */
-export async function smallPhoto(photo: Blob, longest: number, { type = 'image/jpeg', quality = 0.86 } = {}): Promise<Blob> {
+export async function smallPhoto(photo: Blob, longest: number, { type = 'image/jpeg', quality = 0.86, turns = 0 } = {}): Promise<Blob> {
 	const bitmap = await createImageBitmap(photo).catch(() => null);
 	if (!bitmap) throw new Error('This browser can’t open that picture. Try a JPEG or PNG.');
 	const scale = Math.min(1, longest / Math.max(bitmap.width, bitmap.height));
-	const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(bitmap.width * scale)), height: Math.max(1, Math.round(bitmap.height * scale)) });
+	const [w, h] = [bitmap.width, bitmap.height].map((n) => Math.max(1, Math.round(n * scale)));
+	const canvas = Object.assign(document.createElement('canvas'), turns % 2 ? { width: h, height: w } : { width: w, height: h });
 	const ctx = canvas.getContext('2d')!;
 	ctx.imageSmoothingQuality = 'high';
 	if (type === 'image/jpeg') {
@@ -14,7 +16,9 @@ export async function smallPhoto(photo: Blob, longest: number, { type = 'image/j
 		ctx.fillStyle = '#fff';
 		ctx.fillRect(0, 0, canvas.width, canvas.height);
 	}
-	ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+	ctx.translate(canvas.width / 2, canvas.height / 2);
+	ctx.rotate((turns * Math.PI) / 2);
+	ctx.drawImage(bitmap, -w / 2, -h / 2, w, h);
 	bitmap.close();
 	const drawn = await new Promise<Blob | null>((done) => canvas.toBlob(done, type, quality));
 	if (!drawn) throw new Error('That picture is too big for this browser.');

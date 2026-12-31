@@ -182,3 +182,17 @@ test('a dense two-column exam sheet renders without leaking TeX', () => {
 	assert.match(out, /<div class="tp-cols"/);
 	assert.match(out, /<em>Why:<\/em>/);
 });
+
+test('a place in the source is found back in the preview', () => {
+	/** What comes right after the spot where the | was. */
+	const at = (src: string) => {
+		const out = texToPreviewHtml(src.replace('|', ''), math, src.indexOf('|')).html;
+		assert.doesNotMatch(out, /\uE000/);
+		return out.split('<span class="tp-spot"></span>')[1]?.replace(/<[^>]*>/g, '').trim().slice(0, 12);
+	};
+	assert.equal(at('One.\n\n|Two $a$.'), 'Two [I:a].');
+	assert.equal(at('One.\n|\\[ x \\]'), '[D:x]');
+	assert.equal(at('\\begin{align*}\na &= b \\\\\n|c &= d\n\\end{align*}'), '[D:\\begin{al');
+	assert.equal(at('\\begin{itemize}\n\\item one\n|\\item two\n\\end{itemize}'), 'two');
+	assert.equal(at('|\\section{Two}\nThree'), 'Two\nThree'.trim());
+});
