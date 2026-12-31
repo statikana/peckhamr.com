@@ -137,7 +137,14 @@ export class MediaWork {
 	add(action: MediaAction, at = this.editor.steps.length) {
 		const { item } = this;
 		const step = this.editor.add(action, { at });
-		if (!item?.known) return step;
+		if (item?.known) this.#suit(step, item);
+		// The first file waits for the converter, 31 MB: someone has added a step by then.
+		else void item?.ready.then(() => item === this.item && this.#suit(step, item));
+		return step;
+	}
+	#suit(step: Step, item: Item) {
+		const at = this.editor.steps.findIndex((s) => s.id === step.id);
+		if (at < 0 || !item.known) return;
 		const before = this.flowAt(at);
 		const now = Math.round(this.player.time * 100) / 100;
 		const better: Record<string, object> = {
@@ -151,8 +158,7 @@ export class MediaWork {
 			channels: { to: before.channels === 1 ? 'stereo' : 'mono' },
 			fade: { picture: before.video }
 		};
-		this.editor.better(step, (better[action.id] as Record<string, unknown>) ?? {});
-		return step;
+		this.editor.better(step, (better[step.do] as Record<string, unknown>) ?? {});
 	}
 
 	// ---------------------------------------------------------------- what's seen

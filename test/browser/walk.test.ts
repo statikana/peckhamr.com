@@ -550,9 +550,9 @@ test('Studio works in the browser: a picture through a stack, its words, and a s
 	wav.write('data', 36);
 	wav.writeUInt32LE(16_000, 40);
 	await input.setInputFiles({ name: 'quiet.wav', mimeType: 'audio/wav', buffer: wav });
-	await sees(page, 'WAV, as it came');
+	// Tapped while the file is still being opened: it's a format for sound all the same.
 	await button('Convert').click();
-	await page.getByRole('radio', { name: 'MP3' }).click();
+	await sees(page, /Convert to MP3/);
 	const save = page.getByRole('article', { name: 'The result' }).getByRole('button', { name: 'Save', exact: true });
 	const [mp3] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), save.click()]);
 	assert.equal(mp3.suggestedFilename(), 'quiet.mp3');
