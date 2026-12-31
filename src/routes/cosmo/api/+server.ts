@@ -5,6 +5,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { isRunner, requireOwner } from '../../../lib/server/auth/auth.ts';
 import { no, type Action } from '../../../lib/server/cosmo/api/call.ts';
+import * as ask from '../../../lib/server/cosmo/api/ask.ts';
 import * as capture from '../../../lib/server/cosmo/api/capture.ts';
 import * as devices from '../../../lib/server/cosmo/api/devices.ts';
 import * as files from '../../../lib/server/cosmo/api/files.ts';
@@ -24,7 +25,7 @@ export const trailingSlash = 'ignore';
 const PUBLIC_GET = new Map(Object.entries({ device_status: jobs.deviceStatus, studio_job: jobs.studioJob, studio_download: jobs.studioDownload }));
 
 const GET_ACTIONS = new Map<string, Action>(
-	Object.entries({ list, download: files.download, locate: files.locate, transcript: files.transcript, zip: files.zip, place: playback.place, keys: links.keys, clipboard: devices.clipboard, push_devices: devices.pushDevices, captures: capture.captures, capture_words: capture.captureWords })
+	Object.entries({ list, download: files.download, locate: files.locate, transcript: files.transcript, zip: files.zip, place: playback.place, keys: links.keys, clipboard: devices.clipboard, push_devices: devices.pushDevices, captures: capture.captures, capture_words: capture.captureWords, asks: ask.asks, ask: ask.conversation, ask_about: ask.about, ask_photo: ask.photo })
 );
 
 /** These rename, move or remove things: nothing else may touch the folder meanwhile. */
@@ -60,7 +61,11 @@ const POST_ACTIONS = new Map<string, Action>(
 		push_remove: devices.pushRemove,
 		laptop_copy: devices.laptopCopy,
 		capture_retry: capture.captureRetry,
-		capture_link: capture.captureLink
+		capture_link: capture.captureLink,
+		ask: ask.ask,
+		ask_again: ask.again,
+		ask_stop: ask.stop,
+		ask_delete: ask.remove
 	})
 );
 

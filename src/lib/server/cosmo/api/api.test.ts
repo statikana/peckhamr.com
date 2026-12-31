@@ -151,11 +151,11 @@ test('a form upload, and a big file in parts', async (t) => {
 test('strangers get nothing but what a job’s id opens', async (t) => {
 	const c = await cosmo(t);
 	const file = await c.upload('secret.txt', 's');
-	for (const q of ['', '?action=list', `?action=download&id=${file.id}`, `?action=zip&id=${file.id}`, '?action=keys', '?action=clipboard', '?action=nonsense']) {
+	for (const q of ['', '?action=list', `?action=download&id=${file.id}`, `?action=zip&id=${file.id}`, '?action=keys', '?action=clipboard', '?action=asks', '?action=ask&id=0123456789abcdef', '?action=ask_about&about=notes', '?action=ask_photo&id=0123456789abcdef&n=1', '?action=nonsense']) {
 		assert.equal((await c.get(q, {})).status, 401, q);
 	}
 	const json = { 'content-type': 'application/json' };
-	for (const action of ['trash', 'empty_trash', 'create_key', 'clipboard', 'push_subscribe', 'runner_claim', 'upload_start', '']) {
+	for (const action of ['trash', 'empty_trash', 'create_key', 'clipboard', 'push_subscribe', 'runner_claim', 'upload_start', 'ask', 'ask_again', 'ask_stop', 'ask_delete', '']) {
 		assert.equal((await c.post({ headers: json, body: JSON.stringify({ action, id: file.id }) })).status, 401, action);
 	}
 	assert.equal((await c.post({ headers: { 'content-type': 'text/plain' }, body: 'x' })).status, 401);
@@ -266,4 +266,33 @@ test('where a recording was left stays with the file, and the last one to play i
 	assert.equal((await c.get(`?action=place&id=${id}`, {})).status, 401);
 	await c.do('delete_forever', { target_type: 'file', id });
 	assert.equal(await read(), null);
+});
+
+test('Ask: only a photo is taken as one, it’s served as what it is, and an answer comes as lines', async (t) => {
+	const c = await cosmo(t);
+	replaceServices({ ...services(), env: { OLLAMA_URL: 'http://127.0.0.1:1' } });
+	const id = '0123456789abcdef';
+	const photo = (bytes: string | Buffer) => c.do('ask', { id, n: 1, question: '', photo: Buffer.from(bytes).toString('base64') });
+	assert.equal((await photo('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')).status, 415);
+	assert.equal((await photo(Buffer.concat([Buffer.from('ffd8ff', 'hex'), Buffer.alloc(9 * 1024 ** 2)]))).status, 413);
+	for (const bad of [{ id, n: 1, question: ' ' }, { id: '../../x', n: 1, question: 'x' }, { id, n: 0, question: 'x' }, { id, n: '1', question: 'x' }]) assert.equal((await c.do('ask', bad)).status, 400, JSON.stringify(bad));
+	assert.equal((await c.get(`?action=ask&id=${id}`)).status, 404);
+
+	const jpeg = Buffer.from('ffd8ff0102', 'hex');
+	assert.equal((await photo(jpeg)).status, 200);
+	const served = await c.get(`?action=ask_photo&id=${id}&n=1`);
+	assert.deepEqual([served.headers.get('content-type'), served.headers.get('x-content-type-options'), Buffer.from(await served.arrayBuffer())], ['image/jpeg', 'nosniff', jpeg]);
+	assert.equal((await c.get(`?action=ask_photo&id=${id}&n=2`)).status, 404);
+
+	const lines = (await (await c.get(`?action=ask&id=${id}`)).text()).trim().split('\n').map((l) => JSON.parse(l));
+	assert.equal(lines[0].turns[0].photo, 'image/jpeg');
+	assert.match((lines[1] ?? lines[0].turns[0]).error, /paused while a game/);
+	const { asks } = (await (await c.get('?action=asks&limit=3')).json()) as any;
+	assert.deepEqual([asks.length, asks[0].title, asks[0].photo], [1, 'A photo', true]);
+
+	const file = await c.upload('notes.txt', 'words');
+	const about = (await (await c.get(`?action=ask_about&about=file:${file.id}`)).json()) as any;
+	assert.deepEqual([about.name, about.soon, 'scope' in about], ['notes.txt', true, false]);
+	await c.do('ask_delete', { id });
+	assert.equal((await c.get(`?action=ask_photo&id=${id}&n=1`)).status, 404);
 });

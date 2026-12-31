@@ -64,14 +64,22 @@ export async function* writing(ask: ModelAsk): AsyncGenerator<string> {
 	const res = await chat(ask, { stream: true });
 	const dec = new TextDecoder();
 	let rest = '';
-	for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-		const lines = (rest + dec.decode(chunk, { stream: true })).split('\n');
-		rest = lines.pop()!;
-		for (const l of lines) {
-			if (!l.trim()) continue;
-			const d = JSON.parse(l) as { message?: { content?: string }; error?: string };
-			if (d.error) throw new Error(`The rig’s AI stopped: ${d.error}`);
-			if (d.message?.content) yield d.message.content;
+	let done = false;
+	try {
+		for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+			const lines = (rest + dec.decode(chunk, { stream: true })).split('\n');
+			rest = lines.pop()!;
+			for (const l of lines) {
+				if (!l.trim()) continue;
+				const d = JSON.parse(l) as { message?: { content?: string }; error?: string; done?: boolean };
+				if (d.error) throw new Error(`The rig’s AI stopped: ${d.error}`);
+				if (d.message?.content) yield d.message.content;
+				done ||= !!d.done;
+			}
 		}
+	} catch (err) {
+		// A connection that's cut is a TypeError that only says "terminated".
+		if (!(err instanceof TypeError) || ask.signal?.aborted) throw err;
 	}
+	if (!done) throw new ModelAway('The rig’s AI stopped halfway. It was turned off, or paused for a game.');
 }

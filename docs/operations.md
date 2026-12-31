@@ -37,7 +37,7 @@ Push to `master`. Within two minutes the rig builds the newest commit whose test
 | `/srv/vault` | The Obsidian vault |
 | `/var/lib/peckhamr/db/site.sqlite` | Everything else that's real: accounts, keys, Cosmo's index, jobs |
 | `/var/lib/peckhamr/db/index.sqlite` | What search and notes read. Delete it and it fills again, which takes the GPU a few hours |
-| `/var/lib/peckhamr/files` | Nightly dumps of `site.sqlite` (`backups/`, 30 days), work in progress |
+| `/var/lib/peckhamr/files` | Nightly dumps of `site.sqlite` (`backups/`, 30 days), photos asked about (`ask/`, not in the dumps), work in progress |
 | `/var/lib/magic` | Magic's database |
 
 Once a day the laptop copies all of it to `~/backups`, except the vault, which it has anyway and which is on GitHub too. There's no copy outside the house, on purpose.

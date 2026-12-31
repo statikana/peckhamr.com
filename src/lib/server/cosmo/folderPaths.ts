@@ -14,3 +14,16 @@ export async function folderPaths(db: Database): Promise<Map<string, string>> {
 	for (const r of rows) pathOf(r.id);
 	return out;
 }
+
+/** A folder and every one below it. UNION (not UNION ALL) stops at a loop. */
+export async function withSubfolders(db: Database, ownerId: string, id: string): Promise<string[]> {
+	const res = await db
+		.prepare(
+			`WITH RECURSIVE t(id) AS (
+			   SELECT ?1 UNION SELECT f.id FROM drive_folders f JOIN t ON f.parent_id = t.id WHERE f.owner_id = ?2
+			 ) SELECT id FROM t`
+		)
+		.bind(id, ownerId)
+		.all<{ id: string }>();
+	return res.results.map((r) => r.id);
+}

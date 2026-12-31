@@ -2,25 +2,13 @@
 import { OWNER_NAME } from '../../auth/owner.ts';
 import { note } from '../../platform/activity.ts';
 import { keepDuplicates } from '../duplicates.ts';
+import { withSubfolders } from '../folderPaths.ts';
 import { deleteKeysForTarget } from '../keys.ts';
 import { addFolder, change, freeFromTrash, newFolderId, removeFile, removeFolder, trashInside } from '../rows.ts';
 import { services } from '../../platform/services.ts';
 import { cleanName, isFolder, no, ok, type Action, type Call } from './call.ts';
 
 const kind = (body: Call['body']) => (isFolder(body) ? 'folder' : 'file');
-
-/** The folder and everything below it. UNION (not UNION ALL) stops at a loop. */
-async function withSubfolders(db: Database, ownerId: string, id: string): Promise<string[]> {
-	const res = await db
-		.prepare(
-			`WITH RECURSIVE t(id) AS (
-			   SELECT ?1 UNION SELECT f.id FROM drive_folders f JOIN t ON f.parent_id = t.id WHERE f.owner_id = ?2
-			 ) SELECT id FROM t`
-		)
-		.bind(id, ownerId)
-		.all<{ id: string }>();
-	return res.results.map((r) => r.id);
-}
 
 async function insertFolder(db: Database, ownerId: string, name: string, parentId: string, color: string, now: number): Promise<string> {
 	const id = newFolderId(now);

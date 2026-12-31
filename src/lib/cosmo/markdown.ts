@@ -7,6 +7,7 @@
  * link. MarkdownView always runs it through DOMPurify with SANITIZE.
  */
 import { Marked, type TokenizerAndRendererExtension, type Tokens } from 'marked';
+import { CITED, numbersIn } from '../search/cited.ts';
 
 export function escapeHtml(s: string): string {
 	return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -150,14 +151,14 @@ function build(notes?: NoteLinks): Marked {
 	return md;
 }
 
-/** [2] or [2, 5] */
+const CITATION = new RegExp(String.raw`^${CITED}(?!\(|\[\D)`);
 const citation = (cite: (n: number) => string | null): TokenizerAndRendererExtension => ({
 	name: 'citation',
 	level: 'inline',
 	start: (src: string) => src.match(/\[\d/)?.index,
 	tokenizer(src: string) {
-		const m = /^\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\(|\[\D)/.exec(src);
-		return m ? { type: 'citation', raw: m[0], numbers: m[1].split(',').map(Number) } : undefined;
+		const m = CITATION.exec(src);
+		return m ? { type: 'citation', raw: m[0], numbers: numbersIn(m[1]) } : undefined;
 	},
 	renderer: ({ raw, numbers }) => {
 		const links = (numbers as number[]).map((n) => [n, cite(n)] as const);

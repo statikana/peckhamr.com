@@ -21,7 +21,7 @@ import { env, services } from '../../../lib/server/platform/services.ts';
 import { KeyError } from '../../../lib/server/cosmo/keys.ts';
 import { COSMO_KEY } from '../../../lib/server/cosmo/tree.ts';
 import { addPhoto, deleteUpload, fileUpload, listUploads, noteCourses, queueLecture } from '../../../lib/server/notes/jobs.ts';
-import { ask, passagesFor } from '../../../lib/server/search/ask.ts';
+import { passagesFor } from '../../../lib/server/search/ask.ts';
 import { lecturesArrived, saveLecturesSeen } from '../../../lib/server/notes/arrivals.ts';
 import { queueRecordingBatch } from '../../../lib/server/notes/batch.ts';
 import { examKey, examTalk, hideMention } from '../../../lib/server/notes/examTalk.ts';
@@ -130,8 +130,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
  *   {action:'file_upload', id, course, date} files a page that was waiting
  *   {action:'delete_upload', id}
  *   {action:'lecture', file, course, date}   notes from a recording in Cosmo; answers with a job id
- *   {action:'ask', question, course, notes_only, before} an answer from the notes and Cosmo's files, streamed (search/ask.ts)
- *   {action:'passages', question, course, notes_only, limit}  what it would answer from, for the chat's models (its token may only do this)
+ *   {action:'passages', question, course, notes_only, limit}  what Ask would answer from, for the chat's models (its token may only do this)
  *   {action:'recording_batch', folder, op: lecture_notes|transcribe, course} every recording in a Cosmo folder, queued in the background (notes/batch.ts)
  *   {action:'hide_mention', file, at, said, hidden}  a remark about an exam that's wrong, or not after all
  *   {action:'lectures_seen', folders, needs, until} the laptop looked for new lectures (notes/arrivals.ts)
@@ -174,15 +173,6 @@ export const POST: RequestHandler = async ({ request }) => {
 			if (!s('file') || !s('said') || !Number.isInteger(body.at)) throw new KeyError('Which remark?', 400);
 			await hideMention(site, { file: s('file'), at: Number(body.at), said: s('said').slice(0, 300), hidden: body.hidden !== false }, now);
 			return jsonResponse({ ok: true });
-		}
-		if (body.action === 'ask') {
-			if (!s('question')) throw new KeyError('Ask something', 400);
-			const before = (Array.isArray(body.before) ? body.before : []).map((t: Record<string, unknown>) => ({ question: String(t?.question || ''), answer: String(t?.answer || '') }));
-			return new Response(ask(index, { question: s('question').slice(0, 2000), course: s('course'), notesOnly: body.notes_only === true, before }, request.signal, fetch, (q) => {
-				site.prepare('INSERT INTO questions (at, question, course, found, outcome) VALUES (?, ?, ?, ?, ?)').bind(now, q.question, q.course, JSON.stringify(q.found), q.outcome).run().catch((err) => console.error('[ask]', err));
-			}), {
-				headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' }
-			});
 		}
 		if (body.action === 'recording_batch') {
 			const tree = services().cosmo;

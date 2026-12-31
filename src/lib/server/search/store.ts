@@ -7,6 +7,8 @@
  */
 
 export type PassageKind = 'note' | 'pdf' | 'slides' | 'doc' | 'text' | 'transcript' | 'ocr';
+/** For the model, which weighs an official solution differently than a transcript. */
+export const KINDS: Record<PassageKind, string> = { note: 'their notes', pdf: 'PDF', slides: 'slides', doc: 'document', text: 'text file', transcript: 'lecture recording, transcribed', ocr: 'picture, read by OCR' };
 
 export interface Passage {
 	kind: PassageKind;

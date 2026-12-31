@@ -7,7 +7,7 @@
  *                                        photos of pages (migrations: auth/, drive/); backed up nightly
  *   db/index.sqlite                      what can be rebuilt: the vault's notes, and the passages search and
  *                                        Ask look through (migrations: index/); not backed up
- *   files/                               note images, uploads, Studio jobs, nightly dumps
+ *   files/                               note images, uploads, photos in Ask, Studio jobs, nightly dumps
  *   cosmo/                               Cosmo Drive's files, a real folder ($COSMO_ROOT; /srv/cosmo on the rig)
  *
  * One instance per process, kept on globalThis: server/site/main.ts is bundled separately from

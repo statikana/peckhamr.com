@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sectionsOf } from '../../notes/sections.ts';
 import { openSqlite } from '../platform/sqlite.ts';
-import { ask, findPassages, passagesFor } from './ask.ts';
+import { ask, findPassages, passagesFor, type Asking, type Step } from './ask.ts';
 import { fileSource, noteSource, replacePassages } from './store.ts';
 import { DIMS, embedPending } from './vectors.ts';
 
@@ -35,24 +35,23 @@ function rig(best: number[]) {
 	}) as unknown as typeof fetch;
 	return { asked, model };
 }
-const read = async (s: ReadableStream<Uint8Array>) => (await new Response(s).text()).trim().split('\n').map((l) => JSON.parse(l));
+const read = async (steps: AsyncGenerator<Step>) => {
+	const out: any[] = [];
+	for await (const s of steps) out.push(s);
+	return out;
+};
 
 test('answers from everything, with numbered sources that say where', async () => {
 	const db = await material();
 	const { asked, model } = rig([1]);
 	assert.deepEqual(await embedPending(db, 1000, model), { made: 7, left: 0 });
-	const kept: unknown[] = [];
-	const lines = await read(ask(db, { question: 'and for two of them?', before: [{ question: 'what does one photon do?', answer: 'a0' }] }, undefined, model, (q) => kept.push(q)));
-	assert.equal(lines[0].state, 'reading');
-	const { sources } = lines[1];
+	const [whole, reading, { sources, read: extent }, ...text] = await read(ask(db, { question: 'and for two of them?', before: [{ question: 'what does one photon do?', answer: 'a0' }] }, undefined, model));
+	assert.deepEqual([whole, reading, extent], [{ whole: 'Why do two photons leave a beam splitter together?' }, { reading: 6 }, '']);
 	assert.deepEqual([sources[0].n, sources[0].kind, sources[0].id, sources[0].place], [1, 'note', 'quantum/hom.md', 'Hong-Ou-Mandel effect']);
 	const recording = sources.find((s: { kind: string; at: number }) => s.kind === 'transcript' && s.at === 720);
 	assert.deepEqual([recording.id, recording.title, recording.place], ['fil_rec', '2026-11-09 lecture.mp4', '12:00']);
 	assert.ok(!sources.some((s: { id: string }) => s.id === 'quantum/index.md'), 'a list of links is no source');
-	assert.equal(lines.slice(2, -1).map((l) => l.text).join(''), 'They bunch [1].');
-	assert.deepEqual(lines.at(-1), { done: true });
-	const [q] = kept as Array<{ question: string; found: Array<{ source: string }>; outcome: string }>;
-	assert.deepEqual([q.question, q.found[0].source, q.outcome], ['Why do two photons leave a beam splitter together?', 'note:quantum/hom.md', 'done'], 'kept as a question that means something by itself');
+	assert.equal(text.map((l) => l.text).join(''), 'They bunch [1].');
 
 	const [plan, rank, answer] = asked;
 	assert.match(plan.messages[0].content, /what does one photon do\?/, 'the follow-up is made whole from what was asked before');
@@ -104,7 +103,7 @@ test('only one course, or only notes; and what happens when the rig’s AI is aw
 	const off = (async () => {
 		throw new TypeError('fetch failed');
 	}) as unknown as typeof fetch;
-	assert.match((await read(ask(db, { question: 'x' }, undefined, off)))[0].error, /paused while a game/);
+	await assert.rejects(read(ask(db, { question: 'x' }, undefined, off)), /paused while a game/);
 	const sources = async (scope: { course?: string; notesOnly?: boolean }) => [...new Set((await findPassages(db, 'photons time constant', [], scope, off)).map((h) => h.source))].sort();
 	assert.deepEqual(await sources({ course: 'physics' }), ['note:physics/rc.md'], 'found by words, without the AI');
 	assert.deepEqual(await sources({ course: 'quantum' }), ['file:fil_rec', 'note:quantum/hom.md']);
@@ -129,7 +128,7 @@ test('what a plain question sends to the rig’s models, word for word', async (
 		return Response.json({ message: { content: rest.format.properties.best ? '{"best":[2]}' : '{"question":"Why do two photons leave a beam splitter together?","searches":["Hong-Ou-Mandel","photon bunching"]}' } });
 	}) as unknown as typeof fetch;
 	await embedPending(db, 1000, model);
-	const asking = async (asked: Parameters<typeof ask>[1]) => {
+	const asking = async (asked: Asking) => {
 		sent.length = 0;
 		await read(ask(db, asked, undefined, model));
 		return sent;

@@ -26,10 +26,19 @@ export interface SearchScope {
 	course?: string;
 	/** Only the class notes. */
 	notesOnly?: boolean;
+	/** Only these files and notes (store.ts says how they're named). */
+	sources?: string[];
 }
 
 const RRF = 60;
 const EACH = 60;
+
+/** The passages of a scope, as a condition on the table `p`, and what to bind for it. */
+const INSIDE = "(? = '' OR p.course = ?) AND (? = 0 OR p.kind = 'note') AND (? IS NULL OR p.source IN (SELECT value FROM json_each(?)))";
+function inside({ course = '', notesOnly, sources }: SearchScope): unknown[] {
+	const only = sources ? JSON.stringify(sources) : null;
+	return [course, course, notesOnly ? 1 : 0, only, only];
+}
 
 /** Passages by word: all the words first; if too little has them all, any of them. */
 export async function byWords(index: Database, query: string, k: number, scope: SearchScope = {}): Promise<number[]> {
@@ -40,10 +49,10 @@ export async function byWords(index: Database, query: string, k: number, scope: 
 			await index
 				.prepare(
 					`SELECT p.id FROM passage_words w JOIN passages p ON p.id = w.rowid
-					 WHERE passage_words MATCH ? AND (? = '' OR p.course = ?) AND (? = 0 OR p.kind = 'note')
+					 WHERE passage_words MATCH ? AND ${INSIDE}
 					 ORDER BY bm25(passage_words, 5.0, 3.0, 1.0) LIMIT ?`
 				)
-				.bind(match, scope.course ?? '', scope.course ?? '', scope.notesOnly ? 1 : 0, k)
+				.bind(match, ...inside(scope), k)
 				.all<{ id: number }>()
 		).results.map((r) => r.id);
 	const terms = words.map((w) => `"${w}"`);
@@ -66,15 +75,8 @@ export async function searchPassages(
 	signal?: AbortSignal
 ): Promise<{ hits: PassageHit[]; byMeaning: boolean }> {
 	const only =
-		scope.course || scope.notesOnly
-			? new Set(
-					(
-						await index
-							.prepare("SELECT id FROM passages WHERE (? = '' OR course = ?) AND (? = 0 OR kind = 'note')")
-							.bind(scope.course ?? '', scope.course ?? '', scope.notesOnly ? 1 : 0)
-							.all<{ id: number }>()
-					).results.map((r) => r.id)
-				)
+		scope.course || scope.notesOnly || scope.sources
+			? new Set((await index.prepare(`SELECT p.id FROM passages p WHERE ${INSIDE}`).bind(...inside(scope)).all<{ id: number }>()).results.map((r) => r.id))
 			: undefined;
 	const score = new Map<number, number>();
 	const add = (ids: number[], weight: number) => ids.forEach((id, i) => score.set(id, (score.get(id) ?? 0) + weight / (RRF + i + 1)));
