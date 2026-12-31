@@ -29,7 +29,6 @@ By hand in production (it's down, deploys, restoring, secrets): `docs/operations
 - Secrets never go in files. This repo is public.
 - OAuth callbacks are `https://peckhamr.com/api/auth/callback/{google,github}`.
 - GPU work runs on the rig, never on the laptop.
-- What Ryan cares about, and what they turned down: `Homelab/preferences.md` in Cosmo. Read it before proposing or ordering work, and change it when they pick or turn down something.
 - On the rig a firewall lets the site connect to Magic, Ollama and the internet, and to nothing else there, at home or on the tailnet. Before the site talks to another program on the rig, that port needs a line in nixos: `rig.walls` (`modules/rig/system/home-walls.nix`).
 - The Obsidian vault is the only truth for notes. The site reads it and never writes, only `vault-service` on the rig does. Don't edit Ryan's notes in bulk without asking.
 - Try sign-ins on a local preview. After one on the live site, sign out: each is a way in until it ends.
@@ -42,17 +41,8 @@ By hand in production (it's down, deploys, restoring, secrets): `docs/operations
 - Commit messages: `feat(cosmo): ...`, `fix(auth): ...`.
 
 ## Docs
-Prose goes stale, so write as little as possible, and put each fact where it can't:
+How docs are kept is the same for all of Ryan's projects, and every session on the laptop and the rig is given it (`home/common/claude/everywhere.md` in nixos): as little prose as possible, and each fact where it can't go stale. Here:
 
-| What | Where |
-|---|---|
-| How a part works, and why it's like that | The top of its file, or a comment next to the line |
-| What exists on the rig: services, ports, users, versions | Nowhere: `rig-map` and `/status/map` read it from the running system |
-| How to do something | A script with `--help`, listed in `README.md` |
-| What to do when it fails | The error message or the alert says it |
-| A rule | A test that fails. Only if that can't be: this file |
-| An app, a command, where to start reading | One line in `README.md` |
-| When the rig is down, where the data and secrets are | `docs/operations.md` |
-| Plans, to-dos, decisions, anything about the home network | Cosmo `Homelab/` (`cosmo` skill). No logs, and what's done is deleted: git and Cosmo's versions remember |
-
-`docs-check` finds what docs and comments name and isn't there any more. It runs before `master` is pushed.
+- A script goes in `scripts/`, with `--help`, and one line in `README.md`. So does an app, or where to start reading.
+- `docs/operations.md` is only for when the rig is down, and where the data and secrets are.
+- `docs-check` runs before `master` is pushed.
