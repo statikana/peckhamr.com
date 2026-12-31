@@ -7,7 +7,7 @@
  * While the rig's AI is off or paused for a game, new passages wait without one and are still found
  * by their words.
  */
-import { env } from '../platform/services.ts';
+import { ollamaUrl } from '../platform/model.ts';
 
 export const EMBED_MODEL = 'qwen3-embedding:0.6b';
 export const DIMS = 512;
@@ -16,12 +16,11 @@ const BATCH = 48;
 const QUERY_PREFIX = 'Instruct: Given a student’s question, retrieve passages from course material, notes and documents that help answer it\nQuery: ';
 
 type Fetcher = typeof fetch;
-const ollama = () => env('OLLAMA_URL') || 'http://127.0.0.1:11434';
 
 /** Unit vectors for texts, or null when the rig's AI isn't answering. */
 export async function embed(texts: string[], fetcher: Fetcher = fetch, signal?: AbortSignal): Promise<Float32Array[] | null> {
 	if (!texts.length) return [];
-	const res = await fetcher(`${ollama()}/api/embed`, {
+	const res = await fetcher(`${ollamaUrl()}/api/embed`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ model: EMBED_MODEL, input: texts, dimensions: DIMS, truncate: true }),

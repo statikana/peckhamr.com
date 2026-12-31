@@ -13,19 +13,18 @@
  * The answer is one JSON object per line: {state}, {sources}, then {text} many times, then {done}
  * or {error}.
  */
-import { env } from '../platform/services.ts';
+import { replyAs, writing } from '../platform/model.ts';
 import { searchPassages, type PassageHit, type SearchScope } from './hybrid.ts';
 import { rerank } from './rerank.ts';
 import type { PassageKind } from './store.ts';
 
-const MODEL = 'vault'; // ~/nixos/modules/rig/gpu/ml.nix: 32K of context
 /** Candidates the model reads to pick from, and how many it answers from. */
 const CANDIDATES = 28;
 const SOURCES = 10;
 const PER_SOURCE = 5;
 const PASSAGE_CHARS = 5000;
+/** Fits the model's 32K of context, with room for the answer. */
 const ALL_CHARS = 42_000;
-const OFFLINE = 'The rig’s AI isn’t answering. It’s off, or paused while a game streams.';
 
 export interface AskSource {
 	n: number;
@@ -47,38 +46,23 @@ export interface Turn {
 
 type Fetcher = typeof fetch;
 
-async function chat(base: string, body: Record<string, unknown>, fetcher: Fetcher, signal?: AbortSignal): Promise<Response> {
-	const res = await fetcher(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: MODEL, think: false, ...body }), signal }).catch((err) => {
-		throw (err as Error).name === 'AbortError' ? err : new Error(OFFLINE);
-	});
-	if (!res.ok) throw new Error(res.status === 503 ? OFFLINE : `The rig’s AI answered ${res.status}`);
-	return res;
-}
-
 /** The question on its own ("and for two photons?" becomes whole), and what to look up for it. */
-async function plan(base: string, question: string, before: Turn[], fetcher: Fetcher, signal?: AbortSignal): Promise<{ question: string; searches: string[] }> {
+async function plan(question: string, before: Turn[], fetcher: Fetcher, signal?: AbortSignal): Promise<{ question: string; searches: string[] }> {
 	const earlier = before.map((t) => `Q: ${t.question}\nA: ${t.answer.slice(0, 600)}`).join('\n\n');
-	const res = await chat(
-		base,
-		{
-			stream: false,
-			messages: [
-				{
-					role: 'user',
-					content: `${earlier ? `Earlier in this conversation:\n${earlier}\n\n` : ''}A student asks: "${question}"\n\nGive "question": the same question, complete by itself${earlier ? ' (say what words like "it" or "the other one" refer to)' : ''}. And "searches": up to 3 short searches (1 to 5 words) for their course material and files, with the technical terms a textbook or lecture would use.`
-				}
-			],
-			format: { type: 'object', properties: { question: { type: 'string' }, searches: { type: 'array', items: { type: 'string' }, maxItems: 3 } }, required: ['question', 'searches'] },
-			options: { temperature: 0, num_predict: 200 }
-		},
-		fetcher,
-		signal
-	);
 	try {
-		const d = JSON.parse(((await res.json()) as { message: { content: string } }).message.content) as { question?: unknown; searches?: unknown[] };
+		const d = await replyAs<{ question?: unknown; searches?: unknown[] }>(
+			{ type: 'object', properties: { question: { type: 'string' }, searches: { type: 'array', items: { type: 'string' }, maxItems: 3 } }, required: ['question', 'searches'] },
+			{
+				messages: `${earlier ? `Earlier in this conversation:\n${earlier}\n\n` : ''}A student asks: "${question}"\n\nGive "question": the same question, complete by itself${earlier ? ' (say what words like "it" or "the other one" refer to)' : ''}. And "searches": up to 3 short searches (1 to 5 words) for their course material and files, with the technical terms a textbook or lecture would use.`,
+				most: 200,
+				fetcher,
+				signal
+			}
+		);
 		return { question: String(d.question || question).slice(0, 1000), searches: (d.searches ?? []).map(String).filter(Boolean).slice(0, 3) };
-	} catch {
-		return { question, searches: [] };
+	} catch (err) {
+		if (err instanceof SyntaxError) return { question, searches: [] };
+		throw err;
 	}
 }
 
@@ -178,7 +162,6 @@ export function ask(
 	/** Told at the end what was asked and what it was answered from. */
 	remember: (asked: { question: string; course: string; found: Array<{ source: string; place: string }>; outcome: string }) => void = () => {}
 ): ReadableStream<Uint8Array> {
-	const base = env('OLLAMA_URL') || 'http://127.0.0.1:11434';
 	const enc = new TextEncoder();
 	const stop = new AbortController();
 	signal?.addEventListener('abort', () => stop.abort());
@@ -190,7 +173,7 @@ export function ask(
 			let outcome = 'done';
 			try {
 				const before = (asked.before ?? []).slice(-2);
-				const { question, searches } = await plan(base, asked.question, before, fetcher, stop.signal);
+				const { question, searches } = await plan(asked.question, before, fetcher, stop.signal);
 				if (before.length) about = question; // "and for two photons?" means nothing by itself
 				const hits = await findPassages(index, question, searches, { course: asked.course, notesOnly: asked.notesOnly }, fetcher, stop.signal, (n) => say({ state: 'reading', count: n }));
 				found = hits.map((h) => ({ source: h.source, place: h.place }));
@@ -204,35 +187,21 @@ export function ask(
 					if ((chars += body.length) > ALL_CHARS) break;
 					passages.push(`[${i + 1}] ${h.title}${h.place && h.place !== h.title ? `, ${h.place}` : ''} (${KINDS[h.kind]})\n${body}`);
 				}
-				const res = await chat(
-					base,
-					{
-						stream: true,
-						messages: [
-							{ role: 'system', content: RULES },
-							...before.flatMap((t) => [
-								{ role: 'user', content: t.question },
-								{ role: 'assistant', content: t.answer.slice(0, 3000) }
-							]),
-							{ role: 'user', content: `${passages.length ? `Passages from my material:\n\n${passages.join('\n\n---\n\n')}` : 'Nothing in my material matched.'}\n\n===\n\nMy question: ${asked.question}` }
-						],
-						options: { temperature: 0.2, num_predict: 2500 }
-					},
+				const answer = writing({
+					messages: [
+						{ role: 'system', content: RULES },
+						...before.flatMap((t) => [
+							{ role: 'user' as const, content: t.question },
+							{ role: 'assistant' as const, content: t.answer.slice(0, 3000) }
+						]),
+						{ role: 'user', content: `${passages.length ? `Passages from my material:\n\n${passages.join('\n\n---\n\n')}` : 'Nothing in my material matched.'}\n\n===\n\nMy question: ${asked.question}` }
+					],
+					temperature: 0.2,
+					most: 2500,
 					fetcher,
-					stop.signal
-				);
-				let rest = '';
-				const dec = new TextDecoder();
-				for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-					const lines = (rest + dec.decode(chunk, { stream: true })).split('\n');
-					rest = lines.pop()!;
-					for (const l of lines) {
-						if (!l.trim()) continue;
-						const d = JSON.parse(l) as { message?: { content?: string }; error?: string };
-						if (d.error) throw new Error(`The rig’s AI stopped: ${d.error}`);
-						if (d.message?.content) say({ text: d.message.content });
-					}
-				}
+					signal: stop.signal
+				});
+				for await (const text of answer) say({ text });
 				say({ done: true });
 			} catch (err) {
 				outcome = stop.signal.aborted ? 'stopped' : (err as Error).message.slice(0, 200);

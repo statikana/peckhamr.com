@@ -3,7 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { OWNER_NAME } from '../../../lib/server/auth/owner.ts';
 import { note } from '../../../lib/server/platform/activity.ts';
 import { askRig, COMMANDS, mayRun, readRuns, readScripts, type Command } from '../../../lib/server/runner/runs.ts';
-import { ownerPage } from '../../../lib/server/status/ownerPage.ts';
+import { ownerPage } from '../../../lib/server/auth/ownerPage.ts';
 
 export const prerender = false;
 

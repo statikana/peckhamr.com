@@ -6,7 +6,7 @@ import { OWNER_NAME } from '../../lib/server/auth/owner.ts';
 import { note } from '../../lib/server/platform/activity.ts';
 import { releaseGpu, reserveGpu } from '../../lib/server/runner/gpu.ts';
 import { countDeadLinks } from '../../lib/server/notes/vault.ts';
-import { ownerOnly, ownerPage } from '../../lib/server/status/ownerPage.ts';
+import { ownerOnly, ownerPage } from '../../lib/server/auth/ownerPage.ts';
 import { getStatus } from '../../lib/server/status/status.ts';
 
 export const prerender = false;

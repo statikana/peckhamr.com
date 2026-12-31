@@ -1,6 +1,6 @@
 import type { PageServerLoad } from './$types';
 import { readMap } from '../../../lib/server/status/map.ts';
-import { ownerPage } from '../../../lib/server/status/ownerPage.ts';
+import { ownerPage } from '../../../lib/server/auth/ownerPage.ts';
 
 export const prerender = false;
 

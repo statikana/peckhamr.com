@@ -2,7 +2,7 @@
  * The built site (`npm run build` first) on a throwaway folder of made-up data, and a browser to walk
  * through it. Like on the rig it runs twice, the private one and the public one, with a door in front
  * that goes by the front door's rule (~/nixos/modules/rig/site/_front-door-caddyfile.nix). Nothing leaves this machine: every request to another address is stopped and written
- * down in `outside`, so a page that needs one shows up.
+ * down in `outside`, so a page that needs one shows up. The rig's model is played by the test, with `model`.
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -60,6 +60,14 @@ const freePort = () =>
 	});
 const browserPath = () => process.env.CHROMIUM ?? ['/run/current-system/sw/bin/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(existsSync);
 
+/** What the site asks the rig's model (src/lib/server/platform/model.ts). */
+export interface ModelQuestion {
+	messages: Array<{ role: string; content: string; images?: string[] }>;
+	/** The JSON schema the answer has to fit. */
+	format?: { properties: Record<string, unknown> };
+	stream: boolean;
+}
+
 export interface Site {
 	url: string;
 	/** The public program, past the door. */
@@ -70,9 +78,28 @@ export interface Site {
 	open(path: string, as?: { owner?: boolean; phone?: boolean }): Promise<Page>;
 	/** The site's API with Ryan's key. */
 	api(path: string, body?: unknown): Promise<any>;
+	/** What the rig's model answers. Null, as it starts: it's away, for a game. */
+	model: null | ((asked: ModelQuestion) => string);
 	errors: string[];
 	outside: Set<string>;
 	stop(): Promise<void>;
+}
+
+/** Ollama, as far as the site knows it. An answer that's written piece by piece comes a word at a time. */
+function modelServer(answer: () => Site['model']) {
+	return createDoor(async (req, res) => {
+		const model = answer();
+		if (!model) return void res.writeHead(503).end();
+		const parts: Buffer[] = [];
+		for await (const p of req) parts.push(p as Buffer);
+		const asked = parts.length ? JSON.parse(Buffer.concat(parts).toString()) : {};
+		if (req.url === '/api/ps') return void res.end('{"models":[]}');
+		if (req.url === '/api/embed') return void res.end(JSON.stringify({ embeddings: asked.input.map(() => Array(512).fill(1)) }));
+		const content = model(asked);
+		if (!asked.stream) return void res.end(JSON.stringify({ message: { content } }));
+		for (const word of content.split(/(?<= )/)) res.write(`${JSON.stringify({ message: { content: word } })}\n`);
+		res.end('{"done":true}\n');
+	});
 }
 
 export async function startSite(): Promise<Site> {
@@ -83,9 +110,12 @@ export async function startSite(): Promise<Site> {
 		mkdirSync(dirname(join(dir, path)), { recursive: true });
 		writeFileSync(join(dir, path), text);
 	}
-	const [port, mine, theirs] = [await freePort(), await freePort(), await freePort()];
+	const [port, mine, theirs, ollama] = [await freePort(), await freePort(), await freePort(), await freePort()];
 	const url = `http://127.0.0.1:${port}`;
-	const base = { ...process.env, NODE_ENV: 'production', ORIGIN: url, RIG_ALERTS: '', MAGIC_URL: '', RIG_RUNNER_SECRET: '' };
+	const base = { ...process.env, NODE_ENV: 'production', ORIGIN: url, RIG_ALERTS: '', MAGIC_URL: '', RIG_RUNNER_SECRET: '', OLLAMA_URL: `http://127.0.0.1:${ollama}` };
+	let model: Site['model'] = null;
+	const rigModel = modelServer(() => model);
+	await new Promise<void>((r) => rigModel.listen(ollama, '127.0.0.1', r));
 	const published = join(dir, 'public');
 	let log = '';
 	const start = (env: Record<string, string>) => {
@@ -112,8 +142,7 @@ export async function startSite(): Promise<Site> {
 		req.pipe(to);
 	});
 	const stopServers = async () => {
-		door.closeAllConnections();
-		door.close();
+		for (const s of [door, rigModel]) (s.closeAllConnections(), s.close());
 		await Promise.all(servers.map((s) => (s.kill(), s.exitCode === null && new Promise((r) => s.once('exit', r)))));
 		rmSync(dir, { recursive: true, force: true });
 	};
@@ -162,6 +191,8 @@ export async function startSite(): Promise<Site> {
 	};
 	return {
 		url,
+		get model() { return model; },
+		set model(m) { model = m; },
 		publicUrl: `http://127.0.0.1:${theirs}`,
 		published,
 		errors,

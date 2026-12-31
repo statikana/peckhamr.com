@@ -6,10 +6,9 @@
  * The model finds the lines and says what they mean. That the day is really in the file is checked
  * here, so it can't make one up.
  */
-import { env } from '../platform/services.ts';
+import { ModelAway, replyAs } from '../platform/model.ts';
 import { fileSource } from '../search/store.ts';
 
-const MODEL = 'vault';
 const MOST_CHARS = 40_000;
 /** What a file with dates is called, by kind: of three versions of a syllabus only the last one counts. */
 const PLANS: Array<[string, RegExp]> = [
@@ -64,6 +63,17 @@ export function checkDates(answer: unknown, text: string, saved: number): Course
 	return [...out.values()].sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1));
 }
 
+const SHAPE = {
+	type: 'object',
+	properties: {
+		dates: {
+			type: 'array',
+			items: { type: 'object', properties: { date: { type: 'string' }, time: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string', enum: ['exam', 'quiz', 'essay', 'project'] } }, required: ['date', 'time', 'title', 'kind'] }
+		}
+	},
+	required: ['dates']
+};
+
 async function plans(site: Database, index: Database): Promise<Plan[]> {
 	const files = (await site.prepare("SELECT id, name, updated_at FROM drive_files WHERE trashed_at = 0 AND (name LIKE '%syllab%' OR name LIKE '%schedule%' OR name LIKE 'canvas.md') ORDER BY updated_at DESC").all<Omit<Plan, 'stamp'>>()).results;
 	const stamps = new Map((await index.prepare("SELECT file_id, stamp FROM indexed_files WHERE error = ''").all<{ file_id: string; stamp: string }>()).results.map((r) => [r.file_id, r.stamp]));
@@ -85,37 +95,16 @@ export async function readNextPlan(site: Database, index: Database, courses: Rec
 	const course = passages[0]?.course ?? '';
 	let dates: CourseDate[] = [];
 	if (course && text.trim()) {
-		const res = await fetcher(`${env('OLLAMA_URL') || 'http://127.0.0.1:11434'}/api/chat`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				model: MODEL,
-				think: false,
-				stream: false,
-				messages: [
-					{
-						role: 'user',
-						content: `This is "${plan.name}", from the course ${courses[course] ?? course}, saved in ${new Date(plan.updated_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}:\n\n${text}\n\n===\n\nList the days when something counts for the grade in class: exams, midterms, finals, quizzes, essays written in class, project presentations. For each: "date" as YYYY-MM-DD (the term, like FA 2026 or Fall 2026, tells you the year; if the text doesn't say, it's the year it was saved), "time" it begins as HH:MM or "" if the text doesn't say, "title" in a few words as the text names it, and "kind". Leave out homework, readings, ordinary lectures, breaks, make-up rules, and everything without a date of its own.`
-					}
-				],
-				format: {
-					type: 'object',
-					properties: {
-						dates: {
-							type: 'array',
-							items: { type: 'object', properties: { date: { type: 'string' }, time: { type: 'string' }, title: { type: 'string' }, kind: { type: 'string', enum: ['exam', 'quiz', 'essay', 'project'] } }, required: ['date', 'time', 'title', 'kind'] }
-						}
-					},
-					required: ['dates']
-				},
-				options: { temperature: 0, num_predict: 3000 }
-			})
-		}).catch(() => null);
-		// Off, or a game has the GPU: another time.
-		if (!res?.ok) return '';
 		try {
-			dates = checkDates(JSON.parse(((await res.json()) as { message: { content: string } }).message.content), text, plan.updated_at);
-		} catch {
+			const answer = await replyAs(SHAPE, {
+				messages: `This is "${plan.name}", from the course ${courses[course] ?? course}, saved in ${new Date(plan.updated_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}:\n\n${text}\n\n===\n\nList the days when something counts for the grade in class: exams, midterms, finals, quizzes, essays written in class, project presentations. For each: "date" as YYYY-MM-DD (the term, like FA 2026 or Fall 2026, tells you the year; if the text doesn't say, it's the year it was saved), "time" it begins as HH:MM or "" if the text doesn't say, "title" in a few words as the text names it, and "kind". Leave out homework, readings, ordinary lectures, breaks, make-up rules, and everything without a date of its own.`,
+				most: 3000,
+				fetcher
+			});
+			dates = checkDates(answer, text, plan.updated_at);
+		} catch (err) {
+			// Off, or a game has the GPU: another time.
+			if (err instanceof ModelAway) return '';
 			// Nonsense. Nothing is known then, until the file changes.
 		}
 	}

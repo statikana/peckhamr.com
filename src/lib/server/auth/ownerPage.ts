@@ -1,6 +1,6 @@
-/** The status pages: only for the owner, never cached or indexed. Everyone else is asked to sign in. */
+/** Ryan's own pages (status, writing a post): never cached or indexed. Everyone else is asked to sign in. */
 import { error, redirect } from '@sveltejs/kit';
-import { resolveAuth } from '../auth/auth.ts';
+import { resolveAuth } from './auth.ts';
 
 export async function ownerPage<T extends object>(request: Request, setHeaders: (h: Record<string, string>) => void, path: string, load: () => Promise<T>): Promise<{ authorized: false } | ({ authorized: true } & T)> {
 	setHeaders({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer' });

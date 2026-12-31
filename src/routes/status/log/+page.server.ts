@@ -1,7 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { services } from '../../../lib/server/platform/services.ts';
 import { KINDS, readActivity, type Kind } from '../../../lib/server/platform/activity.ts';
-import { ownerPage } from '../../../lib/server/status/ownerPage.ts';
+import { ownerPage } from '../../../lib/server/auth/ownerPage.ts';
 import { readWeek } from '../../../lib/server/status/weekly.ts';
 
 export const prerender = false;

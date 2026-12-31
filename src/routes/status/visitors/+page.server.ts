@@ -1,6 +1,6 @@
 import type { PageServerLoad } from './$types';
 import { getDashboard, RANGES, type RangeKey } from '../../../lib/server/status/metrics.ts';
-import { ownerPage } from '../../../lib/server/status/ownerPage.ts';
+import { ownerPage } from '../../../lib/server/auth/ownerPage.ts';
 
 export const prerender = false;
 

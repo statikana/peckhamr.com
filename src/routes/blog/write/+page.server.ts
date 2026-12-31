@@ -1,7 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { thing } from '../../../lib/home/content.ts';
 import { pageOf, toEdit } from '../../../lib/server/blog/posts.ts';
-import { ownerPage } from '../../../lib/server/status/ownerPage.ts';
+import { ownerPage } from '../../../lib/server/auth/ownerPage.ts';
 import type { PageServerLoad } from './$types';
 
 /** ?id= an existing file, ?page= the details of a thing, ?about= a new post about one. */

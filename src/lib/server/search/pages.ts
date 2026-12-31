@@ -12,7 +12,7 @@
  * a reservation has the GPU, or someone is using the chat or the coding agent.
  */
 import { COSMO_KEY, type CosmoTree } from '../cosmo/tree.ts';
-import { env } from '../platform/services.ts';
+import { ollamaUrl } from '../platform/model.ts';
 import { readHold } from '../runner/gpu.ts';
 import { queueJob } from '../runner/jobs.ts';
 import { fileKind, MAX_FILE_BYTES } from './extract.ts';
@@ -44,7 +44,7 @@ export async function pageTexts(index: Database, fileId: string, stamp: string):
 /** Nobody is playing, training or talking to a model: loading another one would make them wait. */
 async function gpuIsFree(now: number): Promise<boolean> {
 	if (await readHold(now)) return false;
-	const res = await fetch(`${env('OLLAMA_URL') || 'http://127.0.0.1:11434'}/api/ps`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
+	const res = await fetch(`${ollamaUrl()}/api/ps`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
 	if (!res?.ok) return false;
 	const { models = [] } = (await res.json()) as { models?: Array<{ name: string }> };
 	return models.every((m) => /^(vault\b|qwen3-embedding)/.test(m.name));

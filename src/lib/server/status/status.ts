@@ -17,7 +17,8 @@ import { readingProgress } from '../search/pages.ts';
 import { readHold, readQueue, type GpuState } from '../runner/gpu.ts';
 import { series, uptime, type Point, type Uptime } from './history.ts';
 import { cost, wattsNow, type Watts } from './power.ts';
-import { env, services } from '../platform/services.ts';
+import { ollamaUrl } from '../platform/model.ts';
+import { services } from '../platform/services.ts';
 import { dataDir } from '../platform/platform.ts';
 import { taskStates, type TaskState } from '../platform/tasks.ts';
 
@@ -118,9 +119,8 @@ export async function readRig(now: number): Promise<StatusReport['rig']> {
 }
 
 async function readOllama(): Promise<StatusReport['ollama']> {
-	const base = env('OLLAMA_URL') || 'http://127.0.0.1:11434';
 	try {
-		const res = await fetch(`${base}/api/ps`, { signal: AbortSignal.timeout(1500) });
+		const res = await fetch(`${ollamaUrl()}/api/ps`, { signal: AbortSignal.timeout(1500) });
 		if (!res.ok) return { ok: false, models: [] };
 		const data = (await res.json()) as { models?: OllamaModel[] };
 		return {

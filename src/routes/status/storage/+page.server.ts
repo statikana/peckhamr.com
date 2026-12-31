@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { ownerPage } from '../../../lib/server/status/ownerPage.ts';
+import { ownerPage } from '../../../lib/server/auth/ownerPage.ts';
 import { readStorage } from '../../../lib/server/status/storage.ts';
 
 export const prerender = false;
