@@ -21,7 +21,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/tex` | LaTeX editor with a live preview, and PDFs built on the rig. For me also from a photo of handwriting |
 | `/magic` | Commander with friends. A service of its own: this site passes requests on and signs players in |
 | `/terminal` | The site as a shell |
-| `/cosmo` | My files: share and upload links, search inside them, shared clipboard, class notes, and Ask, which answers questions from all of it. Also shows the rig's disks. Only for me, and for people with a link |
+| `/cosmo` | My files: share and upload links, search inside them, shared clipboard, class notes, and Ask, which answers questions from all of it, or about one file, folder or photo, and keeps them. Also shows the rig's disks. Only for me, and for people with a link |
 | `/cosmo/recipes` | A recipe from any page without the page: ingredients and steps in the units you measure with, for as many as you cook for. Only for me |
 | `/cosmo/capture` | Talk, take a photo or pick a file, and it's in Cosmo's `Inbox`. Works without a connection and sends later. Only for me |
 | `/status` | How the rig is doing: health, power, storage, visitors, the GPU's queue, and a map of what runs there. Runs: my own scripts on the rig, and restarting things, over Tailscale. Only for me |
@@ -75,7 +75,7 @@ Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code i
 | Studio: an action for pictures / how a stack is carried out | a file in `src/lib/studio/stack/actions/`, listed in its `index.ts` / `src/lib/studio/stack/engine/serve.ts` |
 | Notes: reading the vault / new lectures, photos of pages | `src/lib/server/notes/vaultIndex.ts` / `arrivals.ts`, `jobs.ts` |
 | Recipes: getting one / what it's kept as / units | `src/lib/server/recipes/read.ts` / `src/lib/recipes/recipe.ts` / `measure.ts` |
-| Ask and search | `src/lib/server/search/ask.ts` |
+| Ask and search | `src/lib/server/search/ask.ts`; what's kept, and answers that go on by themselves: `conversations.ts` |
 | Jobs for the rig (TeX, media, notes) | `src/lib/server/runner/queue.ts` |
 | My own scripts on the rig (Cosmo's `Runs` folder) | `src/lib/server/runner/runs.ts`, and what runs them: `modules/rig/runs/` in nixos |
 | Status and phone alerts | `src/lib/server/status/status.ts`, `alerts.ts`; from other programs on the rig, `notices.ts` |

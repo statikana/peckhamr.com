@@ -3,7 +3,7 @@
 	import type { Config } from 'dompurify';
 	import type { NoteLinks } from './markdown';
 	import { loadKatex } from '../bloom/katex';
-	import { scrollToward } from './scroll';
+	import { scrollToward, untouched } from './scroll';
 	import ViewModes from './ViewModes.svelte';
 
 	/**
@@ -97,10 +97,7 @@
 		const go = () => scrollToward(at);
 		go();
 		// Pictures above it push it down as they load, until someone scrolls.
-		const stop = new AbortController();
-		el.addEventListener('load', go, { capture: true, signal: stop.signal });
-		for (const e of ['wheel', 'touchstart', 'keydown', 'mousedown']) window.addEventListener(e, () => stop.abort(), { signal: stop.signal, passive: true });
-		setTimeout(() => stop.abort(), 5000);
+		el.addEventListener('load', go, { capture: true, signal: untouched(5000) });
 	}
 
 	/** Links to a heading in this file. The address after the # belongs to the app around it. */

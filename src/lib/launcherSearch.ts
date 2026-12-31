@@ -1,9 +1,11 @@
 /** What the launcher (ToolLauncher.svelte) finds beyond its tools: files, notes and courses, and the places inside the apps. */
 import type { ToolIconName } from './bloom/ToolIcon.svelte';
 import { folderPaths } from './cosmo/drive/api.ts';
-import { toHash } from './cosmo/rig/paths.ts';
+import { toHash, when } from './cosmo/rig/paths.ts';
 import { publicHref } from './notes/client.ts';
 import { getCourseMeta } from './notes/organization.ts';
+import { aboutName } from './search/about.ts';
+import type { Earlier } from './server/search/conversations.ts';
 
 export interface Result {
 	id: string;
@@ -15,7 +17,8 @@ export interface Result {
 	/** On the right: the page it's on, a size, a course. */
 	meta?: string;
 	href?: string;
-	action?: () => void;
+	/** Done when it's picked. What it gives back is where to go, if only that says. */
+	action?: () => string | void;
 }
 export type Named = Result & { keywords: string };
 
@@ -79,7 +82,13 @@ async function courses(q: string, signal: AbortSignal): Promise<Result[]> {
 	return (d?.courses ?? []).slice(0, 4).map((c) => ({ id: `course:${c.code}`, label: c.code, meta: `${c.credits} cr`, hint: c.title, icon: 'courses', group: 'Courses', href: `/courses/?course=${encodeURIComponent(c.code)}` }));
 }
 
+/** What was asked before, with every word in the question or its answer. */
+async function asked(q: string, signal: AbortSignal): Promise<Result[]> {
+	const d = await json<{ asks?: Earlier[] }>(`/cosmo/api?action=asks&limit=3&q=${encodeURIComponent(q)}`, signal);
+	return (d?.asks ?? []).map((a) => ({ id: `ask:${a.id}`, label: a.title, meta: when(a.at), hint: a.snippet || `About ${aboutName(a.about, a.about_name) || 'everything'}`, icon: 'search', group: 'Asked before', href: `/cosmo/${toHash({ at: 'ask', id: a.id })}` }));
+}
+
 /** Everything at once, so rows don't move under a finger as one answer after the other comes in. */
 export async function searchEverything(q: string, owner: boolean, signal: AbortSignal): Promise<Result[]> {
-	return (await Promise.all([owner ? files(q, signal) : [], notes(q, signal), courses(q, signal)])).flat();
+	return (await Promise.all([owner ? files(q, signal) : [], notes(q, signal), courses(q, signal), owner ? asked(q, signal) : []])).flat();
 }

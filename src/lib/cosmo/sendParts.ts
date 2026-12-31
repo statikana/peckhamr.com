@@ -25,7 +25,7 @@ const TRIES = 9;
 /** 1, 2, 4 ... 30 seconds: about two and a half minutes in all, enough for a deploy or a tunnel. */
 const pause = (attempt: number) => Math.min(30_000, 1000 * 2 ** (attempt - 1));
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
+export function wait(ms: number, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const done = () => {
 			clearTimeout(timer);

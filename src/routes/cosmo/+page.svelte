@@ -184,9 +184,11 @@
 	}
 	/** The search as a question for the rig's model, over the notes too. */
 	function askIt() {
-		if (!asker.busy) void asker.ask(query.trim(), '');
-		go({ at: 'ask' });
+		asker.begin('');
+		asker.ask(query);
+		go({ at: 'ask', id: asker.id });
 	}
+	const askAbout = (id: string) => go({ at: 'ask', about: `${isFolder(id) ? 'folder' : 'file'}:${id}` });
 	let typing: ReturnType<typeof setTimeout>;
 	function onSearch() {
 		clearTimeout(typing);
@@ -358,6 +360,8 @@
 	let dragging = $state(0);
 	let input = $state<HTMLInputElement>();
 	const canAdd = $derived(isOwner && !elsewhere && place.at !== 'trash');
+	/** Ask takes a photo with a question. */
+	const canDrop = $derived(canAdd || (isOwner && place.at === 'ask'));
 	const canReadClipboard = typeof navigator !== 'undefined' && typeof navigator.clipboard?.read === 'function';
 
 	function upload(chosen: Iterable<File> | null | undefined) {
@@ -374,12 +378,14 @@
 		await load(true);
 	}
 	const timeLeft = (sec: number) => (sec < 60 ? 'less than a minute left' : sec < 5400 ? `${Math.round(sec / 60)} min left` : `${(sec / 3600).toFixed(1)} hours left`);
+	/** Dropped or pasted. */
+	const given = (files: File[]) => (place.at === 'ask' ? void asker.attach(files.find((f) => f.type.startsWith('image/')) ?? files[0]) : upload(files));
 	function onPaste(e: ClipboardEvent) {
-		if (!canAdd || dialogOpen || !e.clipboardData?.files.length) return;
+		if (!canDrop || dialogOpen || !e.clipboardData?.files.length) return;
 		// In a text box, plain text goes where it was meant to.
 		if ((e.target as HTMLElement).matches?.('input, textarea') && e.clipboardData.getData('text/plain')) return;
 		e.preventDefault();
-		upload([...e.clipboardData.files].map((f) => pastedFile(f, f.name)));
+		given([...e.clipboardData.files].map((f) => pastedFile(f, f.name)));
 	}
 	async function pasteImage() {
 		try {
@@ -565,14 +571,14 @@
 	class:gate={authChecked && !isOwner}
 	role="region"
 	aria-label="Cosmo"
-	ondragenter={(e) => canAdd && e.dataTransfer?.types.includes('Files') && dragging++}
+	ondragenter={(e) => canDrop && e.dataTransfer?.types.includes('Files') && dragging++}
 	ondragleave={() => dragging && dragging--}
-	ondragover={(e) => canAdd && e.preventDefault()}
+	ondragover={(e) => canDrop && e.preventDefault()}
 	ondrop={(e) => {
 		dragging = 0;
-		if (!canAdd || !e.dataTransfer?.files.length) return;
+		if (!canDrop || !e.dataTransfer?.files.length) return;
 		e.preventDefault();
-		upload(e.dataTransfer.files);
+		given([...e.dataTransfer.files]);
 	}}
 >
 	<SiteBar title="Cosmo" accent="drive" flush>
@@ -626,13 +632,13 @@
 			{#if place.at === 'rig'}
 				{#if access.allowed}<RigView path={place.path} places={disks} {toast} />{:else}<RigGate needs={access.needs} tailnetUrl={access.tailnetUrl} />{/if}
 			{:else if place.at === 'notes'}
-				<NotesView path={place.note} heading={place.heading} href={noteHref} home="#notes" mine={{ fileHref: (id, spot) => toHash({ at: 'file', id, spot }), pagesHref: '#pages', onmake: makeNotes }}>
+				<NotesView path={place.note} heading={place.heading} href={noteHref} home="#notes" mine={{ fileHref: (id, spot) => toHash({ at: 'file', id, spot }), askHref: (note) => toHash({ at: 'ask', about: `note:${note}` }), pagesHref: '#pages', onmake: makeNotes }}>
 					{#snippet more()}
 						<div class="note-tools"><a class="cv-btn" href="#ask">Ask</a><a class="cv-btn" href="#pages">Photos of pages</a></div>
 					{/snippet}
 				</NotesView>
 			{:else if place.at === 'ask'}
-				<div class="cv"><AskView href={noteHref} fileHref={(id, spot) => toHash({ at: 'file', id, spot })} /></div>
+				<div class="cv"><AskView id={place.id} about={place.about} onid={(id) => location.replace(toHash({ at: 'ask', id }))} /></div>
 			{:else if place.at === 'pages'}
 				<div class="cv"><NotePages href={noteHref} {toast} /></div>
 			{:else}
@@ -653,7 +659,10 @@
 											<li><button type="button" onclick={() => go({ at: 'drive', folder: c.id })} aria-current={c.id === folder ? 'page' : undefined}>{c.name}</button></li>
 										{/each}
 									</ol>
-									{#if folder}<button type="button" class="cv-ghost" onclick={() => share(folder)}>{folderShared ? 'Shared' : 'Share'}</button>{/if}
+									{#if folder}
+										<button type="button" class="cv-ghost" onclick={() => share(folder)}>{folderShared ? 'Shared' : 'Share'}</button>
+										<button type="button" class="cv-ghost" onclick={() => askAbout(folder)}>Ask</button>
+									{/if}
 								{:else}
 									<h1>{TITLES[place.at]}</h1>
 								{/if}
@@ -761,7 +770,7 @@
 								<button type="button" class="cv-btn" onclick={() => picked.clear()}>Clear</button>
 							{:else}
 								<span>{place.at === 'shared' ? count(keys.length, 'link') : summary}</span>
-								{#if searching}<button type="button" class="cv-aside" onclick={askIt}>Ask about this</button>{/if}
+								{#if searching}<button type="button" class="cv-aside" onclick={askIt}>Ask this as a question</button>{/if}
 								{#if copies.length && place.at !== 'shared'}<button type="button" class="cv-aside" onclick={() => (sorting = true)}>{copies.length === 1 ? '1 is a copy' : `${copies.length} are copies`}</button>{/if}
 							{/if}
 						</div>
@@ -784,6 +793,7 @@
 									{#if !inTrash}
 										{#if /\.md$/i.test(p.name) && /^Recipes(\/|$)/i.test(pathOf(p.folder_id))}<a class="cv-btn" href="/cosmo/recipes/?id={p.id}">As a recipe</a>{/if}
 										<button type="button" class="cv-btn" onclick={() => share(p.id)}>Share</button>
+										<button type="button" class="cv-btn" onclick={() => askAbout(p.id)}>Ask</button>
 										<button type="button" class="cv-btn" onclick={(e) => { const b = e.currentTarget.getBoundingClientRect(); menu = { at: { x: b.left, y: b.top - 260 }, ids: [p.id] }; }}>More</button>
 									{/if}
 								{/snippet}
@@ -804,7 +814,7 @@
 		</nav>
 	{/if}
 
-	{#if dragging}<div class="drop">Drop to add to {folder ? nameOf(folder) : 'My Drive'}</div>{/if}
+	{#if dragging}<div class="drop">{place.at === 'ask' ? 'Drop a photo to ask about it' : `Drop to add to ${folder ? nameOf(folder) : 'My Drive'}`}</div>{/if}
 	{#if message}<div class="toast {message.kind}" role="status">{message.text}</div>{/if}
 </div>
 
@@ -824,6 +834,7 @@
 			{#if file && (searching || place.at !== 'drive')}<button type="button" role="menuitem" onclick={() => go({ at: 'drive', folder: file.folder_id })}>Open its folder</button>{/if}
 			<button type="button" role="menuitem" onclick={() => download(ids)}>{file ? 'Download' : 'Download as zip'}</button>
 			{#if one}
+				<button type="button" role="menuitem" onclick={() => askAbout(one.id)}>Ask about this</button>
 				<button type="button" role="menuitem" onclick={() => share(one.id)}>Share</button>
 				{#if !file}<button type="button" role="menuitem" onclick={() => share(one.id, 'upload')}>Link for others to upload here</button>{/if}
 				{#if !file}

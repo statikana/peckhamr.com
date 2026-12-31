@@ -28,7 +28,7 @@
 		/** The address with no note open. */
 		home: string;
 		/** Ryan is looking: open a note in Obsidian, and see what's open in each course. */
-		mine?: { fileHref: (id: string, spot?: number) => string; pagesHref: string; /** Make the notes of a folder's recordings. */ onmake: (folder: string) => void };
+		mine?: { fileHref: (id: string, spot?: number) => string; /** Ask about a note. */ askHref: (path: string) => string; pagesHref: string; /** Make the notes of a folder's recordings. */ onmake: (folder: string) => void };
 		/** Extra controls over the list. */
 		more?: Snippet;
 	} = $props();
@@ -198,6 +198,7 @@
 			<header>
 				<a class="cv-btn back" href={home}>Back</a>
 				<span class="where">{course ? `${course.meta.code} ${course.meta.name}` : ''}</span>
+				{#if mine}<a class="cv-btn" href={mine.askHref(path)}>Ask</a>{/if}
 				{#if mine}<a class="cv-btn" href="obsidian://open?vault=umich&file={encodeURIComponent(`classes/${path}`)}">Edit in Obsidian</a>{/if}
 				{#if listed?.public}<button type="button" class="cv-btn" onclick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>{/if}
 			</header>

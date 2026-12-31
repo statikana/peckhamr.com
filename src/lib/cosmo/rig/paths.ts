@@ -29,7 +29,8 @@ export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1) ||
  * neither Cloudflare nor the visit counter.
  *
  *   (nothing)  #folder=ID  #file=ID[&at=12: that page, or second]  #recent  #starred  #shared  #trash   Cosmo
- *   #notes     #notes=quantum/notes/x.md&h=Heading  #ask  #pages         class notes, and Ask over everything
+ *   #notes     #notes=quantum/notes/x.md&h=Heading  #pages               class notes, and photos of pages
+ *   #ask       #ask=ID (a conversation)  #ask&about=file:ID               Ask, about everything or one thing
  *   #rig       #/mnt/steam/Games                                         the rig's disks
  */
 export type Place =
@@ -38,14 +39,17 @@ export type Place =
 	| { at: 'file'; id: string; spot?: number }
 	| { at: 'recent' | 'starred' | 'shared' | 'trash' }
 	| { at: 'notes'; note?: string; heading?: string }
-	/** Questions about everything, and photos of pages on their way into the notes. */
-	| { at: 'ask' | 'pages' }
+	/** Photos of pages on their way into the notes. */
+	| { at: 'pages' }
+	/** A conversation that was kept, or a new one, which can be about one thing (search/about.ts). */
+	| { at: 'ask'; id?: string; about?: string }
 	| { at: 'rig'; path: string };
 
 export function toHash(p: Place): string {
 	if (p.at === 'rig') return p.path ? `#${p.path.split('/').map(encodeURIComponent).join('/')}` : '#rig';
 	if (p.at === 'drive') return p.folder ? `#folder=${encodeURIComponent(p.folder)}` : '#';
 	if (p.at === 'notes') return p.note ? `#notes=${p.note.split('/').map(encodeURIComponent).join('/')}${p.heading ? `&h=${encodeURIComponent(p.heading)}` : ''}` : '#notes';
+	if (p.at === 'ask') return p.id ? `#ask=${encodeURIComponent(p.id)}` : p.about ? `#ask&about=${encodeURIComponent(p.about)}` : '#ask';
 	if (p.at === 'file') return `#file=${encodeURIComponent(p.id)}${p.spot ? `&at=${p.spot}` : ''}`;
 	return `#${p.at}`;
 }
@@ -55,6 +59,8 @@ export function fromHash(hash: string): Place {
 		if (h.startsWith('/')) return { at: 'rig', path: decodeURIComponent(h) };
 		if (h === 'rig') return { at: 'rig', path: '' };
 		if (h === 'notes' || h === 'ask' || h === 'pages') return { at: h };
+		if (h.startsWith('ask=')) return { at: 'ask', id: decodeURIComponent(h.slice(4)) };
+		if (h.startsWith('ask&about=')) return { at: 'ask', about: decodeURIComponent(h.slice(10)) };
 		if (h.startsWith('notes=')) {
 			const [note, heading = ''] = h.slice(6).split('&h=').map(decodeURIComponent);
 			return { at: 'notes', note, heading };

@@ -6,6 +6,7 @@
 	 */
 	import { page } from '$app/state';
 	import ToolIcon, { type ToolIconName } from './bloom/ToolIcon.svelte';
+	import { toHash } from './cosmo/rig/paths';
 	import { isQuestion, PLACES, searchEverything, type Named, type Result } from './launcherSearch';
 	import { markWords } from './notes/client';
 	import { asker } from './search/asker.svelte';
@@ -100,9 +101,15 @@
 	let remote = $state.raw<Result[]>([]);
 	let searching = $state(false);
 
+	/** A conversation of its own, which Cosmo then shows. */
+	function askIt(): string {
+		asker.begin('');
+		asker.ask(query);
+		return `/cosmo/${toHash({ at: 'ask', id: asker.id })}`;
+	}
 	const askRow = $derived<Result[]>(
 		isOwner && query.trim().length > 2
-			? [{ id: 'ask-this', label: `Ask "${query.trim()}"`, hint: 'An answer from your notes and files, with its sources', icon: 'search', href: '/cosmo/#ask', action: () => void asker.ask(query, '') }]
+			? [{ id: 'ask-this', label: `Ask "${query.trim()}"`, hint: 'An answer from your notes and files, with its sources', icon: 'search', href: '/cosmo/#ask', action: askIt }]
 			: []
 	);
 	/** Ask comes first: it stays under the search field while the rest scrolls. */
@@ -199,7 +206,9 @@
 	function pick(e: MouseEvent, item?: Result) {
 		// A click that opens a new tab leaves this one as it is.
 		if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-		item?.action?.();
+		const to = item?.action?.();
+		// Before SvelteKit looks at the link to follow it.
+		if (to) (e.currentTarget as HTMLAnchorElement).href = to;
 		close();
 	}
 
