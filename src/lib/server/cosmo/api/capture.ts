@@ -7,8 +7,8 @@ import { note } from '../../platform/activity.ts';
 import { waitUntil } from '../../platform/platform.ts';
 import { env, services } from '../../platform/services.ts';
 import { createKey, listKeys, parseKeyOptions } from '../keys.ts';
+import { folderNamed } from '../rows.ts';
 import { no, ok, refusals, type Action, type Call } from './call.ts';
-import { folderNamed } from './organize.ts';
 
 const secret = () => env('RUNNER_SECRET') || env('RIG_RUNNER_SECRET');
 const rig = ({ db, files, tree, ownerId }: Call) => ({ db, bucket: files, tree, ownerId, runnerSecret: secret() });
