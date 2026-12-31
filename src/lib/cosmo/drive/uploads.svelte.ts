@@ -3,6 +3,7 @@
  * other folders or other pages; only closing the tab ends it. Small files go in one request, bigger
  * ones in parts (sendParts.ts).
  */
+import { keepAwake } from '../../awake';
 import { SendError, cancelled, isCancelled, isFinal, persist, putPart, sendParts } from '../sendParts';
 import type { DriveFile } from './api';
 
@@ -42,7 +43,6 @@ class Uploads {
 
 	#queue: Waiting[] = [];
 	#stop = new AbortController();
-	#lock: WakeLockSentinel | null = null;
 	/** Told when a queue has run dry. Set by the Cosmo page while it's open. */
 	onDone: ((b: Batch) => void) | null = null;
 
@@ -65,8 +65,7 @@ class Uploads {
 		const batch: Batch = { sent: [], failed: [], cancelled: false };
 		this.#stop = new AbortController();
 		addEventListener('beforeunload', this.#warn);
-		document.addEventListener('visibilitychange', this.#awake);
-		this.#awake();
+		const letSleep = keepAwake();
 		for (let next = this.#queue.shift(); next; next = this.#queue.shift()) {
 			const { file, folder } = next;
 			this.at++;
@@ -83,9 +82,7 @@ class Uploads {
 		this.now = null;
 		this.at = this.of = 0;
 		removeEventListener('beforeunload', this.#warn);
-		document.removeEventListener('visibilitychange', this.#awake);
-		void this.#lock?.release().catch(() => {});
-		this.#lock = null;
+		letSleep();
 		this.onDone?.(batch);
 	}
 
@@ -124,18 +121,6 @@ class Uploads {
 	}
 
 	#warn = (e: BeforeUnloadEvent) => e.preventDefault();
-
-	/** A phone that goes to sleep stops sending. Asked for again each time the page is back in view. */
-	#awake = () => {
-		if (document.visibilityState !== 'visible') return;
-		void navigator.wakeLock
-			?.request('screen')
-			.then((l) => {
-				if (this.now) this.#lock = l;
-				else void l.release();
-			})
-			.catch(() => {});
-	};
 }
 
 export const uploads = new Uploads();
