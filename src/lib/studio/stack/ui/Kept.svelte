@@ -1,22 +1,23 @@
 <script lang="ts">
 	/** Stacks to use again, and this one to keep or to send. */
-	import { byId } from '../actions/index.ts';
+	import type { Action } from '../action.ts';
+	import type { Editor } from '../editor.svelte.ts';
 	import { kept, START, toHash, type Kept } from '../kept.svelte.ts';
-	import { readSteps } from '../stack.ts';
-	import type { Work } from '../work.svelte.ts';
+	import { readSteps, type Stack } from '../stack.ts';
 	import Icon from './Icon.svelte';
 
-	let { work, onclose }: { work: Work; onclose: () => void } = $props();
-	const { editor } = $derived(work);
+	let { editor, actions, onclose }: { editor: Editor; actions: Map<string, Action>; onclose: () => void } = $props();
 	const shelf = kept();
 	let box = $state<HTMLDialogElement>();
 	let name = $state('');
 	let said = $state('');
 	$effect(() => box!.showModal());
 
-	const says = (k: Kept) => (readSteps(k.stack, byId) ?? []).map((s) => byId.get(s.do)!.says(s.values)).join(', ');
+	/** One for a video says nothing to a picture. */
+	const fits = (k: Kept) => ((k.stack as Stack).steps as unknown[]).length === readSteps(k.stack, actions)?.length;
+	const says = (k: Kept) => readSteps(k.stack, actions)!.map((s) => actions.get(s.do)!.says(s.values)).join(', ');
 	function use(k: Kept) {
-		editor.replace(readSteps(k.stack, byId) ?? []);
+		editor.replace(readSteps(k.stack, actions)!);
 		// Where the page lies is different every time.
 		const corners = editor.steps.find((s) => s.do === 'straighten');
 		if (corners) editor.open = corners.id;
@@ -30,7 +31,7 @@
 	async function link() {
 		try {
 			await navigator.clipboard.writeText(`${location.origin}/studio/${toHash(editor.steps)}`);
-			said = 'Copied. It has the steps in it, not the picture';
+			said = 'Copied. It has the steps in it, not the file';
 		} catch {
 			said = 'This browser wouldn’t copy it';
 		}
@@ -48,8 +49,8 @@
 	<div class="sheet">
 		<header><b>Use a stack</b><button type="button" class="s-icon" aria-label="Close" onclick={() => box?.close()}><Icon name="close" /></button></header>
 		<ul>
-			{#each shelf.mine as k (k.name)}{@render one(k, true)}{/each}
-			{#each START as k (k.name)}{@render one(k, false)}{/each}
+			{#each shelf.mine.filter(fits) as k (k.name)}{@render one(k, true)}{/each}
+			{#each START.filter(fits) as k (k.name)}{@render one(k, false)}{/each}
 		</ul>
 		{#if editor.steps.length}
 			<p class="s-note">{editor.steps.length === 1 ? 'The step' : `The ${editor.steps.length} steps`} you have now would be replaced. Undo brings them back.</p>

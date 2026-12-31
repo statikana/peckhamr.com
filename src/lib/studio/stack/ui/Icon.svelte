@@ -22,6 +22,9 @@
 		stack: 'M12 3.5 3.5 8l8.5 4.5L20.5 8zM4 12.2l8 4.3 8-4.3M4 16.2l8 4.3 8-4.3',
 		front: 'M8 8h12v12H8zM5 16H4V4h12v1',
 		bin: 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 13h9.4l.8-13M10.2 11v5M13.8 11v5',
+		play: 'M7.5 5v14l11-7z',
+		pause: 'M8.5 5.5v13M15.5 5.5v13',
+		still: 'M4 7.5h3.5L9 5h6l1.5 2.5H20v11H4zM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
 		check: 'M5 12.5 10 17.5 19.5 7'
 	} as const;
 	export type IconName = keyof typeof PATHS;

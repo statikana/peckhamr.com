@@ -17,7 +17,7 @@ import Marks from './Marks.svelte';
 import type { Stage } from './stage.svelte.ts';
 import type { Work } from '../work.svelte.ts';
 
-export interface Part {
+export interface Part<W = Work> {
 	step: Step;
 	/** Changes values. With `more`, further changes are coming, and all of them are one step to undo. */
 	set(values: Values, more?: boolean): void;
@@ -28,15 +28,17 @@ export interface Part {
 	/** For what both parts need to know, and nobody else: whether a tool is in use, what's selected. It's a $state, and gone when the card closes. */
 	mine: Record<string, any>;
 	/** For the few that need the file, or the other ones. */
-	work: Work;
+	work: W;
 }
-export interface Parts {
+export interface Parts<W = Work> {
 	/** Over the picture, in a box exactly as big as it: 100% is the picture's width. */
-	over?: Component<{ part: Part }>;
+	over?: Component<{ part: Part<W> }>;
 	/** What to do on the picture, where nothing on the card says it. */
 	hint?: string;
 	/** On the card, above the controls that come from its values. */
-	controls?: Component<{ part: Part }>;
+	controls?: Component<{ part: Part<W> }>;
+	/** They come after the others. */
+	below?: true;
 	/** What the stage shows while the card is open: the picture as it comes out, or as it goes in ('before'). */
 	shows?: (mine: Part['mine']) => 'before' | 'after';
 }

@@ -1,5 +1,5 @@
 /** The stage as the cards and the tools see it: what's on it, and who has the finger. */
-import type { Engine, Shown } from '../engine/engine.svelte.ts';
+import type { Shown } from '../engine/engine.svelte.ts';
 import { hexOf } from '../pixels/pixels.ts';
 import { View, type Place, type Tool } from './view.svelte.ts';
 
@@ -33,9 +33,10 @@ export class Stage {
 	picking = $state.raw<Picking | null>(null);
 	/** The file as it came shows instead. */
 	holding = $state(false);
-	engine: Engine;
+	/** Whoever makes the picture: the engine, or for a video the one that plays it. */
+	engine: { readonly shown: Shown | null };
 
-	constructor(engine: Engine) {
+	constructor(engine: Stage['engine']) {
 		this.engine = engine;
 	}
 

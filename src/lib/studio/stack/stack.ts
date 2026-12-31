@@ -59,7 +59,7 @@ export function readSteps(raw: unknown, actions: Map<string, Action>): Step[] | 
 		const action = typeof name === 'string' ? actions.get(name) : undefined;
 		if (!action) continue;
 		const step: Step = { id: newId(), do: action.id, values: cleanValues(action, values), on: on !== false };
-		const part = 'area' in action ? cleanArea(area) : undefined;
+		const part = (action as { area?: true }).area ? cleanArea(area) : undefined;
 		steps.push(part ? { ...step, area: part } : step);
 	}
 	return steps;

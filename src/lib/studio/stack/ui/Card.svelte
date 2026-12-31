@@ -7,6 +7,10 @@
 		/** Why it couldn't do its work. */
 		problem: string;
 		note: string;
+		/** How it sounds: how loud, from start to end. */
+		shape?: Float32Array;
+		/** There's no picture in it, so the action's own stands there. */
+		bare?: boolean;
 		/** It isn't up to date yet. */
 		busy: boolean;
 	}
@@ -19,6 +23,7 @@
 	import type { Step } from '../stack.ts';
 	import Icon from './Icon.svelte';
 	import Thumb from './Thumb.svelte';
+	import Wave from './Wave.svelte';
 
 	interface Props {
 		step: Step;
@@ -41,11 +46,12 @@
 	<header>
 		<button type="button" class="grip" aria-label="Move {name}. Arrow keys work too." onpointerdown={ongrip} onkeydown={onkey}><Icon name="grip" size={18} /></button>
 		<button type="button" class="main" aria-expanded={open} onclick={onopen}>
-			<Thumb picture={look.picture} old={look.busy} />
+			{#if look.bare}<span class="bare"><Icon path={action.icon} size={24} /></span>{:else}<Thumb picture={look.picture} old={look.busy} />{/if}
 			<span class="words">
 				<b>{name}</b>
 				{#if step.area}<small>{step.area.outside ? 'Everywhere but in' : 'Only in'} {step.area.shape === 'box' ? 'a box' : 'an oval'}</small>{/if}
 				{#if !step.on}<small>Off</small>{:else if look.problem}<small class="problem">{look.problem}</small>{:else if look.size}<small>{look.size}</small>{/if}
+				{#if step.on && look.shape && !look.problem}<Wave shape={look.shape} />{/if}
 				{#if step.on && look.note && !look.problem}<small>{look.note}</small>{/if}
 			</span>
 		</button>
@@ -69,11 +75,12 @@
 	header { display: flex; align-items: center; }
 	.grip { display: grid; place-items: center; flex: none; align-self: stretch; width: 32px; padding: 0; border: 0; border-radius: var(--r-md) 0 0 var(--r-md); background: none; color: var(--mp-text-faint); cursor: grab; touch-action: none; }
 	.main { display: flex; flex: 1; align-items: center; gap: 0.7rem; min-width: 0; min-height: 66px; padding: 0.4rem 0; border: 0; background: none; text-align: left; cursor: pointer; }
-	.words { display: grid; min-width: 0; }
+	.words { display: grid; flex: 1; min-width: 0; }
+	.bare { display: grid; place-items: center; flex: none; width: 40px; height: 52px; color: var(--mp-text-muted); }
 	b { font-weight: 600; font-size: 0.95rem; line-height: 1.25; overflow-wrap: anywhere; }
 	small { color: var(--mp-text-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 	.problem { color: var(--mp-orange); }
-	.off :is(.words, :global(.thumb)) { opacity: 0.5; }
+	.off :is(.words,   :global(.thumb), .bare) { opacity: 0.5; }
 	.more { margin: 0 0.2rem 0 -0.5rem; }
 	.body { display: grid; gap: 0.8rem; padding: 0.3rem 0.85rem 0.9rem; }
 </style>
