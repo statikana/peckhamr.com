@@ -6,6 +6,7 @@
  * with a little overlap, so each passage is about one idea and fits a prompt.
  */
 import { readFile } from 'node:fs/promises';
+import { clock } from '../../cosmo/transcript.ts';
 import { sectionsOf } from '../../notes/sections.ts';
 import type { Passage, PassageKind } from './store.ts';
 import { readZip } from './zip.ts';
@@ -82,15 +83,6 @@ export function cut(text: string, size = PASSAGE_CHARS, overlap = OVERLAP): stri
 		if (sp > 0 && sp < end) start = sp + 1;
 	}
 	return out.filter(Boolean);
-}
-
-/** "h:mm:ss" or "m:ss" for a moment in a recording. */
-export function clock(seconds: number): string {
-	const s = Math.max(0, Math.floor(seconds));
-	const h = Math.floor(s / 3600);
-	const m = Math.floor((s % 3600) / 60);
-	const sec = String(s % 60).padStart(2, '0');
-	return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
 interface Piece {

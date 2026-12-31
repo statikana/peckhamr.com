@@ -136,6 +136,22 @@ test('a table sorts, JSON folds and code has colors, also through a link', async
 	assert.equal(await code.locator('pre').textContent(), 'def hello():\n    return "<b>hi</b>"  # greet\n');
 });
 
+test('a recording has its words beside it: a click goes there, and the line follows', async () => {
+	const { files } = await site.api('/cosmo/api?action=list&q=talk.wav');
+	const page = await site.open(`/cosmo/#file=${files.find((f: { name: string }) => f.name === 'talk.wav').id}`, { owner: true, phone: true });
+	const now = page.locator('[data-line].now');
+	await page.getByRole('button', { name: /Line 30 of/ }).click();
+	await now.getByText('Line 30 of').waitFor();
+	assert.ok((await page.locator('audio').evaluate((a: HTMLAudioElement) => a.currentTime)) >= 87);
+	await page.locator('audio').evaluate((a: HTMLAudioElement) => (a.pause(), void (a.currentTime = 4)));
+	await now.getByText('Line 2 of').waitFor();
+	await page.waitForFunction(() => document.querySelector('.lines')!.scrollTop < 100);
+	await page.locator('.lines').hover();
+	await page.mouse.wheel(0, 900);
+	await page.getByRole('button', { name: 'Back to 0:03' }).click();
+	await page.waitForFunction(() => document.querySelector('.lines')!.scrollTop < 100);
+});
+
 test('links: a stranger reads one, and sends a file through another', async () => {
 	const { folders } = await site.api('/cosmo/api?action=list');
 	const id = folders.find((f: { name: string }) => f.name === 'Class').id;

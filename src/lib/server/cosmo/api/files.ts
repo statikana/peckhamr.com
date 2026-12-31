@@ -25,6 +25,15 @@ export const locate: Action = async ({ db, ownerId, url }) => {
 	return row ? ok({ ...row }) : no('That file isn’t in Cosmo any more', 404);
 };
 
+/** What's said in a recording: its lines with their seconds, if they're known, and the whole text. */
+export const transcript: Action = async ({ db, ownerId, url }) => {
+	const row = await db
+		.prepare("SELECT t.text, t.cues FROM drive_file_text t JOIN drive_files f ON f.id = t.file_id WHERE f.id = ? AND f.owner_id = ? AND t.source = 'transcript'")
+		.bind((url.searchParams.get('id') || '').trim(), ownerId)
+		.first<{ text: string; cues: string }>();
+	return ok({ cues: row?.cues ? JSON.parse(row.cues) : [], text: row?.text ?? '' });
+};
+
 /** Several files, or whole folders: ?action=zip&id=...&id=... */
 export const zip: Action = async ({ db, tree, ownerId, url }) => {
 	const ids = url.searchParams.getAll('id').filter(Boolean);

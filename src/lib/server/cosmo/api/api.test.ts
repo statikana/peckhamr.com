@@ -11,6 +11,7 @@ import { claimJob, completeJob } from '../../runner/queue.ts';
 import { fileSource, replacePassages } from '../../search/store.ts';
 import { readZip } from '../../search/zip.ts';
 import { ensureOwnerSeed, OWNER_USER_ID } from '../../auth/auth.ts';
+import { keepFileText } from '../rows.ts';
 import { CosmoStore, CosmoTree } from '../tree.ts';
 import { replaceServices, services } from '../../platform/services.ts';
 import { openSqlite } from '../../platform/sqlite.ts';
@@ -227,4 +228,14 @@ test('what the blog’s editor sends: a new file in Blog, a save against what it
 	assert.equal((await c.do('rename', { id: file.id, name: 'First flight.md' })).ok, true);
 	assert.equal(readFileSync(join(c.root, 'Blog/First flight.md'), 'utf8'), 'two');
 	assert.equal(existsSync(join(c.root, 'Blog/Untitled.md')), false);
+});
+
+test('a recording’s words come with their times, for the owner only', async (t) => {
+	const c = await cosmo(t);
+	const file = await c.upload('talk.mp3', 'sound');
+	const ask = async () => (await (await c.get(`?action=transcript&id=${file.id}`)).json()) as any;
+	assert.deepEqual(await ask(), { ok: true, cues: [], text: '' });
+	await keepFileText(services().site, { id: file.id, ownerId: OWNER_USER_ID, source: 'transcript', text: 'Hi. Bye.', cues: '[[1,"Hi."],[4,"Bye."]]' }, 1).run();
+	assert.deepEqual(await ask(), { ok: true, cues: [[1, 'Hi.'], [4, 'Bye.']], text: 'Hi. Bye.' });
+	assert.equal((await c.get(`?action=transcript&id=${file.id}`, {})).status, 401);
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Recording from '../Recording.svelte';
 	import TextView from '../TextView.svelte';
 	import { extOf, kindOf } from './fileTypes';
 	import { bytes } from './paths';
@@ -81,11 +82,8 @@
 {:else if kind === 'image'}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 	<img {src} alt={name} class:full class:actual onerror={() => (broken = true)} onclick={full ? () => (actual = !actual) : undefined} title={full ? (actual ? 'Fit to the window' : 'Actual size') : undefined} />
-{:else if kind === 'video'}
-	<!-- svelte-ignore a11y_media_has_caption -->
-	<video src={at ? `${src}#t=${at}` : src} class:full controls playsinline preload="metadata" onerror={() => (broken = true)}></video>
-{:else if kind === 'audio'}
-	<audio src={at ? `${src}#t=${at}` : src} class:full controls preload="metadata" onerror={() => (broken = true)}></audio>
+{:else if kind === 'video' || kind === 'audio'}
+	<Recording {src} {kind} {at} {full} onbroken={() => (broken = true)} />
 {:else if kind === 'pdf'}
 	<iframe src={at ? `${src}#page=${at}` : src} title={name} class:full></iframe>
 {:else if error}
@@ -103,16 +101,14 @@
 {/if}
 
 <style>
-	img, video { max-width: 100%; max-height: 100%; border-radius: var(--r-sm); }
-	audio { width: 100%; }
+	img { max-width: 100%; max-height: 100%; border-radius: var(--r-sm); }
 	iframe { width: 100%; height: 100%; min-height: 18rem; border: 0; border-radius: var(--r-sm); background: #fff; }
 	.hex { margin: 0; font: 0.68rem/1.55 var(--mono-font); color: var(--mp-text-body); white-space: pre; overflow-x: auto; }
 	.note { margin: 1.5rem auto; max-width: 22rem; text-align: center; font: 0.86rem/1.5 var(--ui-font); color: var(--mp-text-muted); }
 	.cut { margin: 0 0 0.7rem; font: 0.76rem var(--ui-font); color: var(--mp-text-muted); }
 
-	img.full, video.full { max-width: 100vw; max-height: 100dvh; border-radius: 0; object-fit: contain; }
+	img.full { max-width: 100vw; max-height: 100dvh; border-radius: 0; object-fit: contain; }
 	img.full { cursor: zoom-in; }
 	img.full.actual { max-width: none; max-height: none; cursor: zoom-out; }
-	audio.full { width: min(40rem, calc(100vw - 2rem)); }
 	iframe.full { width: 100vw; height: 100dvh; min-height: 0; border-radius: 0; }
 </style>

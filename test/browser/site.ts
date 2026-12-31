@@ -12,9 +12,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { addOwnerToken } from '../../src/lib/server/auth/testToken.ts';
+import { keepFileText } from '../../src/lib/server/cosmo/rows.ts';
 import { openSqlite } from '../../src/lib/server/platform/sqlite.ts';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+/** Silence. */
+const wav = (seconds: number) => {
+	const b = Buffer.alloc(44 + seconds * 8000, 128);
+	b.write('RIFF', 0), b.writeUInt32LE(b.length - 8, 4), b.write('WAVEfmt ', 8), b.write('data', 36), b.writeUInt32LE(b.length - 44, 40);
+	for (const [at, v] of [[16, 16], [24, 8000], [28, 8000]] as const) b.writeUInt32LE(v, at);
+	for (const [at, v] of [[20, 1], [22, 1], [32, 1], [34, 8]] as const) b.writeUInt16LE(v, at);
+	return b;
+};
 const FILES: Record<string, string | Buffer> = {
 	'cosmo/Blog/First flight.md': '---\ntitle: It flew\npublished: 2026-01-02\nabout: [m-ast]\n---\nUp it went. ![](drone.png)',
 	'cosmo/Blog/Idea.md': '---\ntitle: Half an idea\n---\nNot for anyone yet. ![](secret.png)',
@@ -24,6 +33,7 @@ const FILES: Record<string, string | Buffer> = {
 	'cosmo/Class/table.csv': 'a,b\n1,2\n',
 	'cosmo/Data/scores.csv': 'name,score\nAda,9\n"Peck, R",120\nBo,30\n',
 	'cosmo/Data/settings.json': '{"id": 12345678901234567890, "deep": {"er": {"est": "found it"}}}',
+	'cosmo/Data/talk.wav': wav(120),
 	'cosmo/Data/hello.py': 'def hello():\n    return "<b>hi</b>"  # greet\n',
 	'vault/classes/stats/mine.md': '# My own note\n\nBayes is mine.',
 	'vault/classes/stats/out.md': '---\npublished: 2026-01-02\n---\n# A public note\n\nBayes for all. ![[seen.png]]',
@@ -110,6 +120,10 @@ export async function startSite(): Promise<Site> {
 	}
 	const db = openSqlite(join(dir, 'data/db/site.sqlite'));
 	const key = await addOwnerToken(db, `pk_walk_${Date.now()}`);
+	// As if the rig had listened to it: a line every three seconds.
+	const cues = JSON.stringify(Array.from({ length: 40 }, (_, i) => [i * 3, `Line ${i + 1} of the talk`]));
+	const talk = await db.prepare("SELECT id, owner_id FROM drive_files WHERE name = 'talk.wav'").first<{ id: string; owner_id: string }>();
+	await keepFileText(db, { id: talk!.id, ownerId: talk!.owner_id, source: 'transcript', text: 'Line 1 of the talk', cues }, Date.now()).run();
 	db.close();
 
 	const errors: string[] = [];
