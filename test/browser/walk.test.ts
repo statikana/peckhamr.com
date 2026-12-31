@@ -477,7 +477,7 @@ test('Studio works in the browser: a picture through a stack, its words, and a s
 
 test('A picture goes from Cosmo to Studio and back, and a reload keeps its steps', async () => {
 	const cosmo = await site.open('/cosmo/', { owner: true });
-	const sent = await cosmo.request.post('/cosmo/api', { multipart: { folder_name: 'Studio', file: { name: 'sign.png', mimeType: 'image/png', buffer: await wordsPng(cosmo) } }, headers: { origin: new URL(cosmo.url()).origin } });
+	const sent = await cosmo.request.post(`${site.url}/cosmo/api`, { multipart: { folder_name: 'Studio', file: { name: 'sign.png', mimeType: 'image/png', buffer: await wordsPng(cosmo) } }, headers: { origin: site.url } });
 	const { files: [{ id, folder_id }] } = await sent.json();
 	const page = await site.open(`/studio/?cosmo=${id}&folder=${folder_id}&do=invert`, { owner: true, phone: true });
 	const card = page.getByRole('article', { name: /: Invert$/ });
@@ -487,12 +487,9 @@ test('A picture goes from Cosmo to Studio and back, and a reload keeps its steps
 	await card.waitFor();
 	assert.equal(await card.count(), 1);
 	const result = page.getByRole('article', { name: 'The result' });
-	const more = result.getByRole('button').first();
-	await more.click();
-	await more.click();
 	await result.getByRole('button', { name: 'To Cosmo' }).click();
 	await sees(page, 'It’s in Cosmo');
-	const { files } = await (await page.request.get(`/cosmo/api?action=list&folder_id=${folder_id}`)).json();
+	const { files } = await site.api(`/cosmo/api?action=list&folder_id=${folder_id}`);
 	assert.ok(files.length >= 2, `${files.length} files next to it`);
 });
 

@@ -38,10 +38,6 @@ export async function writeAvif(p: Pixels, quality: number): Promise<Blob> {
 	return new Blob([bytes.slice()], { type: 'image/avif' });
 }
 
-export const isHeic = (start: Uint8Array) => {
-	const text = String.fromCharCode(...start.subarray(4, 12));
-	return text.startsWith('ftyp') && /^(hei[cxms]|hev[cx]|mif1|msf1)$/.test(text.slice(4));
-};
 export async function readHeic(file: Blob): Promise<Pixels> {
 	const lib = await heif();
 	const [image] = new lib.HeifDecoder().decode(new Uint8Array(await file.arrayBuffer()));

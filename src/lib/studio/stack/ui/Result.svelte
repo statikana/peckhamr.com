@@ -14,6 +14,7 @@
 	let { work }: { work: Work } = $props();
 	const { editor, engine } = $derived(work);
 	const here = $derived(editor.open === 'result');
+	const back = $derived(work.owner && !!work.cosmo);
 	let more = $state(false);
 	const open = $derived(here && more);
 	const small = $derived(engine.small.get(work.keys.at(-1) ?? ''));
@@ -98,7 +99,9 @@
 				{:else}<b>Result</b><small>{engine.problem ? 'Nothing yet' : 'One moment…'}</small>{/if}
 			</span>
 		</button>
-		{#if shares}<button type="button" class="s-icon" aria-label="Share" disabled={!engine.info || !!waiting} onclick={share}><Icon name="share" /></button>{/if}
+		<!-- What came from Cosmo mostly goes back there. There isn't room for both. -->
+		{#if back}<button type="button" class="s-icon" aria-label="To Cosmo" title="To Cosmo" disabled={!engine.info || !!waiting} onclick={cosmo}><Icon name="cosmo" /></button>
+		{:else if shares}<button type="button" class="s-icon" aria-label="Share" disabled={!engine.info || !!waiting} onclick={share}><Icon name="share" /></button>{/if}
 		<button type="button" class="b-btn solid save" disabled={!engine.info || !!waiting} onclick={save}><Icon name="save" size={18} />Save</button>
 	</div>
 	{#if waiting && engine.making}
@@ -124,7 +127,8 @@
 			</label>
 			<div class="s-row">
 				<button type="button" class="s-chip" disabled={!!waiting || made.save.to === 'pdf'} onclick={copy}><Icon name="copy" size={17} />Copy</button>
-				{#if work.owner}<button type="button" class="s-chip" disabled={!!waiting} onclick={cosmo}><Icon name="cosmo" size={17} />To Cosmo</button>{/if}
+				{#if back && shares}<button type="button" class="s-chip" disabled={!!waiting} onclick={share}><Icon name="share" size={17} />Share</button>{/if}
+				{#if work.owner && !back}<button type="button" class="s-chip" disabled={!!waiting} onclick={cosmo}><Icon name="cosmo" size={17} />To Cosmo</button>{/if}
 				<span class="s-note exact">{made.blob.size.toLocaleString('en-US')} bytes</span>
 			</div>
 		</div>
