@@ -4,6 +4,7 @@ import { saveAs, type SaveAs } from '../formats.ts';
 import type { Pixels } from '../pixels/pixels.ts';
 import { canvasOf, drawn, encoded, pixelsOf } from './canvas.ts';
 import { readHeic } from './codecs.ts';
+import { hiddenIn } from '../hidden.ts';
 import { jpegQuality, sniff } from './sniff.ts';
 import type { Source, SourceInfo } from './talk.ts';
 
@@ -20,18 +21,18 @@ export interface Opened extends SourceInfo {
  */
 export async function openSource(source: Source, most: number, ask: (id: string) => Promise<ImageBitmap | null>): Promise<Opened> {
 	const missing = () => new CannotDo('This browser can’t open this file');
-	if (!source.file) return opened((await ask(source.id)) ?? fail(missing()), most, saveAs('pdf'), '');
+	if (!source.file) return opened((await ask(source.id)) ?? fail(missing()), most, saveAs('pdf'), '', []);
 	const start = new Uint8Array(await source.file.slice(0, 200_000).arrayBuffer());
 	const { type, name } = sniff(start);
 	const own = type === 'jpg' ? saveAs('jpg', { quality: jpegQuality(start) }) : type === 'heic' ? saveAs('jpg') : saveAs(type ?? 'png');
 	const image = (await upright(source.file).catch(() => null)) ?? (await ask(source.id)) ?? (type === 'heic' ? await readHeic(source.file) : fail(missing()));
-	return opened(image, most, own, name);
+	return opened(image, most, own, name, hiddenIn(start));
 }
 function fail(err: Error): never {
 	throw err;
 }
 
-function opened(image: ImageBitmap | Pixels, most: number, own: SaveAs, from: string): Opened {
+function opened(image: ImageBitmap | Pixels, most: number, own: SaveAs, from: string, hidden: string[]): Opened {
 	const [width, height] = 'data' in image ? [image.w, image.h] : [image.width, image.height];
 	const k = Math.min(1, Math.sqrt(most / (width * height)));
 	const [w, h] = [Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k))];
@@ -41,6 +42,7 @@ function opened(image: ImageBitmap | Pixels, most: number, own: SaveAs, from: st
 		was: k < 1 ? [width, height] : null,
 		own,
 		from,
+		hidden,
 		picture(longest = Infinity) {
 			const small = Math.min(1, longest / Math.max(w, h));
 			const [toW, toH] = [Math.max(1, Math.round(w * small)), Math.max(1, Math.round(h * small))];

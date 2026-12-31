@@ -10,7 +10,7 @@ import { averaged } from '../pixels/pixels.ts';
 import { atMost } from '../pixels/resize.ts';
 import { keysOf, type Step } from '../stack.ts';
 import { Chain, reasonFor, type Stand } from './chain.ts';
-import { finished, untouched } from './finish.ts';
+import { finished, onFile, untouched } from './finish.ts';
 import { openSource, type Opened } from './open.ts';
 import type { LookOrder, MakeOrder, Source, Tell, ToWorker } from './talk.ts';
 import { readBack, write } from './write.ts';
@@ -81,7 +81,7 @@ class Look {
 		if (this.#source?.id === source.id && this.#file) return this.#file;
 		this.#source = null;
 		const file = await openSource(source, most, this.#ask);
-		this.#tell({ kind: 'source', id: source.id, w: file.w, h: file.h, was: file.was, own: file.own, from: file.from });
+		this.#tell({ kind: 'source', id: source.id, w: file.w, h: file.h, was: file.was, own: file.own, from: file.from, hidden: file.hidden });
 		this.#source = source;
 		this.#file = file;
 		this.#start(longest, most, file);
@@ -167,6 +167,13 @@ const settle = async (s: Stand): Promise<Stand> => {
 	return { ...s, file, due: false, picture: { ...p, fullW: p.w, fullH: p.h } };
 };
 
+/** Null when the file can't be changed without writing it anew. */
+async function cleaned(file: Blob, steps: Step[]): Promise<Blob | null> {
+	let bytes: Uint8Array<ArrayBuffer> | null = new Uint8Array(await file.arrayBuffer());
+	for (const change of onFile(steps)) bytes = bytes && change(bytes);
+	return bytes && new Blob([bytes], { type: file.type });
+}
+
 class Stopped extends Error {}
 
 class Make {
@@ -209,7 +216,7 @@ class Make {
 			key = keys.at(-1)!;
 			await this.#make(o, steps, keys, old);
 		} catch (err) {
-			if (!(err instanceof Stopped)) this.#tell({ kind: 'failed', of: 'make', id: key || o.source.id, message: reasonFor(err) });
+			if (!(err instanceof Stopped)) this.#tell({ kind: 'failed', of: 'make', id: key || o.source.id, n: o.n, message: reasonFor(err) });
 		}
 	};
 	#say = (done: number, what: string, slow = false) => this.#tell({ kind: 'progress', done, what, slow });
@@ -239,10 +246,14 @@ class Make {
 		await pause();
 		if (old()) throw new Stopped();
 		const save = end.save!;
-		const same = !end.changed && untouched(o.steps) && !!o.source.file;
-		if (!same && !end.file) this.#say((steps.length + 1) / (steps.length + 2), `Writing ${FORMATS[save.to].name}`, save.to === 'avif');
-		const { blob, w, h, quality } = same ? { blob: o.source.file!, w: this.#info.w, h: this.#info.h, quality: save.quality } : (end.file ?? (await write(end.picture, save)));
-		this.#tell({ kind: 'made', key: keys.at(-1)!, save, blob, w, h, quality, same, note: end.note });
+		const came = !end.changed && untouched(o.steps) ? o.source.file : undefined;
+		const clean = came && onFile(o.steps).length ? await cleaned(came, o.steps) : null;
+		const same = !!came && !onFile(o.steps).length;
+		if (!came && !end.file) this.#say((steps.length + 1) / (steps.length + 2), `Writing ${FORMATS[save.to].name}`, save.to === 'avif');
+		const [fileW, fileH] = this.#info.was ?? [this.#info.w, this.#info.h];
+		const asIs = same ? came : clean;
+		const { blob, w, h, quality } = asIs ? { blob: asIs, w: fileW, h: fileH, quality: save.quality } : (end.file ?? (await write(end.picture, save)));
+		this.#tell({ kind: 'made', key: keys.at(-1)!, save, blob, w, h, quality, same, note: end.note, n: o.n });
 		this.#chain.trim(o.room, keep);
 	}
 }

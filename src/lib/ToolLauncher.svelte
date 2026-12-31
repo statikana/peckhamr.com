@@ -35,7 +35,7 @@
 	const CAPTURE: Tool = { id: 'capture', label: 'Capture', hint: 'Talk, a photo or a file, kept at once', keywords: 'record voice memo microphone dictate picture inbox quick', href: '/cosmo/capture/', tint: 't1' };
 	const ALL: Tool[] = [
 		{ id: 'cosmo', label: 'Cosmo', hint: 'Files, share links, clipboard', keywords: 'drive cloud folders storage upload sync', href: '/cosmo', tint: 't2' },
-		{ id: 'studio', label: 'Studio', hint: 'Convert, trim, transcribe', keywords: 'media ffmpeg pdf audio video ocr transcribe', href: '/studio', tint: 't1' },
+		{ id: 'studio', label: 'Studio', hint: 'Pictures, PDFs, video, sound', keywords: 'media ffmpeg pdf audio video ocr transcribe photo image crop resize convert', href: '/studio', tint: 't1' },
 		{ id: 'courses', label: 'Courses', hint: 'UMich degree planner', keywords: 'degree audit flowchart roadmap minors eecs schedule', href: '/courses', tint: 't4' },
 		{ id: 'tex', label: 'TeX', hint: 'LaTeX editor and PDFs', keywords: 'compile katex math paper overleaf', href: '/tex', tint: 't3' },
 		{ id: 'magic', label: 'Magic', hint: 'Commander with friends', keywords: 'mtg edh arena deck game multiplayer', href: '/magic', tint: 't1' },

@@ -6,13 +6,17 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { byId, PICTURE_ACTIONS } from './actions/index.ts';
 	import Adder from './ui/Adder.svelte';
+	import AreaControls from './ui/AreaControls.svelte';
+	import AreaFrame from './ui/AreaFrame.svelte';
 	import Cards from './ui/Cards.svelte';
 	import Controls from './ui/Controls.svelte';
 	import FileCard from './ui/FileCard.svelte';
 	import Icon from './ui/Icon.svelte';
+	import Kept from './ui/Kept.svelte';
 	import { PARTS } from './ui/parts.ts';
 	import Result from './ui/Result.svelte';
 	import Stage from './ui/Stage.svelte';
+	import Strip from './ui/Strip.svelte';
 	import './ui/ui.css';
 	import type { Work } from './work.svelte.ts';
 
@@ -22,8 +26,21 @@
 	const USUAL = ['crop', 'resize', 'rotate', 'convert'].map((id) => byId.get(id)!);
 	/** Asking what to add, and in front of which step. */
 	let adding = $state<number | null>(null);
+	let stacks = $state(false);
+	/** The last color taken with the dropper in the bar. */
+	let taken = $state('');
 	let list = $state<HTMLElement>();
 	const Over = $derived(work.step && PARTS[work.step.do]?.over);
+
+	const dropper = $derived(stage.picking?.what === 'Its color');
+	const drop = () =>
+		(stage.picking = dropper ? null : {
+			what: 'Its color',
+			done(hex) {
+				taken = hex;
+				void navigator.clipboard?.writeText(hex).catch(() => {});
+			}
+		});
 
 	$effect(() => {
 		const view = work.look();
@@ -58,6 +75,7 @@
 		<Stage {stage}>
 			{#snippet over()}
 				{#if Over && work.part}{#key work.part.step.id}<Over part={work.part} />{/key}{/if}
+				{#if work.step?.area && work.part && !stage.picking}<AreaFrame area={work.step.area} size={work.part.size} {stage} set={(area, more) => editor.limit(work.step!.id, area, more)} />{/if}
 			{/snippet}
 		</Stage>
 		<div class="bar">
@@ -68,6 +86,8 @@
 				<button type="button" class="percent" title={stage.view.zoom > 1.01 ? 'Show all of it' : 'Show it at 100%'} onclick={() => (stage.view.zoom > 1.01 || stage.view.percent >= 100 ? stage.view.all() : stage.view.actual())}>{stage.view.percent}%</button>
 				<button type="button" class="s-icon close" aria-label="Zoom in" onclick={() => stage.view.zoomBy(1.5)}><Icon name="plus" /></button>
 			</span>
+			{#if dropper && taken}<span class="taken" role="status"><i style:background={taken}></i>{taken}<span class="copied"> copied</span></span>{/if}
+			<button type="button" class="s-icon" aria-label="What color is that?" title="What color is that?" aria-pressed={dropper} onclick={drop}><Icon name="drop" /></button>
 			<button
 				type="button"
 				class="s-chip hold"
@@ -85,15 +105,19 @@
 		<div class="usual">
 			{#each USUAL as a (a.id)}<button type="button" class="s-chip" onclick={() => work.add(a)}><Icon path={a.icon} size={18} />{a.name}</button>{/each}
 			<button type="button" class="s-chip" onclick={() => (adding = editor.steps.length)}><Icon name="plus" size={18} />All actions</button>
+			<button type="button" class="s-chip" onclick={() => (stacks = true)}><Icon name="stack" size={18} />Stacks</button>
 		</div>
+		{#if work.items.length > 1}<Strip {work} />{/if}
 		<FileCard {work} {onother} />
 		<Cards {editor} actions={byId} look={work.card} onadd={(at) => (adding = at)}>
 			{#snippet controls(step)}
 				{@const action = byId.get(step.do)!}
 				{@const Own = PARTS[step.do]?.controls}
 				{#if work.part?.step.id === step.id}
+					{#if PARTS[step.do]?.hint}<p class="s-note">{PARTS[step.do].hint}</p>{/if}
 					{#if Own}<Own part={work.part} />{/if}
 					<Controls {action} values={step.values} set={work.part.set} {stage} />
+					{#if action.area}<AreaControls area={step.area} set={(area, more) => editor.limit(step.id, area, more)} />{/if}
 				{/if}
 			{/snippet}
 		</Cards>
@@ -105,7 +129,12 @@
 	<Adder actions={PICTURE_ACTIONS} onpick={(a) => work.add(byId.get(a.id)!, adding!)} onclose={() => (adding = null)} />
 {/if}
 
+{#if stacks}<Kept {work} onclose={() => (stacks = false)} />{/if}
+
 <style>
+	.taken { display: flex; align-items: center; gap: 0.35rem; font: 0.82rem var(--mono, monospace); }
+	.taken i { width: 18px; height: 18px; border: 1px solid var(--mp-border-strong); border-radius: 5px; }
+	@media (max-width: 480px) { .copied { display: none; } }
 	.work { --bar: 48px; }
 	.picture { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--mp-bg-subtle); }
 	.picture :global(> .stage) { flex: 1; min-height: 0; }

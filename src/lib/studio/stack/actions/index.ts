@@ -7,11 +7,13 @@ import { crop } from './crop.ts';
 import { denoise, grain, pixelate, scan, sharpen, vignette } from './detail.ts';
 import { flip } from './flip.ts';
 import { brightness, contrast, duotone, fewer, gamma, gray, hue, invert, levels, saturation, sepia, shadows, threshold, warmth } from './light.ts';
+import { read } from './read.ts';
 import { replace } from './replace.ts';
 import { resize } from './resize.ts';
 import { rotate } from './rotate.ts';
 import { round } from './round.ts';
 import { straighten } from './straighten.ts';
+import { strip } from './strip.ts';
 
 export const PICTURE_ACTIONS: PictureAction[] = [
 	crop,
@@ -43,6 +45,8 @@ export const PICTURE_ACTIONS: PictureAction[] = [
 	vignette,
 	grain,
 	scan,
+	read,
+	strip,
 	convert
 ];
 export const byId = new Map(PICTURE_ACTIONS.map((a) => [a.id, a]));

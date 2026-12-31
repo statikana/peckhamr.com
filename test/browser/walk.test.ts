@@ -424,26 +424,41 @@ test('what was said about an exam: under its date, opens the recording there, an
 	assert.equal(await status('/notes/api?action=exam_talk&course=stats'), 401);
 });
 
-test('Studio works in the browser: words in a picture, and a sound as MP3', async () => {
+/** A white strip with words on it, as a PNG. */
+const wordsPng = async (page: Page) => Buffer.from(await page.evaluate(() => {
+	const c = Object.assign(document.createElement('canvas'), { width: 900, height: 160 });
+	const x = c.getContext('2d')!;
+	x.fillStyle = '#fff';
+	x.fillRect(0, 0, 900, 160);
+	x.fillStyle = '#000';
+	x.font = '56px sans-serif';
+	x.fillText('Hello from the walk', 30, 95);
+	return c.toDataURL('image/png').split(',')[1];
+}), 'base64');
+
+test('Studio works in the browser: a picture through a stack, its words, and a sound as MP3', async () => {
 	const page = await site.open('/studio/');
-	const words = await page.evaluate(() => {
-		const c = Object.assign(document.createElement('canvas'), { width: 900, height: 160 });
-		const x = c.getContext('2d')!;
-		x.fillStyle = '#fff';
-		x.fillRect(0, 0, 900, 160);
-		x.fillStyle = '#000';
-		x.font = '56px sans-serif';
-		x.fillText('Hello from the walk', 30, 95);
-		return c.toDataURL('image/png').split(',')[1];
-	});
 	const input = page.locator('input[type=file]').first();
-	const convert = page.getByRole('button', { name: 'Convert', exact: true });
-	await input.setInputFiles({ name: 'words.png', mimeType: 'image/png', buffer: Buffer.from(words, 'base64') });
-	await page.getByLabel(/^ocr/).check();
-	await convert.click();
+	const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
+	await input.setInputFiles({ name: 'words.png', mimeType: 'image/png', buffer: await wordsPng(page) });
+	await sees(page, 'PNG, as it came');
+
+	// What it's called in someone's head finds it.
+	await button('All actions').click();
+	await page.getByRole('searchbox').fill('ocr');
+	await page.keyboard.press('Enter');
+	await button('Read it').click();
 	const text = page.locator('textarea[readonly]').first();
 	await text.waitFor({ timeout: 60_000 });
 	assert.match(await text.inputValue(), /Hello from the walk/);
+
+	await button('Rotate').click();
+	await button('Convert').click();
+	await page.getByRole('radio', { name: 'WebP' }).click();
+	await sees(page, '160 × 900');
+	const [saved] = await Promise.all([page.waitForEvent('download'), button('Save').click()]);
+	assert.equal(saved.suggestedFilename(), 'words.webp');
+	assert.equal(readFileSync(await saved.path()).toString('latin1', 8, 12), 'WEBP');
 
 	// A second of silence.
 	const wav = Buffer.alloc(44 + 16_000);
@@ -456,8 +471,29 @@ test('Studio works in the browser: words in a picture, and a sound as MP3', asyn
 	wav.writeUInt32LE(16_000, 40);
 	await input.setInputFiles({ name: 'quiet.wav', mimeType: 'audio/wav', buffer: wav });
 	await page.locator('select').first().selectOption('mp3');
-	await convert.click();
+	await button('Convert').click();
 	await page.getByRole('link', { name: /quiet.*\.mp3/ }).first().waitFor({ timeout: 60_000 });
+});
+
+test('A picture goes from Cosmo to Studio and back, and a reload keeps its steps', async () => {
+	const cosmo = await site.open('/cosmo/', { owner: true });
+	const sent = await cosmo.request.post('/cosmo/api', { multipart: { folder_name: 'Studio', file: { name: 'sign.png', mimeType: 'image/png', buffer: await wordsPng(cosmo) } }, headers: { origin: new URL(cosmo.url()).origin } });
+	const { files: [{ id, folder_id }] } = await sent.json();
+	const page = await site.open(`/studio/?cosmo=${id}&folder=${folder_id}&do=invert`, { owner: true, phone: true });
+	const card = page.getByRole('article', { name: /: Invert$/ });
+	await card.waitFor();
+	await page.waitForURL(/#stack=/);
+	await page.reload();
+	await card.waitFor();
+	assert.equal(await card.count(), 1);
+	const result = page.getByRole('article', { name: 'The result' });
+	const more = result.getByRole('button').first();
+	await more.click();
+	await more.click();
+	await result.getByRole('button', { name: 'To Cosmo' }).click();
+	await sees(page, 'It’s in Cosmo');
+	const { files } = await (await page.request.get(`/cosmo/api?action=list&folder_id=${folder_id}`)).json();
+	assert.ok(files.length >= 2, `${files.length} files next to it`);
 });
 
 test('Status opens for Ryan', async () => {

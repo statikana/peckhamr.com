@@ -17,7 +17,7 @@ My website and the apps on it. SvelteKit, Svelte 5 and TypeScript under Node 24,
 | `/blog` | Posts, as Markdown files in Cosmo's `Blog` folder. I write them at `/blog/write` or in any editor |
 | `/notes` | Class notes from my Obsidian vault, read-only. Private, except those with a `published:` day |
 | `/courses` | UMich course planner. A repo and service of its own: [statikana/courses](https://github.com/statikana/courses) |
-| `/studio` | Convert, trim, OCR and transcribe media, in the browser or on the rig |
+| `/studio` | Change pictures and PDFs step by step, in the browser. Convert, trim and transcribe video and sound, there or on the rig |
 | `/tex` | LaTeX editor with a live preview, and PDFs built on the rig. For me also from a photo of handwriting |
 | `/magic` | Commander with friends. A service of its own: this site passes requests on and signs players in |
 | `/terminal` | The site as a shell |
@@ -72,6 +72,7 @@ Pages are in `src/routes/<app>`, what they use in `src/lib/<app>`, server code i
 | Sign-in, and who Tailscale vouches for | `src/lib/server/auth/`, `door.ts` in it |
 | Cosmo's folder and its index / its API | `src/lib/server/cosmo/tree.ts` / `src/lib/server/cosmo/api/` |
 | The rig's disks | `src/lib/server/rig/`, `server/files/main.ts` |
+| Studio: an action for pictures / how a stack is carried out | a file in `src/lib/studio/stack/actions/`, listed in its `index.ts` / `src/lib/studio/stack/engine/serve.ts` |
 | Notes: reading the vault / new lectures, photos of pages | `src/lib/server/notes/vaultIndex.ts` / `arrivals.ts`, `jobs.ts` |
 | Recipes: getting one / what it's kept as / units | `src/lib/server/recipes/read.ts` / `src/lib/recipes/recipe.ts` / `measure.ts` |
 | Ask and search | `src/lib/server/search/ask.ts` |

@@ -17,6 +17,9 @@
 		copy: 'M9 8.5h9.5V20H9zM5.5 15.5V4H15',
 		share: 'M12 15V3.5M8 7l4-3.5L16 7M6 11H5v9.5h14V11h-1',
 		cosmo: 'M3 7.5a2 2 0 0 1 2-2h4l2.2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+		left: 'M14.5 5.5 8 12l6.5 6.5',
+		right: 'M9.5 5.5 16 12l-6.5 6.5',
+		stack: 'M12 3.5 3.5 8l8.5 4.5L20.5 8zM4 12.2l8 4.3 8-4.3M4 16.2l8 4.3 8-4.3',
 		check: 'M5 12.5 10 17.5 19.5 7'
 	} as const;
 	export type IconName = keyof typeof PATHS;

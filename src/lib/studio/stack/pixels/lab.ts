@@ -15,7 +15,9 @@ function root(x: number): number {
 }
 /** Writes L, a and b at `to`. No new object: this runs for every pixel. */
 export function toLab(r: number, g: number, b: number, out: Float32Array | Float64Array, to = 0): void {
-	const [x, y, z] = [LINEAR[r], LINEAR[g], LINEAR[b]];
+	const x = LINEAR[r];
+	const y = LINEAR[g];
+	const z = LINEAR[b];
 	const l = root(0.4122214708 * x + 0.5363325363 * y + 0.0514459929 * z);
 	const m = root(0.2119034982 * x + 0.6806995451 * y + 0.1073969566 * z);
 	const s = root(0.0883024619 * x + 0.2817188376 * y + 0.6299787005 * z);
@@ -27,9 +29,12 @@ const CURVE = Uint8ClampedArray.from({ length: STEPS + 1 }, (_, i) => Math.round
 const byte = (v: number) => CURVE[v <= 0 ? 0 : v >= 1 ? STEPS : (v * STEPS + 0.5) | 0];
 /** Back to red, green and blue. What no screen can show is cut off. */
 export function fromLab(L: number, a: number, b: number, out: Uint8ClampedArray, to: number): void {
-	const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-	const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-	const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+	let l = L + 0.3963377774 * a + 0.2158037573 * b;
+	let m = L - 0.1055613458 * a - 0.0638541728 * b;
+	let s = L - 0.0894841775 * a - 1.291485548 * b;
+	l *= l * l;
+	m *= m * m;
+	s *= s * s;
 	out[to] = byte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
 	out[to + 1] = byte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
 	out[to + 2] = byte(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);

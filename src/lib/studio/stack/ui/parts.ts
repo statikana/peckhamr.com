@@ -8,9 +8,12 @@ import type { Step } from '../stack.ts';
 import Corners from './Corners.svelte';
 import CropControls from './CropControls.svelte';
 import CropFrame from './CropFrame.svelte';
+import ConvertControls from './ConvertControls.svelte';
 import Level from './Level.svelte';
+import ReadControls from './ReadControls.svelte';
 import RotateControls from './RotateControls.svelte';
 import type { Stage } from './stage.svelte.ts';
+import type { Work } from '../work.svelte.ts';
 
 export interface Part {
 	step: Step;
@@ -22,10 +25,14 @@ export interface Part {
 	size: { w: number; h: number };
 	/** For what both parts need to know, and nobody else: whether a tool is in use, what's selected. It's a $state, and gone when the card closes. */
 	mine: Record<string, any>;
+	/** For the few that need the file, or the other ones. */
+	work: Work;
 }
 export interface Parts {
 	/** Over the picture, in a box exactly as big as it: 100% is the picture's width. */
 	over?: Component<{ part: Part }>;
+	/** What to do on the picture, where nothing on the card says it. */
+	hint?: string;
 	/** On the card, above the controls that come from its values. */
 	controls?: Component<{ part: Part }>;
 	/** What the stage shows while the card is open: the picture as it comes out, or as it goes in ('before'). */
@@ -34,6 +41,8 @@ export interface Parts {
 
 export const PARTS: Record<string, Parts> = {
 	crop: { over: CropFrame, controls: CropControls, shows: () => 'before' },
-	straighten: { over: Corners, shows: () => 'before' },
+	straighten: { over: Corners, hint: 'Drag the four corners to where the page’s are.', shows: () => 'before' },
+	convert: { controls: ConvertControls },
+	read: { controls: ReadControls },
 	rotate: { over: Level, controls: RotateControls }
 };

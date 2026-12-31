@@ -10,6 +10,7 @@
 	import type { Step } from '../stack.ts';
 	import Card, { type Look } from './Card.svelte';
 	import Icon from './Icon.svelte';
+	import '../../../cosmo/view.css';
 
 	interface Props {
 		editor: Editor;

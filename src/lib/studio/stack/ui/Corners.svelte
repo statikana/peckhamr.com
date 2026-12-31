@@ -2,6 +2,7 @@
 	/** The four corners of a page, each dragged to where it is on the picture. A lens shows what's under the finger. */
 	import { isPage } from '../actions/straighten.ts';
 	import type { Spot } from '../pixels/turn.ts';
+	import { arrow, follow } from './frame.ts';
 	import type { Part } from './parts.ts';
 
 	let { part }: { part: Part } = $props();
@@ -18,28 +19,14 @@
 	});
 	const put = (i: number, to: Spot, more: boolean) => part.set({ corners: corners.with(i, { x: Math.min(1, Math.max(0, to.x)), y: Math.min(1, Math.max(0, to.y)) }) }, more);
 
-	function drag(e: PointerEvent & { currentTarget: HTMLElement }, i: number) {
-		if (e.button) return;
-		e.stopPropagation();
-		e.preventDefault();
-		const [el, start, x, y] = [e.currentTarget, corners[i], e.clientX, e.clientY];
-		el.setPointerCapture(e.pointerId);
-		el.focus({ preventScroll: true });
+	function grab(e: PointerEvent & { currentTarget: HTMLElement }, i: number) {
+		const start = corners[i];
 		held = i;
-		const move = (m: PointerEvent) => put(i, { x: start.x + (m.clientX - x) / part.stage.view.wide, y: start.y + (m.clientY - y) / part.stage.view.high }, true);
-		el.addEventListener('pointermove', move);
-		el.addEventListener('lostpointercapture', () => {
-			el.removeEventListener('pointermove', move);
-			held = -1;
-			part.set({ corners });
-		}, { once: true });
+		follow(e, part.stage.view, (x, y) => put(i, { x: start.x + x, y: start.y + y }, true), () => ((held = -1), part.set({ corners })));
 	}
 	function key(e: KeyboardEvent, i: number) {
-		const [x, y] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
-		if (!x && !y) return;
-		e.preventDefault();
-		const by = e.shiftKey ? 10 : 1;
-		put(i, { x: corners[i].x + (x * by) / part.size.w, y: corners[i].y + (y * by) / part.size.h }, true);
+		const by = arrow(e, part.size);
+		if (by) put(i, { x: corners[i].x + by.x, y: corners[i].y + by.y }, true);
 	}
 </script>
 
@@ -47,7 +34,7 @@
 	{#each ['dark', 'light'] as tone (tone)}<polygon class={tone} points={corners.map((c) => `${c.x},${c.y}`).join(' ')} />{/each}
 </svg>
 {#each corners as c, i (i)}
-	<button type="button" class:held={held === i} style:left="{c.x * 100}%" style:top="{c.y * 100}%" aria-label="{NAMES[i]} corner: arrow keys move it" onpointerdown={(e) => drag(e, i)} onkeydown={(e) => key(e, i)}></button>
+	<button type="button" class:held={held === i} style:left="{c.x * 100}%" style:top="{c.y * 100}%" aria-label="{NAMES[i]} corner: arrow keys move it" onpointerdown={(e) => grab(e, i)} onkeydown={(e) => key(e, i)}></button>
 {/each}
 {#if held >= 0}
 	<!-- On the other side from the finger, so it's never under it. -->

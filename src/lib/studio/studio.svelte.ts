@@ -1,12 +1,9 @@
-/** Studio's state: what's loaded, the settings, what's running and what came out. One per page. */
-import { adjustPhoto } from './adjustPhoto';
-import { convertAudio, convertPhoto, convertVideo, isPdf, mergeToPdf, stem, type Kind, type Made, type PhotoJob } from './convertHere';
+/** Studio's state for video and sound (pictures and PDFs: stack/): what's loaded, the settings, what's running and what came out. One per page. */
+import { convertAudio, convertVideo, isPdf, stem, type Kind, type Made } from './convertHere';
 import { extOf, mediaKindOf } from './convertFile';
 import { defaultOutputFormat } from './defaultFormat';
-import { flattensAlpha, toBlob } from './encodeImage';
-import { drawPage, openPdf } from './pdfjs';
 import { cancelOnRig, convertOnRig } from './rigConvert';
-import { AUDIO_EDITS, AUDIO_OUTPUT, PDF_DEFAULTS, PHOTO_EDITS, PHOTO_OUTPUT, VIDEO_EDITS, VIDEO_OUTPUT, rigAudio, rigPhoto, rigVideo } from './settings';
+import { AUDIO_EDITS, AUDIO_OUTPUT, VIDEO_EDITS, VIDEO_OUTPUT, rigAudio, rigVideo } from './settings';
 
 const ENGINE_KEY = 'peckhamr-studio-engine';
 export const kindOf = (f: File): Kind => {
@@ -27,23 +24,17 @@ export function clock(sec: number): string {
 }
 
 export class Studio {
-	photo = $state({ ...PHOTO_OUTPUT, ...PHOTO_EDITS });
-	pdf = $state({ ...PDF_DEFAULTS });
 	video = $state({ ...VIDEO_OUTPUT, ...VIDEO_EDITS });
 	audio = $state({ ...AUDIO_OUTPUT, ...AUDIO_EDITS });
 
-	tab = $state<Kind>('photo');
+	tab = $state<'video' | 'audio'>('video');
 	files = $state.raw<File[]>([]);
 	at = $state(0);
 	file = $derived<File | null>(this.files[this.at] ?? null);
-	isPdf = $derived(!!this.file && isPdf(this.file));
-	/** An address of the file, or of the PDF page, for the preview. */
+	/** An address of the file, for the preview. */
 	preview = $state('');
 	/** The file as it is, whatever the settings: pixels, seconds, and where it's playing. */
 	media = $state({ w: 0, h: 0, duration: 0, time: 0 });
-	pages = $state({ count: 0, at: 1, loading: false });
-	/** The crop box is being drawn. */
-	cropping = $state(false);
 	/** What "Apply" replaced, for undoing. */
 	before = $state.raw<File[]>([]);
 
@@ -101,16 +92,14 @@ export class Studio {
 		this.cosmo = null;
 		this.before = [];
 		this.files = files;
-		this.photo.cropRect = null;
-		this.cropping = false;
 		this.pick(0);
 		// Results start out in the file's own format. Only on loading, so a format chosen for
 		// several files stays while clicking between them.
 		this[this.tab].format = this.#ownFormat(this.tab);
 	}
-	#ownFormat(kind: Kind) {
+	#ownFormat(kind: 'video' | 'audio') {
 		const f = this.file;
-		return f && kindOf(f) === kind ? defaultOutputFormat(f.name, f.type, kind) : { photo: 'jpg', video: 'mp4', audio: 'mp3' }[kind];
+		return f && kindOf(f) === kind ? defaultOutputFormat(f.name, f.type, kind) : { video: 'mp4', audio: 'mp3' }[kind];
 	}
 
 	pick(index: number) {
@@ -119,95 +108,25 @@ export class Studio {
 		if (!f) return;
 		URL.revokeObjectURL(this.preview);
 		this.preview = '';
-		this.tab = kindOf(f);
+		this.tab = kindOf(f) === 'audio' ? 'audio' : 'video';
 		this.media = { w: 0, h: 0, duration: 0, time: 0 };
-		this.pages = { count: 0, at: 1, loading: false };
-		if (isPdf(f)) return void this.showPage(1);
-		const url = (this.preview = URL.createObjectURL(f));
-		if (this.tab !== 'photo') return;
-		const img = new Image();
-		img.onload = () => this.preview === url && this.#natural(img.naturalWidth, img.naturalHeight);
-		img.src = url;
-	}
-	#natural(w: number, h: number) {
-		Object.assign(this.media, { w, h });
-		Object.assign(this.photo, { width: w, height: h });
-	}
-
-	async showPage(n: number) {
-		const file = this.file;
-		if (!file || !isPdf(file)) return;
-		this.pages.loading = true;
-		try {
-			const doc = await openPdf(file);
-			const at = Math.max(1, Math.min(doc.numPages, n));
-			const canvas = await drawPage(doc, at, this.pdf.dpi);
-			const blob = await toBlob(canvas, 'image/png');
-			if (file !== this.file) return;
-			this.pages = { count: doc.numPages, at, loading: false };
-			this.#natural(canvas.width, canvas.height);
-			URL.revokeObjectURL(this.preview);
-			this.preview = blob ? URL.createObjectURL(blob) : '';
-		} catch (e) {
-			this.message = `could not show this PDF: ${reason(e)}`;
-		} finally {
-			this.pages.loading = false;
-		}
-	}
-
-	async openFromCosmo(id: string, folder: string) {
-		this.message = 'loading file from cosmo...';
-		try {
-			const res = await fetch(`/cosmo/api?action=download&id=${encodeURIComponent(id)}`);
-			if (res.status === 401 || res.status === 403) throw new Error('sign in to cosmo to open drive files here');
-			if (!res.ok) throw new Error(`could not load the drive file (${res.status})`);
-			const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get('content-disposition') ?? '');
-			const name = named ? decodeURIComponent(named[1]) : 'cosmo-file';
-			const file = new File([await res.blob()], name, { type: (res.headers.get('content-type') || '').split(';')[0].trim() });
-			this.load([file]);
-			this.cosmo = { id, folder, file };
-			this.message = `opened ${name} from cosmo; saving sends results back to its folder`;
-		} catch (e) {
-			this.message = reason(e);
-		}
+		this.preview = URL.createObjectURL(f);
 	}
 
 	// ---------------------------------------------------------------- settings
 	/** Everything on the open tab back to how it starts, format and quality too. */
 	reset() {
-		if (this.tab === 'photo') Object.assign(this.pdf, PDF_DEFAULTS);
-		Object.assign(this[this.tab], { photo: PHOTO_OUTPUT, video: VIDEO_OUTPUT, audio: AUDIO_OUTPUT }[this.tab]);
+		Object.assign(this[this.tab], { video: VIDEO_OUTPUT, audio: AUDIO_OUTPUT }[this.tab]);
 		this[this.tab].format = this.#ownFormat(this.tab);
 		this.#resetEdits();
 	}
 	#resetEdits() {
-		this.cropping = false;
-		if (this.tab === 'photo') Object.assign(this.photo, PHOTO_EDITS, { width: this.media.w, height: this.media.h });
-		else if (this.tab === 'video') Object.assign(this.video, VIDEO_EDITS);
+		if (this.tab === 'video') Object.assign(this.video, VIDEO_EDITS);
 		else Object.assign(this.audio, AUDIO_EDITS);
 	}
 	/** Trims from or to where it's playing. */
 	trimHere(end: 'trimStart' | 'trimEnd') {
-		if (this.tab !== 'photo') this[this.tab][end] = this.media.time.toFixed(2);
-	}
-
-	/** What the photo's edits come to, leaving out how it's saved. Changes when a new preview is due. */
-	photoKey = $derived.by(() => {
-		const { format, quality, stripExif, ocr, ocrHint, ...edits } = $state.snapshot(this.photo);
-		return JSON.stringify([flattensAlpha(format), edits, this.media.w, this.media.h]);
-	});
-	#bitmap: { file: File; it: Promise<ImageBitmap | null> } | null = null;
-	#adjusted: { key: string; canvas: HTMLCanvasElement } | null = null;
-	/** The photo with its edits, kept while neither changes: dragging quality only encodes again. */
-	async adjusted(file: File, key: string): Promise<HTMLCanvasElement | null> {
-		if (this.#bitmap?.file !== file) {
-			this.#adjusted = null;
-			this.#bitmap = { file, it: createImageBitmap(file).catch(() => null) };
-		}
-		const bitmap = await this.#bitmap.it;
-		if (!bitmap) return null;
-		if (this.#adjusted?.key !== key) this.#adjusted = { key, canvas: adjustPhoto(bitmap, this.photo, this.media) };
-		return this.#adjusted.canvas;
+		this[this.tab][end] = this.media.time.toFixed(2);
 	}
 
 	// ---------------------------------------------------------------- converting
@@ -219,18 +138,11 @@ export class Studio {
 		this.#say(0, 'starting...');
 		const { tab, onRig } = this;
 		const instead = this.engine === 'gpu' && !onRig ? ' (in this browser: the rig is not available)' : '';
-		const photoJob: PhotoJob = { photo: this.photo, pdf: this.pdf, page: this.pages.at, natural: this.media, say: this.#say };
 		try {
-			// The rig works file by file, so putting them together happens here.
-			if (tab === 'photo' && this.photo.format === 'pdf' && files.length > 1 && this.pdf.merge && !(this.photo.ocr && onRig)) {
-				this.#add([await mergeToPdf(files, photoJob)]);
-				return void (this.message = `merged ${files.length} files into 1 PDF`);
-			}
 			for (const [i, f] of files.entries()) {
 				this.message = `${onRig ? 'rig' : 'browser'} working on ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${f.name}`;
 				// If the rig can't do it, that's the answer. Quietly starting over here could take an hour.
 				if (onRig) this.#add([await this.#onRig(f)]);
-				else if (tab === 'photo') this.#add(await convertPhoto(f, photoJob));
 				else if (tab === 'video') this.#add([await convertVideo(f, this.video, this.media.duration || undefined, this.#say)]);
 				else this.#add([await convertAudio(f, this.audio, this.media.duration || undefined, this.#say)]);
 			}
@@ -243,7 +155,7 @@ export class Studio {
 		}
 	}
 	async #onRig(file: File) {
-		const settings = this.tab === 'photo' ? rigPhoto(this.photo, this.pdf, this.pages.at, this.media) : this.tab === 'video' ? rigVideo(this.video) : rigAudio(this.audio);
+		const settings = this.tab === 'video' ? rigVideo(this.video) : rigAudio(this.audio);
 		try {
 			return await convertOnRig({ file, kind: this.tab, settings, cosmoId: file === this.cosmo?.file ? this.cosmo.id : '', say: this.#say, onid: (id) => (this.rigJob = id) });
 		} finally {
@@ -279,7 +191,6 @@ export class Studio {
 		await this.convert([was]);
 		const added = this.made.length - count;
 		if (added !== 1) {
-			if (added > 1) this.message = 'exported; Apply only reloads single-file results (not multi-page PDFs)';
 			return;
 		}
 		try {

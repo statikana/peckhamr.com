@@ -4,7 +4,11 @@
 	import type { Made } from '../engine/talk.ts';
 	import type { Work } from '../work.svelte.ts';
 	import Icon from './Icon.svelte';
+	import { byId } from '../actions/index.ts';
+	import { toCosmo } from '../cosmo.ts';
+	import { download } from '../save.ts';
 	import Thumb from './Thumb.svelte';
+	import Together from './Together.svelte';
 	import { bytes, change, pixels, stem } from './words.ts';
 
 	let { work }: { work: Work } = $props();
@@ -40,9 +44,15 @@
 	}
 	const save = () =>
 		when('save', (m) => {
-			const url = URL.createObjectURL(m.blob);
-			Object.assign(document.createElement('a'), { href: url, download: nameOf(m) }).click();
-			setTimeout(() => URL.revokeObjectURL(url), 60_000);
+			download(m.blob, nameOf(m));
+		});
+	/** Where it went, and which result that was: another one can be saved again. */
+	let sent = $state<{ key: string; folder: string } | null>(null);
+	const cosmo = () =>
+		when('cosmo', async (m) => {
+			if (sent?.key === m.key) return;
+			const steps = editor.steps.filter((s) => s.on).map((s) => byId.get(s.do)!.says(s.values));
+			sent = { key: m.key, folder: (await toCosmo(m.blob, nameOf(m), work.cosmo?.folder ?? '', [work.source!.name, ...steps].join(' · '))).folder };
 		});
 	const share = () => when('share', (m) => navigator.share({ files: [new File([m.blob], nameOf(m), { type: m.blob.type })] }));
 	/** Whether this device has a sheet to share files with. */
@@ -98,6 +108,12 @@
 			<button type="button" class="s-chip" onclick={() => engine.stop()}>Stop</button>
 		</div>
 	{/if}
+	{#if ready && made?.note && !editor.steps.some((s) => s.do === 'convert')}
+		<div class="s-row said"><span class="s-note">{made.note}.</span><button type="button" class="s-chip" onclick={() => (editor.add(byId.get('convert')!, { values: { to: 'png' } }), (editor.open = 'result'))}>Save as PNG</button></div>
+	{:else if ready && made?.same && engine.info?.hidden.includes('the place')}
+		<div class="s-row said"><span class="s-note">The file says where it was taken.</span><button type="button" class="s-chip" onclick={() => (editor.add(byId.get('strip')!), (editor.open = 'result'))}>Take that out</button></div>
+	{/if}
+	{#if sent && sent.key === made?.key}<p class="s-note said" role="status">It’s in Cosmo. <a href="/cosmo/#folder={encodeURIComponent(sent.folder)}">Show</a></p>{/if}
 	{#if said}<p class="s-note said" role="status">{said}</p>{/if}
 	{#if open && made}
 		<div class="body">
@@ -108,10 +124,12 @@
 			</label>
 			<div class="s-row">
 				<button type="button" class="s-chip" disabled={!!waiting || made.save.to === 'pdf'} onclick={copy}><Icon name="copy" size={17} />Copy</button>
+				{#if work.owner}<button type="button" class="s-chip" disabled={!!waiting} onclick={cosmo}><Icon name="cosmo" size={17} />To Cosmo</button>{/if}
 				<span class="s-note exact">{made.blob.size.toLocaleString('en-US')} bytes</span>
 			</div>
 		</div>
 	{/if}
+	{#if work.items.length > 1}<Together {work} />{/if}
 </article>
 
 <style>

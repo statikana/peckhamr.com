@@ -25,7 +25,7 @@ export const replace = pictureAction({
 		to: color('Instead', 'none', { clear: true }),
 		close: number('How far from it still counts', 20, { min: 1, max: 100, step: 2, usual: [[8, 'Just this'], [20, 'About this'], [35, 'Much like it'], [60, 'Anything like it']] }),
 		shading: choice('Light and shadow', 'keep', { keep: 'Keep them', flat: 'One flat color' }, { when: (v) => v.to !== 'none' }),
-		where: choice('Where', 'all', { all: 'Everywhere', joined: 'Only what’s joined to the spot' }),
+		where: choice('How much of it', 'all', { all: 'All of it', joined: 'Only what’s joined to the spot' }),
 		edges: yes('Soft edges', true),
 		spot: own<Spot | null>(null, cleanSpot)
 	},
@@ -69,20 +69,20 @@ function alike(p: Picture, hex: string, close: number, shaded: boolean): Uint8Ar
 	// Never as far as gray, or a red shirt takes the wall behind it along.
 	const reach = Math.min(0.0035 * close + 0.00004 * close * close, strong > 0.04 ? 0.7 * strong : 1);
 	const soft = reach * 0.35;
-	let last = -1;
-	let value = 0;
+	// The same colors come up again and again, so what was worked out is kept: a color, and its answer.
+	const [known, answers] = [new Int32Array(1 << 16).fill(-1), new Uint8Array(1 << 16)];
 	for (let i = 0; i < px.length; i++) {
 		const c = px[i] & 0xffffff;
-		// Neighbors are often the same.
-		if (c !== last) {
-			last = c;
+		const slot = (c ^ (c >> 7)) & 0xffff;
+		if (known[slot] !== c) {
+			known[slot] = c;
 			toLab(c & 255, (c >> 8) & 255, c >> 16, it);
 			// A color gets weaker as it gets darker, by as much. That's undone before comparing.
 			const k = shaded ? Math.min(1.8, Math.max(0.7, L / Math.max(0.2, it[0]))) : 1;
 			const d = Math.sqrt((byLight * (it[0] - L)) ** 2 + (it[1] * k - A) ** 2 + (it[2] * k - B) ** 2);
-			value = d <= reach ? 255 : d >= reach + soft ? 0 : Math.round(255 * (1 - (d - reach) / soft));
+			answers[slot] = d <= reach ? 255 : d >= reach + soft ? 0 : Math.round(255 * (1 - (d - reach) / soft));
 		}
-		part[i] = px[i] >>> 24 ? value : 0;
+		part[i] = px[i] >>> 24 ? answers[slot] : 0;
 	}
 	return part;
 }
@@ -113,31 +113,42 @@ function joined(part: Uint8Array, w: number, h: number, spot: Spot) {
 	for (let i = 0; i < part.length; i++) if (!seen[i]) part[i] = 0;
 }
 
+/** Down and right: two away in eight directions, and the four next to it. A drawn edge is never wider. */
+const NEAR = Int8Array.from([-2, 0, 2, 0, 0, -2, 0, 2, -2, -2, -2, 2, 2, -2, 2, 2, -1, 0, 1, 0, 0, -1, 0, 1]);
 /** At an edge the two colors are mixed. The old one is taken out of the mix, or it would stay as a rim. */
 function unmix(data: Uint8ClampedArray, part: Uint8Array, w: number, h: number, old: number[], now: number[] | null) {
 	const [was, had] = [data.slice(), part.slice()];
-	const far = (at: number) => (was[at] - old[0]) ** 2 + (was[at + 1] - old[1]) ** 2 + (was[at + 2] - old[2]) ** 2;
+	const [r, g, b] = old;
 	for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
 		// Deep inside, or far away.
 		if (had[i] === had[i - 1] && had[i] === had[i + 1] && had[i] === had[i - w] && had[i] === had[i + w] && (had[i] === 255 || !had[i])) continue;
-		const [x0, x1, y0, y1] = [Math.max(0, x - 1), Math.min(w - 1, x + 1), Math.max(0, y - 1), Math.min(h - 1, y + 1)];
+		const x0 = x > 0 ? x - 1 : 0;
+		const x1 = x < w - 1 ? x + 1 : x;
 		let beside = had[i] > 0;
-		for (let j = y0; j <= y1 && !beside; j++) for (let k = x0; k <= x1; k++) if (had[j * w + k]) beside = true;
+		for (let j = y > 0 ? y - 1 : 0; j <= y + 1 && j < h && !beside; j++) for (let k = x0; k <= x1; k++) if (had[j * w + k]) beside = true;
 		if (!beside) continue;
 		// The other color: the one close by that's least like the old.
-		let [most, other] = [300, -1];
-		for (let j = Math.max(0, y - 2); j <= Math.min(h - 1, y + 2); j++) for (let k = Math.max(0, x - 2); k <= Math.min(w - 1, x + 2); k++) {
+		let most = 300;
+		let other = -1;
+		for (let n = 0; n < NEAR.length; n += 2) {
+			const j = y + NEAR[n];
+			const k = x + NEAR[n + 1];
+			if (j < 0 || k < 0 || j >= h || k >= w || had[j * w + k]) continue;
 			const at = (j * w + k) * 4;
-			const d = had[at >> 2] ? 0 : far(at);
-			if (d > most) [most, other] = [d, at];
+			const d = (was[at] - r) * (was[at] - r) + (was[at + 1] - g) * (was[at + 1] - g) + (was[at + 2] - b) * (was[at + 2] - b);
+			if (d > most) {
+				most = d;
+				other = at;
+			}
 		}
 		if (other < 0) continue;
 		const at = i * 4;
-		let along = 0;
-		for (let c = 0; c < 3; c++) along += (was[at + c] - old[c]) * (was[other + c] - old[c]);
+		const dr = was[other] - r;
+		const dg = was[other + 1] - g;
+		const db = was[other + 2] - b;
+		const along = (was[at] - r) * dr + (was[at + 1] - g) * dg + (was[at + 2] - b) * db;
 		const k = Math.min(1, Math.max(0, along / most));
-		let off = 0;
-		for (let c = 0; c < 3; c++) off += (old[c] + (was[other + c] - old[c]) * k - was[at + c]) ** 2;
+		const off = (r + dr * k - was[at]) ** 2 + (g + dg * k - was[at + 1]) ** 2 + (b + db * k - was[at + 2]) ** 2;
 		// A third color that only happens to be next to it.
 		if (off > most * 0.09) continue;
 		for (let c = 0; c < 3; c++) data[at + c] = now ? now[c] + (was[other + c] - now[c]) * k : was[other + c];
@@ -154,15 +165,18 @@ function recolor(data: Uint8ClampedArray, part: Uint8Array, old: [number, number
 	const was = Math.hypot(a[1], a[2]);
 	const lighter = b[0] / Math.max(0.05, a[0]);
 	const out = new Uint8ClampedArray(3);
+	const [bA, bB, bL, aL] = [b[1], b[2], Math.max(0.05, b[0]), a[0]];
 	for (let i = 0, at = 0; i < part.length; i++, at += 4) {
 		if (!part[i]) continue;
 		toLab(data[at], data[at + 1], data[at + 2], it);
 		// Black can't be made light by multiplying: then it's moved.
-		const L = Math.min(1, lighter > 2.5 ? it[0] + b[0] - a[0] : it[0] * lighter);
-		const k = Math.min(1.3, was > 0.03 ? Math.hypot(it[1], it[2]) / was : L / Math.max(0.05, b[0]));
-		fromLab(L, b[1] * k, b[2] * k, out, 0);
+		const L = Math.min(1, lighter > 2.5 ? it[0] + b[0] - aL : it[0] * lighter);
+		const k = Math.min(1.3, was > 0.03 ? Math.sqrt(it[1] * it[1] + it[2] * it[2]) / was : L / bL);
+		fromLab(L, bA * k, bB * k, out, 0);
 		const m = part[i] / 255;
-		for (let c = 0; c < 3; c++) data[at + c] += (out[c] - data[at + c]) * m;
+		data[at] += (out[0] - data[at]) * m;
+		data[at + 1] += (out[1] - data[at + 1]) * m;
+		data[at + 2] += (out[2] - data[at + 2]) * m;
 	}
 }
 

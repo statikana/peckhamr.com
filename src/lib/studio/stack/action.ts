@@ -122,6 +122,8 @@ export interface PictureAction<V = any> extends Action<V> {
 	area?: true;
 	/** It leaves the pixels alone, so what's done before it can still be saved as it is. */
 	quiet?: true;
+	/** What it does to the file itself, where the picture in it stays as it is. Null when that can't be done: then it's written anew. */
+	file?(bytes: Uint8Array): Uint8Array<ArrayBuffer> | null;
 	/** How the file is saved from here on. What comes after gets the picture as that file has it. */
 	saves?(v: V): SaveAs;
 	/** It does nothing until the person did something: drew, or picked. */

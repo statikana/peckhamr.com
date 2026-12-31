@@ -6,12 +6,21 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { Values } from '../action.ts';
 import { byId } from '../actions/index.ts';
 import { keysOf, type Step } from '../stack.ts';
-import { finished, untouched } from './finish.ts';
+import { finished, onFile, untouched } from './finish.ts';
 import type { FromWorker, Made, Source, SourceInfo, ToWorker } from './talk.ts';
 
 /** A phone's browser ends a page that takes too much, so there it works with fewer pixels and keeps less. */
 const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-const MOST = phone ? 24e6 : 120e6;
+const MOST = phone ? (bigCanvas() ? 24e6 : 16.7e6) : 120e6;
+/** Older iPhones have none above 16.7 million pixels: it stays empty, without an error. */
+function bigCanvas(): boolean {
+	const canvas = Object.assign(document.createElement('canvas'), { width: 4096, height: 4097 });
+	const ctx = canvas.getContext('2d');
+	ctx?.fillRect(4095, 4096, 1, 1);
+	const drew = ctx?.getImageData(4095, 4096, 1, 1).data[3] === 255;
+	canvas.width = canvas.height = 0;
+	return drew;
+}
 const ROOM = phone ? 200e6 : 800e6;
 /** The full size is made once nothing changed for this long. */
 const QUIET = 450;
@@ -138,13 +147,17 @@ export class Engine {
 	#later(wait = QUIET) {
 		clearTimeout(this.#timer);
 		const { source, steps } = this.#view!;
-		if (this.made?.key !== this.#key && source.file && untouched(steps)) {
-			this.#done({ key: this.#key, blob: source.file, w: this.info!.w, h: this.info!.h, save: this.info!.own, quality: this.info!.own.quality, same: true, note: '' });
+		if (this.made?.key !== this.#key && source.file && untouched(steps) && !onFile(steps).length) {
+			const { w, h, was, own } = this.info!;
+			const [fileW, fileH] = was ?? [w, h];
+			this.#done({ key: this.#key, blob: source.file, w: fileW, h: fileH, save: own, quality: own.quality, same: true, note: '' });
 		}
 		if ((this.made?.key === this.#key || this.failed) && !this.#blurry()) return;
 		this.#timer = setTimeout(() => this.#order(), wait);
 	}
 	#order() {
+		// It would push the other one out. What's needed here is asked for again after it.
+		if (this.#other) return;
 		const { source, steps, longest, zoom, open } = this.#view!;
 		const view = this.#blurry() ? { key: this.#want[0], longest: zoom * this.shown!.w > longest * 1.1 ? 1e9 : longest } : null;
 		const file = this.made?.key !== this.#key;
@@ -163,6 +176,20 @@ export class Engine {
 			this.#order();
 		});
 	}
+	#other: { n: number; source: Source; done(m: Made): void; fail(err: Error): void } | null = null;
+	/** The finished file of another picture, or by other steps. One at a time. */
+	async of(source: Source, steps: Step[]): Promise<Made> {
+		clearTimeout(this.#timer);
+		try {
+			return await new Promise<Made>((done, fail) => {
+				this.#other = { n: ++this.#count, source, done, fail };
+				this.#send('make', { kind: 'make', source, steps: $state.snapshot(steps), most: MOST, room: ROOM, view: null, open: 0, file: true, n: this.#count });
+			});
+		} finally {
+			this.#other = null;
+			if (this.#view) this.#later();
+		}
+	}
 	/** Ends the making of it. It's made again with the next change, or when it's asked for. */
 	stop() {
 		this.#stop('stopped');
@@ -170,12 +197,13 @@ export class Engine {
 	}
 	#stop(why: string) {
 		clearTimeout(this.#timer);
-		if (this.making) {
+		if (this.making || this.#other) {
 			if (this.#slow) this.#end('make');
 			else this.#make?.send({ kind: 'stop' });
 			this.making = null;
 		}
 		for (const { fail } of this.#waiting.splice(0)) fail(new Error(why));
+		this.#other?.fail(new Error(why));
 	}
 
 	/** Better values for a new step after these, from the picture as it is there. */
@@ -209,6 +237,11 @@ export class Engine {
 		if (m.kind === 'begun') {
 			this.#begun.get(m.n)?.(m.values);
 			return void this.#begun.delete(m.n);
+		}
+		if ((m.kind === 'made' || m.kind === 'failed') && m.n) {
+			if (m.n !== this.#other?.n) return;
+			this.#slow = false;
+			return m.kind === 'made' ? this.#other.done(m) : this.#other.fail(new Error(m.message));
 		}
 		if (m.kind === 'source') {
 			if (m.id !== id) return;
@@ -264,7 +297,7 @@ export class Engine {
 
 	/** Makes it here: with its own maker, or by an <img>, which opens what nothing else does. */
 	async #open(id: string, to: 'look' | 'make') {
-		const file = this.#view?.source.id === id ? this.#view.source.file : undefined;
+		const file = this.#view?.source.id === id ? this.#view.source.file : this.#other?.source.id === id ? this.#other.source.file : undefined;
 		const picture = await (this.makers.get(id)?.() ?? (file ? byImage(file) : Promise.resolve(null))).catch(() => null);
 		(to === 'look' ? this.#look : this.#make)?.send({ kind: 'opened', id, picture }, picture ? [picture] : []);
 	}

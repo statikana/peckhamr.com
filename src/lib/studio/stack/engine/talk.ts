@@ -38,6 +38,8 @@ export interface MakeOrder extends Base {
 	view: { key: string; longest: number } | null;
 	/** The step that's open. What goes into it is kept, since that's what's needed next. */
 	open: number;
+	/** For a result that isn't for the page's own stack: it comes back with it. */
+	n?: number;
 	/** Bytes that may be kept. */
 	room: number;
 }
@@ -58,6 +60,8 @@ export interface SourceInfo {
 	was: [number, number] | null;
 	/** What it's saved as without a Convert. */
 	own: SaveAs;
+	/** What the file says besides the picture: "the place". */
+	hidden: string[];
 	/** The format it came in, where that can't be written: "HEIC". */
 	from: string;
 }
@@ -74,6 +78,7 @@ export interface Made {
 	same: boolean;
 	/** What there is to know about how it was saved. */
 	note: string;
+	n?: number;
 }
 export type FromWorker =
 	| ({ kind: 'source'; id: string } & SourceInfo)
@@ -87,5 +92,5 @@ export type FromWorker =
 	/** Please make this one, or try to open it with an <img>. */
 	| { kind: 'open'; id: string }
 	/** The file couldn't be opened, or the result with this key couldn't be made. */
-	| { kind: 'failed'; of: 'source' | 'make'; id: string; message: string };
+	| { kind: 'failed'; of: 'source' | 'make'; id: string; n?: number; message: string };
 export type Tell = (message: FromWorker, give?: Transferable[]) => void;

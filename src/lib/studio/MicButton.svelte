@@ -31,4 +31,4 @@
 	onDestroy(() => recording && recorder?.stop());
 </script>
 
-<button type="button" class="btn" class:rec={recording} onclick={() => (recording ? recorder?.stop() : start())}>{recording ? `Stop mic (${seconds}s)` : 'Record mic'}</button>
+<button type="button" class="b-btn" class:rec={recording} onclick={() => (recording ? recorder?.stop() : start())}>{recording ? `Stop (${seconds} s)` : 'Record sound'}</button>

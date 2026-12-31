@@ -21,7 +21,7 @@ export const convert = pictureAction({
 	quiet: true,
 	values: {
 		to: choice('Format', 'jpg', Object.fromEntries(Object.entries(FORMATS).map(([to, f]) => [to, f.name])) as Record<Format, string>),
-		by: choice('Set', 'quality', { quality: 'The quality', size: 'The size' }, { when: lossy }),
+		by: choice('Go by', 'quality', { quality: 'Quality', size: 'Size' }, { when: lossy }),
 		quality: number('Quality', 85, { min: 1, max: 100, step: 5, usual: [60, 75, 85, 95, 100], when: (v) => lossy(v) && v.by === 'quality' }),
 		most: number('At most', 1000, { min: 5, max: 100_000, step: 100, unit: ' KB', usual: [200, 500, 1000, 2000, 5000].map((kb): [number, string] => [kb, size(kb)]), when: (v) => lossy(v) && v.by === 'size' }),
 		fill: color('Under see-through parts', '#ffffff', { when: (v) => !FORMATS[v.to as Format].clear }),

@@ -16,5 +16,8 @@ export function finished(steps: Step[], own: SaveAs): Step[] {
 	return [...steps, { id: 'own', do: 'convert', on: true, values: last?.values ?? { ...startValues(convert), to: own.to, quality: own.quality } }];
 }
 
+/** What's done to the file itself, where nothing changed in the picture. */
+export const onFile = (steps: Step[]) => steps.filter((s) => s.on).flatMap((s) => byId.get(s.do)?.file ?? []);
+
 /** Whether these steps leave the file as it came. Then it needs no work. */
 export const untouched = (steps: Step[]) => steps.every((s) => !s.on || (byId.get(s.do)?.quiet && !byId.get(s.do)?.saves));
