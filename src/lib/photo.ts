@@ -21,6 +21,24 @@ export async function smallPhoto(photo: Blob, longest: number, { type = 'image/j
 	return drawn;
 }
 
+let chooser: HTMLInputElement | undefined;
+/**
+ * Take one or choose one: a phone offers both. Nothing chosen gives an empty list. Call it from a tap
+ * or click itself: after waiting for something else, a browser no longer opens it.
+ */
+export function choosePhotos({ many = false } = {}): Promise<File[]> {
+	// Kept outside, or Safari can throw it away while the camera is open.
+	const input = (chooser = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: many }));
+	return new Promise((done) => {
+		input.onchange = () => done([...(input.files ?? [])]);
+		input.oncancel = () => done([]);
+		input.click();
+	});
+}
+
+/** The pictures in what was pasted (`clipboardData`) or dropped (`dataTransfer`). */
+export const photosIn = (data: DataTransfer | null): File[] => [...(data?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+
 /** For the rig's model, which takes pictures as base64. */
 export async function inBase64(data: Blob): Promise<string> {
 	const url = await new Promise<string>((done, fail) => {
