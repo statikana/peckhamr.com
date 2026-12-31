@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
+	import HowFar from '../cosmo/HowFar.svelte';
 	import MarkdownView from '../cosmo/MarkdownView.svelte';
 	import { when } from '../cosmo/rig/paths';
 	import { scrollToward } from '../cosmo/scroll';
 	import { findNotes, linksFor, loadNote, loadNotes, loadOverview, markWords, publicHref, type Note, type NoteHit, type NoteHref } from './client';
 	import CourseOpen from './CourseOpen.svelte';
+	import GoOn from './GoOn.svelte';
 	import { openLine, whenIs } from './soon';
-	import type { CourseOverview } from '../server/notes/overview';
+	import type { Overview } from '../server/notes/overview';
 	import { groupNotes, neighbours, type NoteSummaryItem } from './organization';
 
 	/** The class notes, to read: a list by course, search, and the open note. Used by /notes and by Cosmo. */
@@ -39,7 +41,7 @@
 
 	async function refresh() {
 		// Only extra: without it the notes are still here.
-		if (mine) void loadOverview().then((o) => (overview = o.courses), () => {});
+		if (mine) void loadOverview().then((o) => (overview = o), () => {});
 		try {
 			const next = (await loadNotes()).notes;
 			// The same list again: leave the page alone.
@@ -50,9 +52,9 @@
 			if (!loaded) failed = (err as Error).message;
 		}
 	}
-	let overview = $state.raw<Record<string, CourseOverview>>({});
+	let overview = $state.raw<Overview>({ courses: {}, photos: 0, goOn: [], places: {} });
 	/** Exams in every course, soonest first. */
-	const coming = $derived(groups.flatMap((c) => (overview[c.meta.key]?.next ?? []).map((d) => ({ ...d, code: c.meta.code }))).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1)));
+	const coming = $derived(groups.flatMap((c) => (overview.courses[c.meta.key]?.next ?? []).map((d) => ({ ...d, code: c.meta.code }))).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1)));
 	onMount(() => {
 		void refresh();
 		// Edits in Obsidian show up by themselves.
@@ -145,7 +147,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#snippet row(n: NoteSummaryItem)}
-	<li><a class="item" class:here={n.path === path} aria-current={n.path === path ? 'page' : undefined} href={href(n.path)}><span>{n.title}</span>{#if n.doc_date}<small>{when(Date.parse(`${n.doc_date}T12:00`))}</small>{/if}</a></li>
+	<li><a class="item" class:here={n.path === path} aria-current={n.path === path ? 'page' : undefined} href={href(n.path)}><span>{n.title}<HowFar place={overview.places[n.path]} /></span>{#if n.doc_date}<small>{when(Date.parse(`${n.doc_date}T12:00`))}</small>{/if}</a></li>
 {/snippet}
 
 <div class="notes cv" class:reading={!!path}>
@@ -175,11 +177,12 @@
 			{:else if !notes.length}
 				<p class="cv-msg">No notes are published right now.</p>
 			{:else}
+				{#if mine}<GoOn recordings={overview.goOn} codeOf={(course) => groups.find((c) => c.meta.key === course)?.meta.code ?? ''} fileHref={mine.fileHref} />{/if}
 				{#each groups as c (c.meta.key)}
-					{@const o = overview[c.meta.key]}
+					{@const o = overview.courses[c.meta.key]}
 					<details open={open[c.meta.key] || course?.meta.key === c.meta.key} ontoggle={(e) => toggled(c.meta.key, e.currentTarget.open)}>
 						<summary><strong>{c.meta.code}</strong> <span>{c.meta.name}</span><small>{c.count}</small>{#if openLine(o)}<em>{openLine(o)}</em>{/if}</summary>
-						{#if o && mine}<CourseOpen {...mine} open={o} />{/if}
+						{#if o && mine}<CourseOpen {...mine} open={o} places={overview.places} />{/if}
 						{#each c.groups as g (g.label)}
 							<h3>{g.label}</h3>
 							<ul>{#each g.notes as n (n.path)}{@render row(n)}{/each}</ul>
@@ -252,6 +255,8 @@
 	.item { display: flex; align-items: baseline; justify-content: space-between; gap: 0.6rem; padding: 0.4rem 0.7rem; border-radius: 8px; color: var(--mp-text); font-size: 0.84rem; line-height: 1.35; text-decoration: none; }
 	.item span { min-width: 0; overflow-wrap: anywhere; }
 	.item small { flex: none; }
+	.item span :global(.far) { display: flex; }
+	.item span :global(svg) { margin-left: 0.4rem; vertical-align: -2px; }
 	.item:hover { background: var(--mp-bg-hover); }
 	.item.here { background: var(--mp-bg-subtle); font-weight: 600; }
 	.hit { display: grid; gap: 0.15rem; padding-block: 0.5rem; }

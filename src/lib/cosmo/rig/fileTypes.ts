@@ -47,6 +47,17 @@ export function kindOf(name: string): FileKind {
 	return 'other';
 }
 
+/** The same for a file that came with a type, for when its name doesn't say. */
+export function kindWith(name: string, mime: string): FileKind {
+	const kind = kindOf(name);
+	if (kind !== 'other') return kind;
+	const [type, sub] = mime.split(/[/;]/);
+	if (type === 'image' || type === 'video' || type === 'audio') return type;
+	if (sub === 'pdf') return 'pdf';
+	if (type === 'text' || sub === 'json') return /markdown/.test(sub) ? 'markdown' : 'text';
+	return 'other';
+}
+
 /** Extensions (or whole names) by the grammar that colors them, one of those in highlight.ts. */
 export const CODE: Record<string, string> = {
 	bash: 'sh bash fish zsh env', c: 'c h', cmake: 'cmake', cpp: 'cc cpp hpp', csharp: 'cs', css: 'css', diff: 'diff patch', dockerfile: 'dockerfile',

@@ -6,7 +6,7 @@
  *   GET ?action=search&q=[&course=]   the best sections
  *   GET ?action=asset&path=           an image a note shows
  * Owner only: ?action=uploads (photos of pages, and the courses), ?action=upload&id=[&part=scan], and
- * ?action=overview (what's open in each course: recordings without notes, photos, exams).
+ * ?action=overview (what’s open in each course: recordings without notes, photos, exams; and how far recordings are).
  */
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';

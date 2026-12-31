@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import type { Place } from './playback';
 	import type { RigEntry } from './rig/paths';
 
 	/** One line in the list, whether it's a file in Cosmo or on the rig's disks. */
@@ -10,12 +11,16 @@
 		sub?: string;
 		starred?: boolean;
 		shared?: boolean;
+		/** How far a recording was played. */
+		place?: Place;
 	}
 </script>
 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { SvelteSet } from 'svelte/reactivity';
+	import HowFar from './HowFar.svelte';
+	import { stateOf } from './playback';
 	import FileIcon from './rig/FileIcon.svelte';
 	import { extOf } from './rig/fileTypes';
 	import { bytes, isDir, LOCKED, sortItems, when, type SortKey } from './rig/paths';
@@ -204,6 +209,7 @@
 				{@const i = first + k}
 				{@const e = r.entry}
 				{@const s = sizes?.get(r.key)}
+				{@const far = r.place && stateOf(r.place)}
 				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 				<li
 					class="row"
@@ -238,10 +244,14 @@
 								<span class="t">{e.name}</span>
 								{#if r.starred}<svg class="mark star" viewBox="0 0 24 24" width="13" height="13" role="img" aria-label="Starred"><path fill="currentColor" d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1-4.5-4.3 6.1-.8z" /></svg>{/if}
 								{#if r.shared}<svg class="mark" viewBox="0 0 24 24" width="13" height="13" role="img" aria-label="Has a link" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1 1" /><path d="M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l1-1" /></svg>{/if}
+								{#if far === 'finished'}<HowFar place={r.place} />{/if}
 							</span>
 							{#if extra}{@render extra(r)}{/if}
-							{#if r.sub}<span class="sub">{r.sub}</span>{/if}
-							{#if !r.sub}<span class="sub phone">{[isDir(e) ? s && bytes(s.bytes) : bytes(e.size), when(e.mtime)].filter(Boolean).join(', ')}</span>{/if}
+							<span class="under">
+								{#if r.sub}<span class="sub">{r.sub}</span>
+								{:else}<span class="sub phone">{[isDir(e) ? s && bytes(s.bytes) : bytes(e.size), when(e.mtime)].filter(Boolean).join(', ')}</span>{/if}
+								{#if far === 'started'}<HowFar place={r.place} />{/if}
+							</span>
 						</span>
 						<span class="size" class:partial={s?.partial}>
 							{#if !isDir(e)}{bytes(e.size)}{:else if s}{s.partial ? '…' : ''}{bytes(s.bytes)}{/if}
@@ -292,6 +302,7 @@
 	.t, .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.mark { flex: none; color: var(--mp-text-faint); }
 	.mark.star { color: var(--mp-yellow); }
+	.under { display: flex; align-items: center; gap: 0 0.8rem; min-width: 0; }
 	.sub { font-size: 0.72rem; color: var(--mp-text-muted); }
 	.sub.phone { display: none; }
 	.size { text-align: right; padding-right: 1.4rem; font-variant-numeric: tabular-nums; }
@@ -302,6 +313,10 @@
 	.cells .kind, .cells .mtime { font-size: 0.78rem; color: var(--mp-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.more { height: 100%; border: 0; background: none; color: var(--mp-text-faint); font-size: 1rem; cursor: pointer; }
 	.more:hover { color: var(--mp-text); }
+	@media (min-width: 861px) {
+		/* One line a row: how far goes beside the name. */
+		ul:not(.tall):not(.ranked) .nm { display: flex; align-items: center; gap: 0.8rem; }
+	}
 	@container files (max-width: 620px) {
 		.heads { grid-template-columns: 2.6rem minmax(0, 1fr) 7rem 2.4rem; }
 		.cells { grid-template-columns: auto minmax(0, 1fr) 7rem; }

@@ -2,6 +2,7 @@
 import { readClipboard } from '../clipboard.ts';
 import { findDuplicates, twinsOf } from '../duplicates.ts';
 import { viewKeysByTarget } from '../keys.ts';
+import { keptPlaces } from '../playback.ts';
 import { cosmoRoom } from '../room.ts';
 import { folderContents } from '../folderContents.ts';
 import { services } from '../../platform/services.ts';
@@ -78,7 +79,7 @@ export async function list(call: Call): Promise<Response> {
 	const { folders, files } = q ? await search(call, q, order) : await view(call, name, folderId, order);
 	const inFolder = !q && folderId && !['recent', 'starred', 'trash'].includes(name);
 
-	const [crumbs, allFolders, shares, used, trashed, clipboard, contents, room, same] = await Promise.all([
+	const [crumbs, allFolders, shares, used, trashed, clipboard, contents, room, same, places] = await Promise.all([
 		inFolder ? breadcrumbs(db, ownerId, folderId) : [],
 		db.prepare('SELECT id, parent_id, name, color FROM drive_folders WHERE owner_id = ? AND trashed_at = 0 ORDER BY LOWER(name) ASC').bind(ownerId).all<Row>(),
 		viewKeysByTarget(db, ownerId, now),
@@ -88,7 +89,8 @@ export async function list(call: Call): Promise<Response> {
 		// What each folder holds (direct children; subfolders count as items). Not for the trash view.
 		name === 'trash' ? new Map() : folderContents(db, ownerId, folders.map((f) => String(f.id))),
 		cosmoRoom(store),
-		name === 'trash' ? [] : findDuplicates(db, services().index)
+		name === 'trash' ? [] : findDuplicates(db, services().index),
+		keptPlaces(db)
 	]);
 
 	return ok({
@@ -99,7 +101,7 @@ export async function list(call: Call): Promise<Response> {
 		// The share link of the folder being viewed, for the toolbar's Share button.
 		folder_share_token: folderId ? shares.get(`folder:${folderId}`) || '' : '',
 		folders: folders.map((f) => ({ ...f, share_token: shares.get(`folder:${f.id}`) || '', contents: contents.get(String(f.id)) || null })),
-		files: files.map((f) => ({ ...f, share_token: shares.get(`file:${f.id}`) || '' })),
+		files: files.map((f) => ({ ...f, share_token: shares.get(`file:${f.id}`) || '', place: places.get(String(f.id)) })),
 		/** Files shown here that are somewhere else too: id -> where. */
 		same: twinsOf(same, files.map((f) => String(f.id))),
 		all_folders: allFolders.results,

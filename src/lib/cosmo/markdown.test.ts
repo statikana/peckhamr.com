@@ -1,14 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isMarkdown } from './fileKinds.ts';
 import { OWN_NAME, SANITIZE, SANITIZE_NOTES, renderMarkdown } from './markdown.ts';
-
-test('isMarkdown goes by type or extension', () => {
-	assert.ok(isMarkdown('text/markdown', 'x'));
-	assert.ok(isMarkdown('text/markdown; charset=utf-8', 'x'));
-	assert.ok(isMarkdown('application/octet-stream', 'Plan.MD'));
-	assert.ok(!isMarkdown('text/plain', 'notes.txt'));
-});
 
 test('task lists, including the [~] and [!] markers', () => {
 	const html = renderMarkdown('- [x] done\n- [ ] todo\n- [~] doing\n- [!] needs Ryan\n- plain [!] text');

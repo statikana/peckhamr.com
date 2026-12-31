@@ -70,7 +70,16 @@ test('what is open in a course', async (t) => {
 	assert.match(asked[0], /STATS 412 Probability/);
 	assert.deepEqual((await upcoming(site, index, '2026-10-23')).get('stats'), []);
 
-	const { courses, photos } = await courseOverview({ site, index }, NOW);
+	// Left in the middle: r1 has notes, r2 not, r4 long ago, r3 taken off, r5 is a song.
+	await note('quantum/recordings/Lecture 18.md', 'quantum', 'Squeezing');
+	await index.prepare("UPDATE notes SET recording = 'r1' WHERE title = 'Squeezing'").run();
+	const DAY = 86_400_000;
+	for (const [id, position, length, at, off] of [['r1', 1390, 4700, NOW - DAY, 0], ['r2', 700, 0, NOW - 5, 0], ['r4', 1390, 4700, NOW - 30 * DAY, 0], ['r3', 1390, 4700, NOW - 9, NOW], ['r5', 100, 200, NOW, 0]] as const)
+		await site.prepare('INSERT INTO playback VALUES (?, ?, ?, ?, ?)').bind(id, position, length, at, off).run();
+
+	const { courses, photos, goOn, places } = await courseOverview({ site, index }, NOW);
+	assert.deepEqual(goOn.map((g) => [g.id, g.name, g.course]), [['r2', '2026-11-11 lecture', 'quantum'], ['r1', 'Squeezing', 'quantum']]);
+	assert.deepEqual([places.r4.position, places['quantum/recordings/Lecture 18.md'].position, places['stats/notes/lecture_2026_09_30.md']], [1390, 1390, undefined]);
 	assert.deepEqual(courses.quantum, { recordings: 3, without: [{ id: 'r2', name: '2026-11-11 lecture.mp4', waiting: false }, { id: 'r3', name: '2026-11-16 lecture.mp4', waiting: true }], folder: 'q', photos: 0, next: [] });
 	assert.deepEqual(courses.stats, { recordings: 1, without: [{ id: 'r4', name: '2026-09-30 lecture.mp4', waiting: false }], folder: 's', photos: 1, next: [{ day: '2026-10-22', time: '13:00', title: 'Exam 2', kind: 'exam', file: 'p1' }] });
 	assert.equal(photos, 1);

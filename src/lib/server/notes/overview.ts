@@ -1,10 +1,12 @@
 /**
  * What's open in each course, for Ryan in Cosmo's Notes: recordings nobody made notes of, photos of
- * pages that couldn't be filed, and exams coming up (dates.ts). Everything is worked out from what
- * is there, so nothing has to be ticked off.
+ * pages that couldn't be filed, exams coming up (dates.ts), and how far he is in the recordings.
+ * Everything is worked out from what is there, so nothing has to be ticked off.
  */
+import { stateOf, type Place } from '../../cosmo/playback.ts';
 import { guessLecture } from '../../notes/lecture.ts';
 import { folderPaths } from '../cosmo/folderPaths.ts';
+import { keptPlaces, type Kept } from '../cosmo/playback.ts';
 import { upcoming, type Upcoming } from './dates.ts';
 import { noteCourses, type ReadPage } from './jobs.ts';
 import { recordingNotes } from './recordings.ts';
@@ -19,11 +21,31 @@ export interface CourseOverview {
 	next: Upcoming[];
 }
 
-export async function courseOverview(dbs: { site: Database; index: Database }, now: number): Promise<{ courses: Record<string, CourseOverview>; /** Photos nobody could place. */ photos: number }> {
+/** A recording to go on with. */
+export interface GoOn {
+	id: string;
+	name: string;
+	course: string;
+	place: Place;
+}
+/** Started in the last three weeks, and long enough to be a lecture: not a song or a voice note. */
+const goesOn = (p: Kept, now: number) => !p.off && p.at > now - 21 * 86_400_000 && Math.max(p.position, p.length) >= 600 && stateOf(p) === 'started';
+
+export interface Overview {
+	courses: Record<string, CourseOverview>;
+	/** Photos nobody could place. */
+	photos: number;
+	/** The last few, newest first. */
+	goOn: GoOn[];
+	/** How far each recording was played, by its id and by the path of its note. */
+	places: Record<string, Place>;
+}
+
+export async function courseOverview(dbs: { site: Database; index: Database }, now: number): Promise<Overview> {
 	const { courses } = await noteCourses(dbs.index);
 	const out: Record<string, CourseOverview> = Object.fromEntries(Object.keys(courses).map((c) => [c, { recordings: 0, without: [], folder: '', photos: 0, next: [] }]));
 
-	const [files, folders, notesOf, pages, dates] = await Promise.all([
+	const [files, folders, notesOf, pages, dates, kept, lectures] = await Promise.all([
 		dbs.site
 			.prepare("SELECT id, name, folder_id FROM drive_files WHERE trashed_at = 0 AND (mime_type LIKE 'video/%' OR mime_type LIKE 'audio/%') ORDER BY name")
 			.all<{ id: string; name: string; folder_id: string }>()
@@ -35,12 +57,22 @@ export async function courseOverview(dbs: { site: Database; index: Database }, n
 			.all<{ course_hint: string; summary: string }>()
 			.then((r) => r.results),
 		// The day it is in Ann Arbor, not in Greenwich.
-		upcoming(dbs.site, dbs.index, new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/Detroit' }))
+		upcoming(dbs.site, dbs.index, new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/Detroit' })),
+		keptPlaces(dbs.site),
+		dbs.index
+			.prepare("SELECT path, course, title, recording FROM notes WHERE recording != ''")
+			.all<{ path: string; course: string; title: string; recording: string }>()
+			.then((r) => r.results)
 	]);
+	const noteOf = new Map(lectures.map((n) => [n.recording, n]));
+	const goOn: GoOn[] = [];
 
 	const inFolder = new Map<string, Map<string, number>>();
 	for (const f of files) {
 		const { course, date } = guessLecture(`${folders.get(f.folder_id) ?? ''}/${f.name}`, courses);
+		const place = kept.get(f.id);
+		const note = noteOf.get(f.id);
+		if (place && goesOn(place, now)) goOn.push({ id: f.id, name: note?.title ?? f.name.replace(/\.\w{2,4}$/, ''), course: note?.course ?? course, place });
 		const c = out[course];
 		if (!c) continue;
 		c.recordings++;
@@ -64,5 +96,10 @@ export async function courseOverview(dbs: { site: Database; index: Database }, n
 		else photos++;
 	}
 	for (const [course, next] of dates) if (out[course]) out[course].next = next;
-	return { courses: out, photos };
+	return {
+		courses: out,
+		photos,
+		goOn: goOn.sort((a, b) => b.place.at - a.place.at).slice(0, 3),
+		places: Object.fromEntries([...kept, ...lectures.flatMap((n): Array<[string, Place]> => (kept.has(n.recording) ? [[n.path, kept.get(n.recording)!]] : []))])
+	};
 }

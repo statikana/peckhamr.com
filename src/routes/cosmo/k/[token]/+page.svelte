@@ -1,9 +1,10 @@
 <script lang="ts">
 	import SiteBar from '../../../../lib/bloom/SiteBar.svelte';
-	import TextView from '../../../../lib/cosmo/TextView.svelte';
-	import { isMarkdown } from '../../../../lib/cosmo/fileKinds';
 	import { fullViewHref } from '../../../../lib/cosmo/fullView';
-	import { kindOf } from '../../../../lib/cosmo/rig/fileTypes';
+	import HowFar from '../../../../lib/cosmo/HowFar.svelte';
+	import { placeHere } from '../../../../lib/cosmo/places.svelte';
+	import FileContent from '../../../../lib/cosmo/rig/FileContent.svelte';
+	import { kindWith } from '../../../../lib/cosmo/rig/fileTypes';
 	import { onMount } from 'svelte';
 	import { isCancelled, putPart, sendParts } from '../../../../lib/cosmo/sendParts';
 	import { page } from '$app/state';
@@ -73,7 +74,6 @@
 	let confirmDelete = $state<string | null>(null);
 	let busyId = $state<string | null>(null);
 	let actionError = $state('');
-	let textPreview = $state('');
 
 	const perms = $derived(info?.permissions ?? { view: 'none' as Scope, add: false, edit: 'none' as Scope, delete: 'none' as Scope, convert: false });
 	const open = $derived(!!info && info.status !== 'expired' && (info.expires_at === 0 || info.expires_at > now));
@@ -110,9 +110,9 @@
 		return `${API}?${q}`;
 	}
 
-	function isTextLike(mime: string, name: string): boolean {
-		return mime.startsWith('text/') || mime === 'application/json' || ['text', 'markdown'].includes(kindOf(name));
-	}
+	const fullHref = (f: KeyFile) => fullViewHref({ src: fileUrl(f.id), name: f.name, size: f.size_bytes });
+	const isRecording = (f: KeyFile) => ['video', 'audio'].includes(kindWith(f.name, f.mime_type));
+	const canShow = (f: KeyFile) => !['archive', 'program', 'other'].includes(kindWith(f.name, f.mime_type));
 
 	async function api(body: Record<string, unknown>) {
 		const res = await fetch(API, {
@@ -183,12 +183,6 @@
 
 	onMount(() => {
 		if (managesOwnOnly && open) void loadSent();
-		if (single && single.size_bytes <= 250_000 && isTextLike(single.mime_type, single.name)) {
-			fetch(fileUrl(single.id))
-				.then((r) => (r.ok ? r.text() : ''))
-				.then((t) => (textPreview = t))
-				.catch(() => {});
-		}
 		const t = setInterval(() => (now = Date.now()), 30_000);
 		const stop = (e: Event) => e.preventDefault();
 		window.addEventListener('dragover', stop);
@@ -381,21 +375,12 @@
 					{#if isFileKey && single}
 						<div class="single-head">
 							<div class="meta">{fmtBytes(single.size_bytes)} · {single.mime_type}</div>
-							<span class="single-acts"><a class="btn" href={fullViewHref({ src: fileUrl(single.id), name: single.name, size: single.size_bytes })} target="_blank" rel="noopener">Full screen</a>
+							<span class="single-acts"><a class="btn" href={fullHref(single)} target="_blank" rel="noopener">Full screen</a>
 							<a class="btn primary" href={fileUrl(single.id, true)} download={single.name}>Download</a></span>
 						</div>
 						<div class="preview">
-							{#if single.mime_type.startsWith('image/')}
-								<img src={fileUrl(single.id)} alt={single.name} />
-							{:else if single.mime_type.startsWith('video/')}
-								<!-- svelte-ignore a11y_media_has_caption -->
-								<video src={fileUrl(single.id)} controls></video>
-							{:else if single.mime_type.startsWith('audio/')}
-								<audio src={fileUrl(single.id)} controls></audio>
-							{:else if single.mime_type === 'application/pdf'}
-								<iframe src={fileUrl(single.id)} title={single.name}></iframe>
-							{:else if textPreview}
-								<div class="text"><TextView name={single.name} text={textPreview} markdown={isMarkdown(single.mime_type, single.name)} /></div>
+							{#if canShow(single)}
+								{#key single.updated_at}<FileContent name={single.name} mime={single.mime_type} src={fileUrl(single.id)} size={single.size_bytes} />{/key}
 							{:else}
 								<div class="no-prev">No preview for this file type. Use Download.</div>
 							{/if}
@@ -470,7 +455,7 @@
 											{:else}
 												<div class="item-top">
 													{#if perms.view !== 'none'}
-														<a class="item-name link" href={fileUrl(f.id)} target="_blank" rel="noopener">{f.name}</a>
+														<a class="item-name link" href={isRecording(f) ? fullHref(f) : fileUrl(f.id)} target="_blank" rel="noopener">{f.name}</a>
 													{:else}
 														<span class="item-name">{f.name}</span>
 													{/if}
@@ -482,7 +467,7 @@
 														<button type="button" class="act danger" disabled={busyId === f.id} onclick={() => doDelete(f)}>Delete</button>
 														<button type="button" class="act" onclick={() => (confirmDelete = null)}>Keep</button>
 													{:else}
-														{#if perms.view !== 'none'}<a class="act" href={fileUrl(f.id, true)} download={f.name}>Download</a>{/if}
+														{#if perms.view !== 'none'}<a class="act" href={fileUrl(f.id, true)} download={f.name}>Download</a><HowFar place={placeHere(f.id)} />{/if}
 														{#if f.can_edit}
 															<button type="button" class="act" onclick={() => pickReplacement(f)}>Replace</button>
 															<button type="button" class="act" onclick={() => ((renaming = f.id), (renameValue = f.name), (confirmDelete = null))}>Rename</button>
@@ -668,29 +653,17 @@
 		color: var(--mp-btn-fg);
 	}
 	.preview {
-		display: flex;
-		justify-content: center;
 		margin-bottom: 1rem;
 	}
-	.preview img,
-	.preview video {
-		max-width: 100%;
+	.preview :global(:is(img, video)) {
 		max-height: 70vh;
-		border-radius: var(--r-sm);
 	}
-	.preview audio {
-		width: 100%;
+	.preview > :global(img) {
+		display: block;
+		margin: 0 auto;
 	}
-	.preview iframe {
-		width: 100%;
+	.preview :global(iframe) {
 		height: 70vh;
-		border: 1px solid var(--mp-border);
-		border-radius: var(--r-sm);
-		background: #fff;
-	}
-	.preview .text {
-		width: 100%;
-		min-width: 0;
 	}
 	.no-prev {
 		padding: 2rem;

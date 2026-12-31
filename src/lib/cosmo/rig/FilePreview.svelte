@@ -36,6 +36,14 @@
 	const full = $derived(fullViewHref({ src, name: entry.name, size: entry.size, at }));
 
 	let copied = $state(false);
+	let body = $state<HTMLElement>();
+
+	/** A recording goes on in the new tab, and stops here. */
+	function handOver(e: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+		const player = body?.querySelector<HTMLMediaElement>('video, audio');
+		player?.pause();
+		if (player && at) e.currentTarget.href = fullViewHref({ src, name: entry.name, size: entry.size, at: player.currentTime });
+	}
 
 	async function copyPath() {
 		await navigator.clipboard.writeText(copies).catch(() => {});
@@ -50,11 +58,11 @@
 		<h2 title={entry.name}>{entry.name}</h2>
 		<button type="button" class="ic" onclick={() => onstep(-1)} aria-label="Previous file" title="Previous (↑)">‹</button>
 		<button type="button" class="ic" onclick={() => onstep(1)} aria-label="Next file" title="Next (↓)">›</button>
-		{#if readable}<a class="ic" href={full} target="_blank" rel="noopener" aria-label="Full screen, in a new tab" title="Full screen, in a new tab">⤢</a>{/if}
+		{#if readable}<a class="ic" href={full} onclick={handOver} target="_blank" rel="noopener" aria-label="Full screen, in a new tab" title="Full screen, in a new tab">⤢</a>{/if}
 		<button type="button" class="ic" onclick={onclose} aria-label="Close preview" title="Close (Esc)">✕</button>
 	</header>
 
-	<div class="body" class:center={media || !!entry.locked}>
+	<div class="body" bind:this={body} class:center={media || !!entry.locked}>
 		{#if entry.locked}
 			<p class="note">{LOCKED[entry.locked]}.</p>
 		{:else if entry.type === 'other'}

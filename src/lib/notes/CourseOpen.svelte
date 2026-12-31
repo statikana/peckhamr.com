@@ -1,9 +1,11 @@
 <script lang="ts">
+	import HowFar from '../cosmo/HowFar.svelte';
+	import type { Place } from '../cosmo/playback';
 	import type { CourseOverview } from '../server/notes/overview';
 	import { whenIs } from './soon';
 
 	/** What's open in one course: exams, recordings without notes, photos of pages that wait. */
-	let { open, fileHref, pagesHref, onmake }: { open: CourseOverview; fileHref: (id: string) => string; pagesHref: string; onmake: (folder: string) => void } = $props();
+	let { open, places, fileHref, pagesHref, onmake }: { open: CourseOverview; /** How far each recording was played. */ places: Record<string, Place>; fileHref: (id: string) => string; pagesHref: string; onmake: (folder: string) => void } = $props();
 	const todo = $derived(open.without.filter((r) => !r.waiting));
 	const waiting = $derived(open.without.length - todo.length);
 	const recordings = $derived(open.recordings === 1 ? '1 recording' : `${open.recordings} recordings`);
@@ -18,7 +20,7 @@
 			<li>
 				<details>
 					<summary>{todo.length === open.recordings ? `${recordings} without notes` : `${todo.length} of ${recordings} without notes`}</summary>
-					<ul>{#each todo as r (r.id)}<li><a href={fileHref(r.id)}>{r.name}</a></li>{/each}</ul>
+					<ul>{#each todo as r (r.id)}<li><a href={fileHref(r.id)}>{r.name}</a><HowFar place={places[r.id]} /></li>{/each}</ul>
 				</details>
 				<button type="button" class="cv-btn" onclick={() => onmake(open.folder)}>Make notes</button>
 			</li>

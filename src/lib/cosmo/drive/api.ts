@@ -1,5 +1,6 @@
 /** Cosmo's API as its page uses it. */
 import type { FolderContents } from '../folderSummary';
+import type { Place } from '../playback';
 
 export interface DriveFolder {
 	id: string;
@@ -23,7 +24,8 @@ export interface DriveFile {
 	trashed_at: number;
 	updated_at: number;
 	share_token?: string;
-	/** Search results only: text around the hit inside OCR / PDF / transcript text. */
+	/** How far a recording was played. */
+	place?: Place;
 	/** In a search: the words around the match, and where it is ("p. 12"; a page, slide or second). */
 	match_snippet?: string;
 	match_place?: string;

@@ -1,18 +1,21 @@
 <script lang="ts">
 	import Recording from '../Recording.svelte';
 	import TextView from '../TextView.svelte';
-	import { extOf, kindOf } from './fileTypes';
+	import { extOf, kindWith } from './fileTypes';
 	import { bytes } from './paths';
 
 	/** What's inside a file: a picture, a player, a PDF, text (TextView.svelte), or its first bytes. In the preview pane and, with `full`, on a page of its own. */
 	let {
 		name,
+		mime = '',
 		src,
 		size,
 		at = 0,
 		full = false
 	}: {
 		name: string;
+		/** For a name that doesn't say what it is. */
+		mime?: string;
 		src: string;
 		size: number;
 		/** Open it here: a PDF at this page, a recording at this second. */
@@ -21,7 +24,7 @@
 		full?: boolean;
 	} = $props();
 
-	const kind = $derived(kindOf(name));
+	const kind = $derived(kindWith(name, mime));
 	const media = $derived(kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf');
 	const limit = $derived(full ? 4 * 1024 * 1024 : 512 * 1024);
 
@@ -46,9 +49,10 @@
 
 	// A prop is a getter into the parent: an effect that reads one runs again whenever the parent's
 	// state behind it is replaced, equal or not, and the drive replaces it every 12 seconds. A $derived
-	// compares, and stays quiet. So the effect below reads only these, never a prop.
+	// compares, and stays quiet. So the effect below and the player's key read only these, never a prop.
 	const url = $derived(src);
 	const length = $derived(size);
+	const spot = $derived(at);
 	$effect(() => {
 		const from = url;
 		const known = kind === 'text' || kind === 'markdown';
@@ -83,7 +87,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 	<img {src} alt={name} class:full class:actual onerror={() => (broken = true)} onclick={full ? () => (actual = !actual) : undefined} title={full ? (actual ? 'Fit to the window' : 'Actual size') : undefined} />
 {:else if kind === 'video' || kind === 'audio'}
-	<Recording {src} {kind} {at} {full} onbroken={() => (broken = true)} />
+	{#key `${url} ${spot}`}<Recording {src} {kind} {name} {at} {full} onbroken={() => (broken = true)} />{/key}
 {:else if kind === 'pdf'}
 	<iframe src={at ? `${src}#page=${at}` : src} title={name} class:full></iframe>
 {:else if error}
@@ -92,7 +96,7 @@
 	<p class="note">This file is empty.</p>
 {:else if text !== null}
 	{#if size > limit}<p class="cut">The first {bytes(limit)} of {bytes(size)}.</p>{/if}
-	<TextView {name} {text} cut={size > limit} {full} />
+	<TextView {name} {text} markdown={kind === 'markdown'} cut={size > limit} {full} />
 {:else if hex}
 	<p class="cut">Not a text file. Its first 512 bytes:</p>
 	<pre class="hex">{hex}</pre>

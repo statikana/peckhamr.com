@@ -225,17 +225,20 @@ test('a missing disk is an error, never "everything was deleted"', async () => {
 	x.end();
 });
 
-test('vanished files are forgotten after a month, links included', async () => {
+test('vanished files are forgotten after a month, with their links and where they were left', async () => {
 	const x = setup();
 	const a = await x.upload('a.txt', 'a');
 	await x.tree.sync();
 	await x.run("INSERT INTO drive_keys (token, owner_id, target_type, target_id, created_at) VALUES ('k', 'me', 'file', ?, 1)", a);
+	await x.run('INSERT INTO playback (file_id, position, played_at) VALUES (?, 100, 1)', a);
 	rmSync(x.at('a.txt'));
 	await x.tree.sync();
 	assert.equal(await x.tree.forgetMissing(Date.now()), 0);
 	assert.ok(await x.db.prepare("SELECT 1 AS x FROM drive_keys WHERE token = 'k'").first());
+	assert.ok(await x.db.prepare('SELECT 1 AS x FROM playback').first());
 	assert.equal(await x.tree.forgetMissing(Date.now() + MISSING_KEEP_MS + 1), 1);
 	assert.equal(await x.db.prepare("SELECT 1 AS x FROM drive_keys WHERE token = 'k'").first(), null);
+	assert.equal(await x.db.prepare('SELECT 1 AS x FROM playback').first(), null);
 	x.end();
 });
 

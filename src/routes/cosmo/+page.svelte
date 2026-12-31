@@ -12,8 +12,10 @@
 	import DoorNote from '../../lib/cosmo/DoorNote.svelte';
 	import DriveAuthGate from '../../lib/cosmo/DriveAuthGate.svelte';
 	import FileList, { type Item } from '../../lib/cosmo/FileList.svelte';
+	import HowFar from '../../lib/cosmo/HowFar.svelte';
 	import LinkList from '../../lib/cosmo/LinkList.svelte';
 	import KeyModal from '../../lib/cosmo/KeyModal.svelte';
+	import { placeHere } from '../../lib/cosmo/places.svelte';
 	import Menu from '../../lib/cosmo/Menu.svelte';
 	import FolderTree from '../../lib/cosmo/drive/FolderTree.svelte';
 	import SideCards from '../../lib/cosmo/drive/SideCards.svelte';
@@ -217,7 +219,8 @@
 			entry: { name: f.name, type: 'file' as const, size: f.size_bytes, mtime: f.updated_at, mode: 0 },
 			sub: searching || place.at === 'recent' || place.at === 'starred' ? `in ${pathOf(f.folder_id)}` : undefined,
 			starred: !!f.starred,
-			shared: !!f.share_token
+			shared: !!f.share_token,
+			place: placeHere(f.id, f.place)
 		}))
 	]);
 	const matchOf = (id: string) => byId.get(id) as DriveFile | undefined;
@@ -706,6 +709,7 @@
 												<button type="button" class="tile" onclick={(e) => { if (e.ctrlKey || e.metaKey) { if (!picked.delete(i.key)) picked.add(i.key); } else open(i); }}>
 													<span class="thumb">
 														{#if f && 'mime_type' in f && f.mime_type.startsWith('image/') && f.size_bytes < 25_000_000}<img src={fileUrl(f)} alt="" loading="lazy" />{:else}<FileIcon entry={i.entry} />{/if}
+														{#if i.place}<span class="far"><HowFar place={i.place} /></span>{/if}
 													</span>
 													<span class="cap">{i.entry.name}</span>
 													<span class="meta">{i.entry.type === 'dir' ? i.sub : `${bytes(i.entry.size)}, ${when(i.entry.mtime)}`}</span>
@@ -947,9 +951,10 @@
 	.grid li.picked { outline: 2px solid var(--mp-accent); }
 	.tile { display: grid; gap: 0.15rem; width: 100%; padding: 0.5rem; border: 1px solid var(--mp-border); border-radius: var(--r-md); background: var(--mp-bg-elevated); text-align: left; cursor: pointer; }
 	.tile:hover { border-color: var(--mp-accent-secondary); }
-	.thumb { display: grid; place-items: center; aspect-ratio: 4 / 3; margin-bottom: 0.35rem; border-radius: 10px; background: var(--mp-bg-subtle); overflow: hidden; }
+	.thumb { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; margin-bottom: 0.35rem; border-radius: 10px; background: var(--mp-bg-subtle); overflow: hidden; }
 	.thumb img { width: 100%; height: 100%; object-fit: cover; }
 	.thumb :global(.fi) { width: 34px; height: 34px; }
+	.thumb .far { position: absolute; bottom: 0.45rem; display: flex; }
 	.cap { font-size: 0.8rem; font-weight: 600; color: var(--mp-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 1.4rem; }
 	.meta { font-size: 0.72rem; color: var(--mp-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.2em; }
 	.tile-more { position: absolute; right: 0.3rem; bottom: 1.35rem; width: 2rem; height: 2rem; border: 0; background: none; color: var(--mp-text-muted); font-size: 1rem; cursor: pointer; }

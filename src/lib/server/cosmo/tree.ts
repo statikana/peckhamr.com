@@ -27,6 +27,7 @@ import { dirname, join, posix } from 'node:path';
 import { mimeOf } from '../../cosmo/rig/fileTypes.ts';
 import { randomHex } from '../platform/crypto.ts';
 import { deleteKeysForTarget } from './keys.ts';
+import { forgetPlace } from './playback.ts';
 import { FileStore, StoredFile, StoredFileBody, writeValue, type PutValue, type Range } from '../platform/fileStore.ts';
 
 export const COSMO_KEY = 'cosmo:';
@@ -520,6 +521,7 @@ export class CosmoTree {
 			await this.#db.batch([
 				...deleteKeysForTarget(this.#db, m.kind, m.id),
 				this.#db.prepare('DELETE FROM drive_file_text WHERE file_id = ?').bind(m.id),
+				forgetPlace(this.#db, m.id),
 				this.#db.prepare('DELETE FROM drive_missing WHERE id = ?').bind(m.id)
 			]);
 		}

@@ -4,6 +4,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import FileList, { type Item } from '../FileList.svelte';
 	import Menu from '../Menu.svelte';
+	import { placeHere } from '../places.svelte';
 	import CopyDialog from './CopyDialog.svelte';
 	import FilePreview from './FilePreview.svelte';
 	import { ask, RigError, seen } from './rigApi';
@@ -46,16 +47,16 @@
 		// private window
 	}
 
-	$effect(() => {
 	// Only when the address changes: `show` itself changes what it reads.
+	$effect(() => {
 		const to = target;
 		untrack(() => void show(to));
 	});
 
 	const items = $derived.by((): Item[] => {
-		if (hits) return hits;
 		const q = query.trim().toLowerCase();
-		return entries.filter((e) => (hidden || !e.name.startsWith('.')) && (!q || e.name.toLowerCase().includes(q))).map((entry) => ({ key: join(path, entry.name), entry }));
+		const here = hits ?? entries.filter((e) => (hidden || !e.name.startsWith('.')) && (!q || e.name.toLowerCase().includes(q))).map((entry) => ({ key: join(path, entry.name), entry }));
+		return here.map((i) => ({ ...i, place: placeHere(i.key) }));
 	});
 
 	async function show(to: string) {

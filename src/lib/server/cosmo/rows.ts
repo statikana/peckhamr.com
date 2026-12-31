@@ -7,6 +7,7 @@
  * Cosmo's folder.
  */
 import { randomHex } from '../platform/crypto.ts';
+import { forgetPlace } from './playback.ts';
 
 export const newFileId = (now: number) => `fil_${now.toString(36)}_${randomHex(5)}`;
 export const newFolderId = (now: number) => `fld_${now.toString(36)}_${randomHex(5)}`;
@@ -69,7 +70,7 @@ export const freeFromTrash = (db: Database, folderId: string, ownerId: string) =
 
 export const renameFileRow = (db: Database, id: string, name: string, now: number) => db.prepare('UPDATE drive_files SET name = ?, updated_at = ? WHERE id = ?').bind(name, now, id);
 export const trashFileRow = (db: Database, id: string, now: number) => db.prepare('UPDATE drive_files SET trashed_at = ?, updated_at = ? WHERE id = ?').bind(now, now, id);
-export const removeFile = (db: Database, id: string): Statement[] => [forgetText(db, id), db.prepare('DELETE FROM drive_files WHERE id = ?').bind(id)];
+export const removeFile = (db: Database, id: string): Statement[] => [forgetText(db, id), forgetPlace(db, id), db.prepare('DELETE FROM drive_files WHERE id = ?').bind(id)];
 
 /** The folder goes for good. What's still in it, restored on its own, moves to the top. */
 export const removeFolder = (db: Database, id: string): Statement[] => [

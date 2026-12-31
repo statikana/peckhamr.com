@@ -2,13 +2,13 @@
 	import CodeView from './CodeView.svelte';
 	import MarkdownView from './MarkdownView.svelte';
 	import ViewModes from './ViewModes.svelte';
-	import { extOf, kindOf } from './rig/fileTypes';
+	import { extOf } from './rig/fileTypes';
 
 	/** A text file's contents: Markdown, a table, a JSON tree, or code with colors. In previews, full screen and on share links. */
 	let {
 		name,
 		text,
-		markdown = kindOf(name) === 'markdown',
+		markdown = false,
 		cut = false,
 		full = false
 	}: {

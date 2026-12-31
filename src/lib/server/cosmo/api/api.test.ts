@@ -239,3 +239,31 @@ test('a recording’s words come with their times, for the owner only', async (t
 	assert.deepEqual(await ask(), { ok: true, cues: [[1, 'Hi.'], [4, 'Bye.']], text: 'Hi. Bye.' });
 	assert.equal((await c.get(`?action=transcript&id=${file.id}`, {})).status, 401);
 });
+
+test('where a recording was left stays with the file, and the last one to play it counts', async (t) => {
+	const c = await cosmo(t);
+	const { id } = await c.upload('Lecture 1.mp4', 'film');
+	const read = async () => ((await (await c.get(`?action=place&id=${id}`)).json()) as any).place;
+	const left = (position: number, ago = 0) => c.do('place', { id, position, length: 4700, ago });
+	assert.equal(await read(), null);
+	assert.equal((await c.list()).files[0].place, undefined);
+	assert.equal((await left(1390)).place.position, 1390);
+	assert.equal((await left(700, 60_000)).place.position, 1390, 'a phone had no connection for a minute');
+	await c.do('rename', { target_type: 'file', id, name: 'Qumodes.mp4' });
+	const { place } = (await c.list()).files[0];
+	assert.deepEqual([place.position, place.length, place.off], [1390, 4700, false]);
+
+	await c.do('place_off', { id });
+	assert.equal((await read()).off, true);
+	await c.do('place_off', { id, off: false });
+	assert.equal((await read()).off, false);
+	await c.do('place_off', { id });
+	assert.equal((await left(1400)).place.off, false, 'played again');
+
+	for (const bad of [{ position: -1 }, { position: '5' }, { length: null }, { ago: undefined }]) assert.equal((await c.do('place', { id, position: 1, length: 2, ago: 0, ...bad })).status, 400, JSON.stringify(bad));
+	assert.equal((await c.do('place', { id: '', position: 1, length: 2, ago: 0 })).status, 400);
+	assert.equal((await c.do('place', { id: 'fil_gone', position: 1, length: 2, ago: 0 })).place, null);
+	assert.equal((await c.get(`?action=place&id=${id}`, {})).status, 401);
+	await c.do('delete_forever', { target_type: 'file', id });
+	assert.equal(await read(), null);
+});

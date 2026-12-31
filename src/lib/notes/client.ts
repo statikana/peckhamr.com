@@ -1,6 +1,6 @@
 /** Getting class notes from /notes/api, and their addresses. */
 import type { NoteLinks } from '../cosmo/markdown';
-import type { CourseOverview } from '../server/notes/overview';
+import type { Overview } from '../server/notes/overview';
 import { makeResolver } from './links.ts';
 import type { NoteSummaryItem } from './organization';
 import { LECTURE_DATA, resolveNotePath } from './sections.ts';
@@ -30,7 +30,7 @@ export const loadNote = (path: string, signal?: AbortSignal) => api<{ note: Note
 export const findNotes = (q: string, signal?: AbortSignal) => api<{ hits: NoteHit[] }>({ action: 'search', q }, undefined, signal).then((d) => d.hits);
 
 /** What's open in each course. Only for Ryan. */
-export const loadOverview = () => api<{ courses: Record<string, CourseOverview>; photos: number }>({ action: 'overview' });
+export const loadOverview = () => api<Overview>({ action: 'overview' });
 
 /** The public address of a note, which works for anyone. */
 export const publicHref: NoteHref = (path, heading = '') => `/notes/?note=${encodeURIComponent(path)}${heading ? `#${encodeURIComponent(heading)}` : ''}`;

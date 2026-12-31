@@ -152,6 +152,45 @@ test('a recording has its words beside it: a click goes there, and the line foll
 	await page.waitForFunction(() => document.querySelector('.lines')!.scrollTop < 100);
 });
 
+test('a recording goes on where it was left, on another device too', async () => {
+	const { files } = await site.api('/cosmo/api?action=list&q=talk.wav');
+	const { id, folder_id } = files.find((f: { name: string }) => f.name === 'talk.wav');
+	const kept = async () => (await site.api(`/cosmo/api?action=place&id=${id}`)).place;
+	const time = (page: Page) => page.locator('audio').evaluate((a: HTMLAudioElement) => a.currentTime);
+	const laptop = await site.open(`/cosmo/#file=${id}`, { owner: true });
+	await laptop.locator('audio').evaluate((a: HTMLAudioElement) => ((a.playbackRate = 8), a.play()));
+	await laptop.waitForFunction(() => document.querySelector('audio')!.currentTime > 40);
+	await laptop.keyboard.press(' ');
+	for (let i = 0; i < 50 && !(await kept()); i++) await new Promise((r) => setTimeout(r, 100));
+	const { position, length } = await kept();
+	assert.deepEqual([position > 40, length], [true, 120]);
+
+	const phone = await site.open(`/cosmo/#file=${id}`, { owner: true, phone: true });
+	await sees(phone, /Went on from [01]:\d\d/);
+	assert.ok(Math.abs((await time(phone)) - position) < 1);
+	await phone.getByRole('button', { name: 'Close preview' }).click();
+	await sees(phone, /[01]:\d\d of 2:00/);
+
+	// A source in Ask opens at its own minute, and the place stays.
+	const spot = await site.open(`/cosmo/#file=${id}&at=10`, { owner: true });
+	await sees(spot, /Your place is [01]:\d\d/);
+	assert.ok(Math.abs((await time(spot)) - 10) < 1);
+	await spot.getByRole('button', { name: 'Go there' }).click();
+	await spot.waitForFunction((at) => document.querySelector('audio')!.currentTime >= at - 1, position);
+
+	// As if it were a lecture: over the notes, until it's taken off.
+	await spot.goto(`${site.url}/cosmo/#folder=${folder_id}`);
+	await site.api('/cosmo/api', { action: 'place', id, position: 1390, length: 4700, ago: 0 });
+	const notes = await site.open('/cosmo/#notes', { owner: true, phone: true });
+	await sees(notes, '23 of 78 min');
+	await notes.getByRole('button', { name: 'Take talk off this list' }).click();
+	await notes.getByRole('button', { name: 'Undo' }).waitFor();
+	for (let i = 0; i < 50 && !(await kept()).off; i++) await new Promise((r) => setTimeout(r, 100));
+	await notes.reload({ waitUntil: 'networkidle' });
+	await sees(notes, 'STATS 412');
+	assert.equal(await notes.getByText('Go on watching').count(), 0);
+});
+
 test('links: a stranger reads one, and sends a file through another', async () => {
 	const { folders } = await site.api('/cosmo/api?action=list');
 	const id = folders.find((f: { name: string }) => f.name === 'Class').id;
