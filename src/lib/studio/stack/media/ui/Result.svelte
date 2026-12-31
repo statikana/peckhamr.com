@@ -102,7 +102,7 @@
 		<div class="body">
 			{#each notes as note (note)}<p class="s-note">{note}.</p>{/each}
 			<label class="name"><span class="s-label">Name</span><input type="text" autocomplete="off" placeholder={stem(item?.name ?? '')} bind:value={named} /><span class="s-label">.{planned.to}</span></label>
-			{#if work.forRig && !work.forRig.why && planned.video && !planned.same}
+			{#if work.forRig && !work.forRig.why && !planned.same}
 				<div class="s-row" role="radiogroup" aria-label="Where it’s made">
 					{#each [['rig', 'On the rig'], ['here', 'In this browser']] as const as [where, label] (where)}<button type="button" class="s-chip" role="radio" aria-checked={work.prefers === where} onclick={() => work.prefer(where)}>{label}</button>{/each}
 				</div>

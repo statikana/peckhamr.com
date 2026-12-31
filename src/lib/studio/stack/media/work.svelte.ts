@@ -91,7 +91,7 @@ export class MediaWork {
 		});
 		this.player.onframe = () => this.#frame();
 		try {
-			if (localStorage.getItem(WHERE) === 'local') this.prefers = 'here';
+			if (localStorage.getItem(WHERE) === 'local') this.#prefers.video = 'here';
 		} catch {
 			// A private window.
 		}
@@ -296,8 +296,9 @@ export class MediaWork {
 	quick = $state.raw<Made | null>(null);
 	going = $state.raw<(Going & { kind: 'made' | 'quick' }) | null>(null);
 	failed = $state('');
-	/** What the person wants, where there's a choice. */
-	prefers = $state<'rig' | 'here'>('rig');
+	/** What the person wants, where there's a choice. A sound is quick here, so the rig isn't bothered with it unless that's asked for. */
+	#prefers = $state<{ video: 'rig' | 'here'; sound: 'rig' | 'here' }>({ video: 'rig', sound: 'here' });
+	prefers = $derived.by(() => this.#prefers[this.#exactly?.video ? 'video' : 'sound']);
 	#stopper: AbortController | null = null;
 
 	/** Why it isn't done on the rig, or ''. */
@@ -313,10 +314,11 @@ export class MediaWork {
 	get cosmoId() {
 		return this.items.length === 1 && this.item?.file.size === this.item?.size ? (this.cosmo?.id ?? '') : '';
 	}
-	/** Sound is quick here, and the rig isn't bothered with it unless that's asked for. */
-	where = $derived<'rig' | 'here'>(this.forRig && !this.forRig.why && this.prefers === 'rig' && this.#exactly?.video && !this.#exactly.same ? 'rig' : 'here');
+	where = $derived<'rig' | 'here'>(this.forRig && !this.forRig.why && this.prefers === 'rig' && !this.#exactly?.same ? 'rig' : 'here');
 	prefer(where: 'rig' | 'here') {
-		this.prefers = where;
+		if (where !== this.where) this.stop(), (this.made = null);
+		if (!this.#exactly?.video) return void (this.#prefers.sound = where);
+		this.#prefers.video = where;
 		try {
 			localStorage.setItem(WHERE, where === 'here' ? 'local' : 'gpu');
 		} catch {

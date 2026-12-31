@@ -21,6 +21,8 @@ export class Item {
 	url = $state('');
 	known = $state.raw<Known | null>(null);
 	problem = $state('');
+	/** It can be worked on, but how loud it is isn't known. */
+	deaf = $state(false);
 	/** All of it, once it's all listened to. */
 	shape = $state.raw<Shape | null>(null);
 	/** What's listened to by now. */
@@ -36,7 +38,15 @@ export class Item {
 		this.name = file.name;
 		this.size = file.size;
 		this.ready = this.#open(file);
-		void this.ready.then(() => (listen && this.known?.audio ? this.#listen() : undefined)).catch(() => {});
+		void this.ready.then(async () => {
+			if (!listen || !this.known?.audio) return;
+			await this.#listen().catch(() => {
+				if (this.#end.signal.aborted) return;
+				this.deaf = true;
+				// Nothing in it is taken for a pause then, and what waits for it goes on.
+				this.shape = new Float32Array(Math.max(1, Math.round(this.known!.duration / BIN))).fill(1);
+			});
+		});
 	}
 	async #open(file: File) {
 		try {

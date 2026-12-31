@@ -21,7 +21,7 @@
 		const { video: v, audio: a } = known;
 		return [
 			[v && name(v.codec), v?.hdr && 'HDR', v?.deep && '10 bit', a && `${name(a.codec)}, ${a.rate.toLocaleString('en-US')} Hz, ${a.channels === 1 ? 'mono' : a.channels === 2 ? 'stereo' : `${a.channels} channels`}`].filter(Boolean).join(' · '),
-			v?.hdr && 'Once its picture is changed, it gets the colors every screen shows, and that takes three times as long.',
+			v?.hdr && 'Once its picture is changed, it gets the colors every screen shows, and that takes much longer.',
 			a && a.tracks > 1 && `It has ${a.tracks} sound tracks. Only the first is used.`,
 			!a && 'There’s no sound in it.',
 			v && !Object.hasOwn(MEDIA_FORMATS, known.container) && 'Nothing here can write this kind of file, so it’s saved as MP4.'
@@ -38,6 +38,7 @@
 			{#if known?.audio && !known.video && item?.partly}<Wave shape={item.partly} />{/if}
 		</span>
 	</button>
+	{#if item?.deaf}<p class="s-problem more">Its sound couldn’t be read through, so there’s nothing to see of it, and pauses can’t be found.</p>{/if}
 	{#if known?.video && work.player.can === false}<p class="s-note more">This browser can’t play it, so single pictures are shown. A quick look can be played.</p>
 	{:else if known && !known.video && work.player.can === false}<p class="s-note more">This browser can’t play it. The result can be played.</p>{/if}
 	{#if open || item?.problem}
