@@ -47,6 +47,8 @@ export default defineConfig({
 	server: {
 		allowedHosts: ['.localhost']
 	},
+	// So a worker loads what's rarely needed when it needs it. The other format puts everything in one file.
+	worker: { format: 'es' },
 	// Self-hosted under Node: build/ is the app, build/server.mjs (server/site/main.ts) runs it.
 	plugins: [sveltekit({ adapter: nodeAdapter({ out: 'build' }), csp: csp as never })]
 });

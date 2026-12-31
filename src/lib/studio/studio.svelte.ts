@@ -9,7 +9,7 @@ import { cancelOnRig, convertOnRig } from './rigConvert';
 import { AUDIO_EDITS, AUDIO_OUTPUT, PDF_DEFAULTS, PHOTO_EDITS, PHOTO_OUTPUT, VIDEO_EDITS, VIDEO_OUTPUT, rigAudio, rigPhoto, rigVideo } from './settings';
 
 const ENGINE_KEY = 'peckhamr-studio-engine';
-const kindOf = (f: File): Kind => {
+export const kindOf = (f: File): Kind => {
 	// A GIF opens as a picture here, though mediaKindOf counts it as a video.
 	const kind = /\.gif$/i.test(f.name) || isPdf(f) ? null : mediaKindOf(f.type, f.name);
 	return kind === 'video' || kind === 'audio' ? kind : 'photo';

@@ -11,10 +11,23 @@
 	import Player from '../../lib/studio/Player.svelte';
 	import Results from '../../lib/studio/Results.svelte';
 	import VideoPanel from '../../lib/studio/VideoPanel.svelte';
-	import { Studio, bytes, clock } from '../../lib/studio/studio.svelte';
+	import { isPdf } from '../../lib/studio/convertHere';
+	import { kindOf, Studio, bytes, clock } from '../../lib/studio/studio.svelte';
+	import Pictures from '../../lib/studio/stack/Pictures.svelte';
+	import { Work } from '../../lib/studio/stack/work.svelte';
 	import '../../lib/studio/studio.css';
 
+	/** Video and sound, and for now PDFs and several files. One picture has its stack. */
 	const s = new Studio();
+	const work = new Work();
+	function load(list: Iterable<File> | null | undefined) {
+		const files = [...(list ?? [])];
+		if (files.length === 1 && kindOf(files[0]) === 'photo' && !isPdf(files[0])) work.open({ id: Math.random().toString(36).slice(2), name: files[0].name, file: files[0] }, []);
+		else if (files.length) {
+			work.source = null;
+			s.load(files);
+		}
+	}
 	let input = $state<HTMLInputElement>();
 	let dragging = $state(false);
 	const why = $derived(s.rig ? 'Ready for jobs' : 'Off, in Windows, or its GPU is taken');
@@ -35,9 +48,9 @@
 </script>
 
 <svelte:head><title>studio</title></svelte:head>
-<svelte:window onpaste={(e) => s.load(e.clipboardData?.files)} />
+<svelte:window onpaste={(e) => load(e.clipboardData?.files)} />
 
-<SiteBar title="Studio">
+<SiteBar title="Studio" flush={!!work.source}>
 	{#if s.message}<span class="msg" role="status">{s.message}</span>{/if}
 	{#if s.owner}
 		<div class="pills" role="group" aria-label="Where to run">
@@ -50,6 +63,21 @@
 	{/if}
 </SiteBar>
 
+<input
+	type="file"
+	multiple
+	hidden
+	accept="image/*,video/*,audio/*,application/pdf,.pdf,.heic,.heif,.mkv,.flac,.opus,.webm"
+	bind:this={input}
+	onchange={(e) => {
+		load(e.currentTarget.files);
+		e.currentTarget.value = ''; // so the same file can be chosen again
+	}}
+/>
+
+{#if work.source}
+	<Pictures {work} onother={() => input?.click()} />
+{:else}
 <div class="studio">
 	<section class="intro">
 		<p class="b-kicker">Photos · PDFs · video · audio</p>
@@ -76,25 +104,13 @@
 			{#each TABS as [id, label] (id)}<button type="button" class:active={s.tab === id} onclick={() => (s.tab = id)}>{label}</button>{/each}
 		</div>
 		<div class="quick">
-			<MicButton onfile={(f, sec) => (s.load([f]), (s.message = `recorded ${sec}s audio`))} onerror={(m) => (s.message = m)} />
+			<MicButton onfile={(f, sec) => (load([f]), (s.message = `recorded ${sec}s audio`))} onerror={(m) => (s.message = m)} />
 			<button type="button" class="btn" onclick={() => input?.click()}>Select files</button>
 			{#if s.before.length}<button type="button" class="btn" disabled={s.busy} onclick={() => s.undo()} title="Go back to the file before the last Apply">Undo apply</button>{/if}
 			<button type="button" class="btn" disabled={s.busy || !s.file} onclick={() => s.apply()} title="Export with these settings, then keep editing the exported file">Apply</button>
 			<button type="button" class="btn accent" disabled={s.busy || !s.file} onclick={() => s.convert()}>{s.busy ? 'Working…' : `Convert${s.files.length > 1 ? ` (${s.files.length})` : ''}`}</button>
 		</div>
 	</div>
-
-	<input
-		type="file"
-		multiple
-		hidden
-		accept="image/*,video/*,audio/*,application/pdf,.pdf,.heic,.heif,.mkv,.flac,.opus,.webm"
-		bind:this={input}
-		onchange={(e) => {
-			s.load(e.currentTarget.files);
-			e.currentTarget.value = ''; // so the same file can be chosen again
-		}}
-	/>
 
 	<div class="work">
 		<section class="panel">
@@ -114,7 +130,7 @@
 				ondrop={(e) => {
 					e.preventDefault();
 					dragging = false;
-					s.load(e.dataTransfer?.files);
+					load(e.dataTransfer?.files);
 				}}
 				onclick={() => input?.click()}
 			>
@@ -140,6 +156,7 @@
 
 	<Results {s} />
 </div>
+{/if}
 
 <style>
 	.msg { color: var(--mp-green); font-weight: 500; }

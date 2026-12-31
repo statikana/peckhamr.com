@@ -1,0 +1,32 @@
+/* What the stack's parts share. Everything here sits inside .stack. */
+.stack {
+	font: 0.94rem/1.4 var(--ui-font);
+	color: var(--mp-text);
+
+	button { font-family: var(--ui-font); color: inherit; -webkit-tap-highlight-color: transparent; }
+	button:focus-visible, input:focus-visible { outline: 2px solid var(--mp-cyan); outline-offset: 1px; }
+
+	/* One picture, no words. */
+	.s-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--mp-text-muted); cursor: pointer; }
+	.s-icon:hover:not(:disabled) { background: var(--mp-bg-hover); color: var(--mp-text); }
+	.s-icon:disabled { opacity: 0.35; cursor: default; }
+	.s-icon[aria-pressed='true'] { background: var(--mp-text); color: var(--mp-bg); }
+
+	/* One of several. */
+	.s-chip { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-height: 40px; box-sizing: border-box; padding: 0.35rem 0.8rem; border: 1px solid var(--mp-border); border-radius: 999px; background: none; font-size: 0.86rem; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+	.s-chip:hover:not(:disabled) { border-color: var(--mp-text-faint); }
+	.s-chip:is([aria-pressed='true'], [aria-checked='true']) { border-color: var(--mp-text); background: var(--mp-text); color: var(--mp-bg); }
+	.s-chip:disabled { opacity: 0.45; cursor: default; }
+	.s-chip.wide { width: 100%; white-space: normal; }
+
+	.s-label { color: var(--mp-text-muted); font-size: 0.84rem; }
+	.s-note { margin: 0; color: var(--mp-text-muted); font-size: 0.84rem; }
+	.s-problem { margin: 0; color: var(--mp-orange); font-size: 0.84rem; }
+
+	/* Next to each other, and on the next line when there's no room. */
+	.s-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+
+	@media (pointer: coarse) {
+		.s-chip { min-height: 44px; padding-inline: 0.95rem; }
+	}
+}

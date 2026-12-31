@@ -1,5 +1,5 @@
 /** A canvas as a file, in any of the image formats (or a one-page PDF). */
-import { encodeBmp24, encodeTiffRgb, wrapPngAsIco } from './browserEngine.ts';
+import { encodeBmp24, encodeTiffRgb, wrapPngAsIco } from './rawFormats.ts';
 import { buildPdfFromCanvases, type PdfPageLayout } from './pdf.ts';
 
 export const IMAGE_MIME: Record<string, string> = {
