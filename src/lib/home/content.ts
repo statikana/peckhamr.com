@@ -23,7 +23,8 @@ export const profile = {
 	name: 'Ryan Peckham',
 	intro: 'I study computer engineering at the University of Michigan. I like making software, working with hardware, and figuring out how things work.',
 	links: [
-		{ label: 'Email', href: 'mailto:peckhamr@umich.edu' },
+		// Cloudflare forwards it: `npx wrangler email routing rules list peckhamr.com` says where to.
+		{ label: 'Email', href: 'mailto:ryan@peckhamr.com' },
 		{ label: 'Résumé', href: '/resume' },
 		{ label: 'GitHub', href: 'https://github.com/statikana' },
 		{ label: 'LinkedIn', href: 'https://www.linkedin.com/in/peckhamr/' },
